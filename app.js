@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.4';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.5';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -659,7 +659,7 @@ $('arquivo-pacote').addEventListener('change', (evento) => {
   evento.target.value = '';
   if (!arquivo) return;
   if (!/\.zip$/i.test(arquivo.name)) {
-    statusPacote(`“${arquivo.name}” não é o pacote ZIP da pauta. Toque em Escolher arquivo ZIP e selecione o arquivo .zip recebido.`);
+    statusPacote(`Arquivo inválido: “${arquivo.name}” não é o pacote ZIP da pauta. Toque em Escolher arquivo ZIP e selecione o arquivo .zip recebido.`);
     return;
   }
   carregarPacote(arquivo);
@@ -674,7 +674,7 @@ $('arquivo-pacote').addEventListener('cancel', () => {
 function receberArquivoSolto(arquivo) {
   if (!arquivo) return false;
   if (!/\.zip$/i.test(arquivo.name)) {
-    statusPacote(`“${arquivo.name}” não é o pacote ZIP da pauta. Cole ou arraste o arquivo .zip recebido.`);
+    statusPacote(`Arquivo inválido: “${arquivo.name}” não é o pacote ZIP da pauta. Cole ou arraste o arquivo .zip recebido.`);
     return true;
   }
   carregarPacote(arquivo);
