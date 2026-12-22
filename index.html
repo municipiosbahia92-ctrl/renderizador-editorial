@@ -18,7 +18,7 @@
   <header>
     <p class="kicker">Sistema de Produção Editorial</p>
     <h1>Renderizador Editorial</h1>
-    <p class="sub">Renderização completa neste aparelho · versão <span id="versao-app">0.4.0</span></p>
+    <p class="sub">Renderização completa neste aparelho · versão <span id="versao-app">0.4.1</span></p>
     <p id="offline" role="status" aria-live="polite">Estado offline: conferindo…</p>
   </header>
 
@@ -46,9 +46,8 @@
     <p class="passo">Passo 1 de 4</p>
     <h2 id="passo1" tabindex="-1">Adicione o pacote da pauta</h2>
     <p>Escolha o arquivo ZIP do pacote. Ele é lido em fluxo, conferido arquivo a arquivo e guardado no armazenamento privado deste aparelho. Nada sai do celular.</p>
-    <label class="botao-arquivo primary seletor-arquivo">Escolher arquivo ZIP
-      <input id="arquivo-pacote" type="file" aria-label="Escolher arquivo ZIP do pacote">
-    </label>
+    <p class="rotulo-arquivo"><strong>Escolher arquivo ZIP</strong></p>
+    <input id="arquivo-pacote" type="file" accept="application/zip,.zip" aria-label="Escolher arquivo ZIP do pacote">
     <p class="dica-arquivo">A tela de arquivos do iPhone se abre em seguida. O pacote costuma estar em <strong>Recentes</strong> ou <strong>Downloads</strong>; toque no arquivo <strong>.zip</strong> da pauta. Se a tela vier vazia, toque em <strong>Explorar</strong> e procure em Downloads.</p>
     <progress id="progresso-pacote" max="1" value="0" hidden aria-label="Progresso da leitura e conferência do pacote"></progress>
     <p id="status-pacote" role="status" aria-live="polite">Pronto para receber o pacote.</p>
@@ -72,6 +71,7 @@
     </div>
     <ul id="especificacoes-pauta" class="especificacoes"></ul>
     <p class="aviso-preparo"><strong>Antes de renderizar:</strong> aparelho na tomada, aplicativo aberto e tela acesa durante todo o processo.</p>
+    <button id="btn-renderizar-topo" class="primary">Começar renderização</button>
     <button id="btn-trocar-pacote" class="secondary">Trocar pacote</button>
     <h3>Prévia dos quadros desenhados neste aparelho</h3>
     <div class="quadros-declarados" id="quadros-declarados" aria-label="Quadros declarados da prévia"></div>
@@ -160,7 +160,7 @@
     <p id="espaco-temporarios" role="status" aria-live="polite">Espaço dos temporários: conferindo…</p>
     <button id="btn-limpar-temporarios" class="secondary">Limpar arquivos temporários</button>
     <p id="status-limpeza" role="status" aria-live="polite"></p>
-    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.4.0</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
+    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.4.1</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
   </section>
 
   <section class="card">

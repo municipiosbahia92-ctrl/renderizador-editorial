@@ -324,6 +324,7 @@ if ('serviceWorker' in navigator) {
     location.reload();
   });
   navigator.serviceWorker.register('sw.js').then(async (registro) => {
+    registro.update().catch(() => {});
     if (registro.waiting && navigator.serviceWorker.controller) {
       trabalhadorEsperando = registro.waiting; oferecerAtualizacao();
     }
@@ -488,10 +489,12 @@ async function carregarPacote(arquivo) {
     $('cartao-pauta').hidden = false;
     $('cartao-render').hidden = false;
     $('progresso-pacote').value = 1;
-    statusPacote('Pacote pronto. Confira a pauta e os quadros desenhados abaixo.');
-    await enfileirarDesenho(0, 'Abertura');
-    $('passo2').focus({ preventScroll: true });
+    statusPacote('Pacote pronto. Confira a pauta e toque em Começar renderização.');
+    // O botão de renderizar aparece logo no cartão da pauta e a tela
+    // rola até ele: a prévia dos quadros vem depois, sem esconder a ação.
     $('cartao-pauta').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
+    $('btn-renderizar-topo').focus({ preventScroll: true });
+    enfileirarDesenho(0, 'Abertura');
   } catch (erro) {
     $('progresso-pacote').hidden = true;
     if (erro instanceof ErroPacote) {
@@ -504,6 +507,7 @@ async function carregarPacote(arquivo) {
       statusPacote('Não foi possível abrir o pacote: ' + (erro.message || erro));
     }
     desenharConferencias();
+    $('status-pacote').scrollIntoView({ behavior: comportamentoRolagem(), block: 'center' });
   }
 }
 async function compartilharRelatorioPrevia() {
@@ -562,6 +566,7 @@ async function renderizar(opcoes = {}) {
   resultadoRender = null;
   $('cartao-pronto').hidden = true;
   $('btn-renderizar').disabled = true;
+  $('btn-renderizar-topo').disabled = true;
   $('btn-cancelar-render').hidden = false;
   $('progresso-render').hidden = false;
   $('percentual-render').hidden = false;
@@ -646,6 +651,7 @@ async function renderizar(opcoes = {}) {
     sinalRender = null;
     oferecerAtualizacao();
     $('btn-renderizar').disabled = false;
+    $('btn-renderizar-topo').disabled = false;
     $('btn-cancelar-render').hidden = true;
   }
 }
@@ -691,6 +697,7 @@ async function compartilharRelatorioRender() {
   }
 }
 $('btn-renderizar').addEventListener('click', () => renderizar());
+$('btn-renderizar-topo').addEventListener('click', () => renderizar());
 $('btn-cancelar-render').addEventListener('click', () => {
   if (sinalRender && confirm('Cancelar a renderização? O arquivo parcial será apagado.')) {
     sinalRender.cancelado = true;

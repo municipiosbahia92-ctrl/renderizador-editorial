@@ -1,4 +1,4 @@
-const CACHE = 'renderizador-editorial-v0.4.0';
+const CACHE = 'renderizador-editorial-v0.4.1';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './nucleo.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', (event) => {
