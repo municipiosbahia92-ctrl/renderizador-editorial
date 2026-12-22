@@ -169,7 +169,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--inset);border:1p
 .moldura{width:min(100%,400px);margin:18px auto;padding:10px;border-radius:30px;
   background:linear-gradient(180deg,#12294f,#06132B);border:1px solid var(--line-strong);
   box-shadow:0 30px 70px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.14)}
-#previa,#video-pronto{display:block;width:100%;height:auto;aspect-ratio:9/16;
+#previa,#previa-render,#video-pronto{display:block;width:100%;height:auto;aspect-ratio:9/16;
   background:#000;border-radius:22px}
 #quadro-controle{width:100%;min-height:48px;accent-color:var(--accent);cursor:pointer}
 
@@ -179,6 +179,22 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--inset);border:1p
   margin:14px 0 2px;font-variant-numeric:tabular-nums;
   background:linear-gradient(180deg,#fff,#ffa25e);-webkit-background-clip:text;background-clip:text;color:transparent}
 .quadro-atual{font-size:1.28rem;font-weight:800;margin:6px 0;font-variant-numeric:tabular-nums}
+.moldura-render{width:min(56vw,240px)}
+.moldura-render[hidden]{display:none}
+.calibracao{display:flex;align-items:center;justify-content:center;gap:10px;
+  margin:10px 0 2px;font-size:1.05rem;font-weight:780;color:#ffa25e}
+.calibracao[hidden]{display:none}
+.calibracao-pulso{flex:0 0 auto;width:12px;height:12px;border-radius:50%;
+  background:#FF6A00;animation:calibracao-pulso 1s ease-in-out infinite}
+.calibracao-pontos{display:inline-flex;gap:4px;margin-left:-4px}
+.calibracao-pontos i{width:5px;height:5px;border-radius:50%;background:#ffa25e;
+  animation:calibracao-ponto 1.2s ease-in-out infinite}
+.calibracao-pontos i:nth-child(2){animation-delay:.2s}
+.calibracao-pontos i:nth-child(3){animation-delay:.4s}
+@keyframes calibracao-pulso{0%,100%{transform:scale(1);opacity:1}
+  50%{transform:scale(1.55);opacity:.45}}
+@keyframes calibracao-ponto{0%,100%{opacity:.25;transform:translateY(0)}
+  50%{opacity:1;transform:translateY(-3px)}}
 .medidas{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0;text-align:left}
 .medidas>div{border:1px solid var(--line);background:var(--surface);border-radius:16px;padding:13px 15px}
 .medidas dt{color:var(--faint);font-size:.8rem;text-transform:uppercase;letter-spacing:.1em;font-weight:750}
@@ -303,6 +319,10 @@ body.renderizando .card,body.renderizando .trilha,
 body.renderizando button.primary{box-shadow:none}
 body.renderizando *,body.renderizando *::before,body.renderizando *::after{
   transition:none!important;animation:none!important}
+body.renderizando .calibracao-pulso{
+  animation:calibracao-pulso 1s ease-in-out infinite!important}
+body.renderizando .calibracao-pontos i{
+  animation:calibracao-ponto 1.2s ease-in-out infinite!important}
 
 /* ---------- Entrada do pacote: um botão, múltiplas capacidades ---------- */
 .botao-arquivo{display:flex;align-items:center;justify-content:center;

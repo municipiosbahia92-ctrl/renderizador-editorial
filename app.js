@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.6.8';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.6.9';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1087,9 +1087,12 @@ async function renderizar(opcoes = {}) {
   $('quadro-render').hidden = false;
   $('medidas-render').hidden = false;
   $('quadro-render').textContent = 'Preparando…';
+  if ($('calibracao-render')) $('calibracao-render').hidden = true;
+  if ($('moldura-previa-render')) $('moldura-previa-render').hidden = true;
   try {
     if (navigator.wakeLock) travaTelaRender = await navigator.wakeLock.request('screen').catch(() => null);
     const etapas = { preparando: 'Preparando…',
+      calibrando: 'Calibrando taxa de bits…',
       renderizando: 'Renderizando vídeo…', finalizando: 'Finalizando…',
       conferindo: 'Conferindo…', concluido: 'Concluído' };
     let ultimoStatus = 0;
@@ -1099,35 +1102,59 @@ async function renderizar(opcoes = {}) {
       retomada: opcoes.retomada || null,
       limiteQuadros: opcoes.limiteQuadros,
       aoQuadro: (canvas) => {
-        // A prévia vive na tela da pauta, recolhida durante a
-        // renderização: copiar o quadro inteiro 1080 × 1920 para um
-        // canvas escondido só rouba tempo do codificador. A cópia
-        // acontece somente com a prévia de fato visível na tela.
-        if (document.body.classList.contains('renderizando')) return;
-        const previa = $('previa');
-        if (!previa) return;
-        previa.getContext('2d').drawImage(canvas, 0, 0);
+        // Prévia só da renderização completa, em resolução máxima:
+        // na calibragem o vídeo não aparece, só a animação com a
+        // porcentagem. A cópia é para um canvas pequeno, a cada
+        // trinta quadros, sem disputar o aparelho com o codificador.
+        const moldura = $('moldura-previa-render');
+        const previa = $('previa-render');
+        if (!moldura || !previa || moldura.hidden) return;
+        previa.getContext('2d').drawImage(canvas, 0, 0,
+          previa.width, previa.height);
       },
       aoProgresso: (progresso) => {
         // A tela respira em ritmo de leitura, não de quadro: atualizar
         // barra, percentual e textos a cada poucos quadros força
         // repintura constante e disputa o aparelho com o codificador.
         const agora = performance.now();
-        if (agora - ultimoStatus >= 250 || progresso.etapa === 'concluido') {
-          $('progresso-render').value = progresso.fracao;
-          $('percentual-render').textContent = `${Math.floor(progresso.fracao * 100)}%`;
+        const calibrando = progresso.etapa === 'calibrando';
+        if (agora - ultimoStatus >= (calibrando ? 100 : 250) ||
+            progresso.etapa === 'concluido' ||
+            (calibrando && progresso.calibracaoFracao >= 1)) {
+          // Na calibragem, barra e percentual são da amostra leve;
+          // ao começar a renderização completa, voltam a zero e
+          // contam os quadros da peça em resolução máxima.
+          const fracaoTela = calibrando
+            ? (progresso.calibracaoFracao ?? progresso.fracao)
+            : progresso.fracao;
+          $('progresso-render').value = fracaoTela;
+          $('percentual-render').textContent = `${Math.floor(fracaoTela * 100)}%`;
           ultimoStatus = agora;
-          $('quadro-render').textContent =
-            `Quadro ${progresso.quadro.toLocaleString('pt-BR')} de ${progresso.totalQuadros.toLocaleString('pt-BR')}`;
+          if ($('calibracao-render')) {
+            $('calibracao-render').hidden = !calibrando;
+          }
+          // O vídeo só aparece na renderização completa: durante a
+          // calibragem, a tela mostra a animação e a porcentagem.
+          if ($('moldura-previa-render')) {
+            $('moldura-previa-render').hidden =
+              calibrando || progresso.etapa === 'preparando';
+          }
+          $('quadro-render').textContent = calibrando
+            ? (progresso.calibracaoTotal
+              ? `Amostra de ${progresso.calibracaoFeitos.toLocaleString('pt-BR')} de ${progresso.calibracaoTotal.toLocaleString('pt-BR')} quadros em baixa resolução`
+              : 'Pré-renderização leve em baixa resolução')
+            : `Quadro ${progresso.quadro.toLocaleString('pt-BR')} de ${progresso.totalQuadros.toLocaleString('pt-BR')}`;
           $('medida-etapa').textContent =
             etapas[progresso.etapa] || progresso.etapa;
           $('medida-decorrido').textContent = formatarTempo(progresso.decorridoMs);
-          $('medida-restante').textContent = progresso.restanteMs != null
+          $('medida-restante').textContent = calibrando ? 'estimando…'
+            : progresso.restanteMs != null
             ? `cerca de ${formatarTempo(progresso.restanteMs)}` : 'estimando…';
-          $('medida-velocidade').textContent = progresso.decorridoMs > 0
+          $('medida-velocidade').textContent = calibrando ? '—'
+            : progresso.decorridoMs > 0
             ? `${(progresso.quadro / (progresso.decorridoMs / 1000)).toFixed(1).replace('.', ',')} quadros/s` : '—';
-          $('medida-tamanho').textContent =
-            `${(progresso.bytesEscritos / 1048576).toFixed(1).replace('.', ',')} MB`;
+          $('medida-tamanho').textContent = calibrando ? '—'
+            : `${(progresso.bytesEscritos / 1048576).toFixed(1).replace('.', ',')} MB`;
           statusRender(etapas[progresso.etapa] || progresso.etapa);
         }
       },

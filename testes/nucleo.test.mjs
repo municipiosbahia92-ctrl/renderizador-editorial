@@ -289,10 +289,12 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
     assert.equal(instanciasAudio, 1);
     assert.equal(resultado.relatorio.renderizacao.configuracaoVideo.bitrateMode,
       'constant');
+    // A pré-renderização leve rodou antes, em 360 × 640, e a
+    // solicitação da renderização completa nasceu dela.
+    assert.equal(resultado.relatorio.renderizacao.taxaVideo.calibracao.largura,
+      360);
     assert.equal(resultado.relatorio.renderizacao.configuracaoVideo.taxaSolicitadaBps,
-      29000000);
-    assert.equal(resultado.relatorio.renderizacao.calibracaoVideo, undefined);
-    assert.equal(resultado.relatorio.renderizacao.calibracaoAudio, undefined);
+      17000000);
     assert.deepEqual(resultado.relatorio.renderizacao.taxaVideo.faixaVigenteMbps,
       [10, 12]);
     assert.equal(resultado.relatorio.renderizacao.passadasTaxaVideo, undefined);
@@ -307,7 +309,38 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
 });
 
 import { taxaVideoSolicitadaCalibrada,
-  taxaVideoSolicitadaAjustada } from '../nucleo.js';
+  taxaVideoSolicitadaAjustada, janelasCalibracaoTaxaVideo,
+  taxaSolicitadaDaCalibracao } from '../nucleo.js';
+
+test('pré-renderização leve amostra a peça inteira e traduz a fração', () => {
+  const janelas = janelasCalibracaoTaxaVideo(2705);
+  assert.equal(janelas.length, 6);
+  assert.equal(janelas[0].inicio, 0);
+  assert.equal(janelas[5].inicio + janelas[5].quadros, 2705);
+  assert.equal(janelas.reduce((t, j) => t + j.quadros, 0), 288);
+  // Céu quase parado: em baixa resolução entrega fração pequena da
+  // solicitação na mesma taxa por pixel; a solicitação da
+  // renderização completa sobe para a casa dos 45 Mbps, para
+  // entregar perto de 10,8 sem passar de 12.
+  const solicitadaBaixa = Math.round(29000000 / 9);
+  const bytesCeu = Math.round(solicitadaBaixa * 0.21 / 30 / 8) * 288;
+  const ceu = taxaSolicitadaDaCalibracao({ bytesCalibracao: bytesCeu,
+    quadrosCalibracao: 288, taxaSolicitadaCalibracaoBps: solicitadaBaixa,
+    fatorCorrecao: 1.10 });
+  assert.ok(ceu.taxaSolicitadaBps >= 43000000 &&
+    ceu.taxaSolicitadaBps <= 48000000, `ceu=${ceu.taxaSolicitadaBps}`);
+  // Peça movimentada entrega fração grande: a solicitação cai.
+  const bytesMovimento = Math.round(solicitadaBaixa * 0.43 / 30 / 8) * 288;
+  const movimento = taxaSolicitadaDaCalibracao({
+    bytesCalibracao: bytesMovimento, quadrosCalibracao: 288,
+    taxaSolicitadaCalibracaoBps: solicitadaBaixa, fatorCorrecao: 1.10 });
+  assert.ok(movimento.taxaSolicitadaBps >= 21000000 &&
+    movimento.taxaSolicitadaBps <= 25000000,
+    `movimento=${movimento.taxaSolicitadaBps}`);
+  assert.equal(taxaSolicitadaDaCalibracao({ bytesCalibracao: 0,
+    quadrosCalibracao: 288, taxaSolicitadaCalibracaoBps: solicitadaBaixa }),
+    null);
+});
 
 test('solicitação inicial nasce das medições reais, aprendizado com passo curto', () => {
   // Sem medição guardada, vale a calibrada das medições reais do
@@ -357,12 +390,12 @@ test('ajuste durante a renderização corrige pela fração entregue no conteúd
     `ajustadaMovimento=${ajustadaMovimento}`);
 });
 
-test('renderização única começa ao tocar, sem calibragem prévia', async () => {
+test('calibragem leve antes, renderização completa uma única vez', async () => {
   // Codificador simulado entregando cerca de 37% da taxa solicitada,
-  // como medido no aparelho: nenhum quadro é codificado só para
-  // medir antes; a peça inteira é desenhada e codificada uma única
-  // vez, já com a solicitação calibrada, e o progresso acompanha os
-  // quadros desde o primeiro.
+  // como medido no aparelho: a pré-renderização leve em 360 × 640
+  // amostra janelas reais e calibra a solicitação; depois a peça
+  // inteira é desenhada e codificada uma única vez, em resolução
+  // máxima, e o progresso da calibragem precede o da renderização.
   const quadrosPorCodificador = [];
   class VideoEncoderSimulado {
     static async isConfigSupported(config) { return { supported: true, config }; }
@@ -437,24 +470,34 @@ test('renderização única começa ao tocar, sem calibragem prévia', async () 
     const progressos = [];
     const resultado = await renderizarPacote(pacote, { desenhar: async () => {} },
       { aoProgresso: (p) => progressos.push(p) });
-    // Os 1.800 quadros da peça inteira, cada um uma única vez:
-    // nenhum quadro codificado só para medir antes de começar, e o
-    // ajuste de taxa durante a renderização não recodifica nada.
-    assert.equal(quadrosPorCodificador
-      .reduce((total, q) => total + q.totalQuadros, 0), totalQuadros);
+    // Amostra leve de 288 quadros em 360 × 640; os 1.800 quadros da
+    // peça inteira uma única vez, em 1080 × 1920.
+    const calibragem = quadrosPorCodificador
+      .filter((q) => q.config && q.config.width === 360);
+    const completos = quadrosPorCodificador
+      .filter((q) => q.config && q.config.width === 1080);
+    assert.equal(calibragem.reduce((t, q) => t + q.totalQuadros, 0), 288);
+    assert.equal(completos.reduce((t, q) => t + q.totalQuadros, 0),
+      totalQuadros);
     assert.ok(progressos.every((p) => !('passada' in p)));
-    assert.equal(resultado.relatorio.renderizacao.passadasTaxaVideo, undefined);
-    assert.equal(resultado.relatorio.renderizacao.calibracaoVideo, undefined);
-    assert.equal(resultado.relatorio.renderizacao.desempenho.calibracaoMs,
-      undefined);
+    assert.equal(resultado.relatorio.renderizacao.taxaVideo.calibracao.largura,
+      360);
+    assert.equal(resultado.relatorio.renderizacao.taxaVideo.calibracao
+      .quadrosAmostra, 288);
+    assert.ok(resultado.relatorio.renderizacao.desempenho.calibracaoMs >= 0);
     assert.equal(resultado.relatorio.renderizacao.configuracaoVideo.taxaSolicitadaBps,
-      29000000);
+      26500000);
     assert.deepEqual(resultado.relatorio.renderizacao.taxaVideo.faixaVigenteMbps,
       [10, 12]);
-    // Progresso honesto: zero preparando e fração dos quadros já
-    // renderizados, avançando desde o primeiro quadro.
+    // Progresso honesto: preparando, calibragem com porcentagem da
+    // amostra até 100% e só depois a renderização completa.
     assert.deepEqual([progressos[0].etapa, progressos[0].fracao],
       ['preparando', 0]);
+    const calibrando = progressos.filter((p) => p.etapa === 'calibrando');
+    assert.ok(calibrando.length > 0);
+    assert.equal(calibrando[calibrando.length - 1].calibracaoFracao, 1);
+    assert.ok(progressos.indexOf(calibrando[calibrando.length - 1]) <
+      progressos.findIndex((p) => p.etapa === 'renderizando'));
     const renderizando = progressos.filter((p) => p.etapa === 'renderizando');
     assert.ok(renderizando.length > 0);
     assert.equal(renderizando[0].quadro, 1);
@@ -474,12 +517,13 @@ test('renderização única começa ao tocar, sem calibragem prévia', async () 
   }
 });
 
-test('peça fácil de comprimir fecha na faixa pelo ajuste durante a renderização', async () => {
+test('peça fácil de comprimir fecha na faixa pela calibragem leve', async () => {
   // Codificador simulado entregando 24% da solicitação, como o céu
   // quase parado medido no aparelho (24 solicitados, 5,80
-  // entregues): sem ajuste, a peça fecharia perto de 7 Mbps. Com o
-  // ajuste a cada 160 quadros, a solicitação sobe e a peça inteira
-  // fecha entre 10 e 12, cada quadro codificado uma única vez.
+  // entregues): a pré-renderização leve enxerga a fração pequena e
+  // a solicitação da renderização completa já nasce alta, fechando
+  // a peça entre 10 e 12 com cada quadro codificado uma única vez
+  // em resolução máxima.
   const codificadores = [];
   class VideoEncoderSimulado {
     static async isConfigSupported(config) { return { supported: true, config }; }
@@ -552,12 +596,17 @@ test('peça fácil de comprimir fecha na faixa pelo ajuste durante a renderizaç
     };
     const resultado = await renderizarPacote(pacote,
       { desenhar: async () => {} }, { medicaoTaxaVideo: null });
-    // Cada quadro uma única vez, somando todos os codificadores.
-    assert.equal(codificadores.reduce((t, c) => t + c.totalQuadros, 0),
-      totalQuadros);
-    assert.ok(resultado.relatorio.renderizacao.taxaVideo.ajustes.length > 0);
+    // Amostra leve à parte; cada quadro da peça uma única vez em
+    // resolução máxima.
+    assert.equal(codificadores
+      .filter((c) => c.config && c.config.width === 360)
+      .reduce((t, c) => t + c.totalQuadros, 0), 288);
+    assert.equal(codificadores
+      .filter((c) => c.config && c.config.width === 1080)
+      .reduce((t, c) => t + c.totalQuadros, 0), totalQuadros);
     assert.ok(resultado.relatorio.renderizacao.taxaVideo
-      .taxaSolicitadaFinalBps > 40000000);
+      .taxaSolicitadaBps > 40000000,
+      `solicitada=${resultado.relatorio.renderizacao.taxaVideo.taxaSolicitadaBps}`);
     assert.ok(resultado.relatorio.especificacoes.video.taxaMbps >= 10 &&
       resultado.relatorio.especificacoes.video.taxaMbps <= 12,
       `taxa=${resultado.relatorio.especificacoes.video.taxaMbps}`);
