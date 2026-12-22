@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.4.10';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.4.11';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -716,9 +716,8 @@ async function renderizar(opcoes = {}) {
           ultimoStatus = agora;
           $('quadro-render').textContent =
             `Quadro ${progresso.quadro.toLocaleString('pt-BR')} de ${progresso.totalQuadros.toLocaleString('pt-BR')}`;
-          $('medida-etapa').textContent = (progresso.passada > 1
-            ? 'Ajustando a taxa de vídeo · ' : '') +
-            (etapas[progresso.etapa] || progresso.etapa);
+          $('medida-etapa').textContent =
+            etapas[progresso.etapa] || progresso.etapa;
           $('medida-decorrido').textContent = formatarTempo(progresso.decorridoMs);
           $('medida-restante').textContent = progresso.restanteMs != null
             ? `cerca de ${formatarTempo(progresso.restanteMs)}` : 'estimando…';
@@ -727,7 +726,6 @@ async function renderizar(opcoes = {}) {
           $('medida-tamanho').textContent =
             `${(progresso.bytesEscritos / 1048576).toFixed(1).replace('.', ',')} MB`;
           statusRender(
-            `${progresso.passada > 1 ? 'Ajustando a taxa de vídeo · ' : ''}` +
             `${etapas[progresso.etapa] || progresso.etapa} · quadro ` +
             `${progresso.quadro.toLocaleString('pt-BR')} de ${progresso.totalQuadros.toLocaleString('pt-BR')} · ` +
             `${formatarTempo(progresso.decorridoMs)} decorridos` +
