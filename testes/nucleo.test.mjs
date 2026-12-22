@@ -346,10 +346,71 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
     assert.equal(resultado.relatorio.renderizacao.configuracaoAudio.bitrateMode,
       'constant');
     assert.equal(resultado.relatorio.renderizacao.calibracaoAudio.dentroDaFaixa, true);
+    assert.equal(resultado.relatorio.renderizacao.configuracaoVideo.bitrateMode,
+      'constant');
+    assert.equal(resultado.relatorio.renderizacao.calibracaoVideo.dentroDaFaixa, true);
   } finally {
     for (const [nome, valor] of Object.entries(anteriores)) {
       if (valor === undefined) delete globalThis[nome];
       else globalThis[nome] = valor;
     }
   }
+});
+
+import { calibrarConfiguracaoVideo, escolherTentativaCalibracaoVideo,
+  proximaTaxaVideoSolicitada, selecionarQuadrosCalibracaoVideo } from '../nucleo.js';
+
+test('calibração de vídeo corrige a taxa solicitada na proporção do medido', () => {
+  // O caso do aparelho instalado: 12 Mbps solicitados entregaram
+  // 5,42 Mbps em 29 s, a 104,5 quadros/s, arquivo de 67,2 MB.
+  assert.equal(proximaTaxaVideoSolicitada(12000000, 5.42), 26600000);
+  assert.equal(proximaTaxaVideoSolicitada(12000000, 20), 7200000);
+  assert.equal(proximaTaxaVideoSolicitada(50000000, 5.42), 50000000);
+  const escolhida = escolherTentativaCalibracaoVideo([
+    { taxaMedidaMbps: 5.42 }, { taxaMedidaMbps: 12.01 }, { taxaMedidaMbps: 18 }]);
+  assert.equal(escolhida.taxaMedidaMbps, 12.01);
+  const quadros = selecionarQuadrosCalibracaoVideo(3083);
+  assert.equal(quadros.length, 240);
+  assert.ok(quadros.every((q, i) => i === 0 || q > quadros[i - 1]));
+  assert.deepEqual(selecionarQuadrosCalibracaoVideo(30),
+    Array.from({ length: 30 }, (_, i) => i));
+  const candidatas = configuracoesVideoCandidatas();
+  assert.equal(candidatas[0].bitrateMode, 'constant');
+  assert.equal(candidatas[0].bitrate, 12000000);
+  assert.ok(candidatas.findIndex((c) => c.bitrateMode === 'variable') >= 10);
+});
+
+test('calibração de vídeo mede quadros reais e entra na faixa vigente', async () => {
+  // Codificador simulado com o comportamento do Safari no caso
+  // medido: entrega cerca de 45% da taxa solicitada.
+  class CodificadorSimulado {
+    constructor({ output }) { this.output = output; this.encodeQueueSize = 0; }
+    configure(config) { this.config = config; }
+    encode() { this.quadros = (this.quadros || 0) + 1; }
+    async flush() {
+      const bytes = Math.round(this.config.bitrate * (5.42 / 12) *
+        (this.quadros / 30) / 8);
+      this.output({ byteLength: bytes });
+    }
+    close() {}
+  }
+  let desenhados = 0;
+  const resultado = await calibrarConfiguracaoVideo({
+    configInicial: configuracoesVideoCandidatas()[0],
+    quadros: selecionarQuadrosCalibracaoVideo(3083),
+    desenharQuadro: async () => { desenhados++; },
+    canvas: {},
+    ClasseVideoEncoder: CodificadorSimulado,
+    criarVideoFrame: (_canvas, opcoes) => ({ ...opcoes, close() {} }),
+    sondarConfig: async (taxa) => configuracoesVideoCandidatas(taxa)[0],
+  });
+  assert.equal(desenhados, 480);
+  assert.equal(resultado.tentativas.length, 2);
+  assert.ok(Math.abs(resultado.tentativas[0].taxaMedidaMbps - 5.42) < 0.01);
+  assert.equal(resultado.tentativas[1].taxaSolicitadaBps, 26600000);
+  assert.equal(resultado.tentativas[1].bitrateMode, 'constant');
+  assert.equal(resultado.dentroDaFaixa, true);
+  assert.ok(resultado.taxaMedidaMbps >= 8 && resultado.taxaMedidaMbps <= 16);
+  assert.equal(resultado.config.bitrate, 26600000);
+  assert.equal(resultado.config.bitrateMode, 'constant');
 });
