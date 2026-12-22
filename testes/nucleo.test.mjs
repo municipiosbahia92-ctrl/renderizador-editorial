@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  Sha256, analisarCabecalhoWav, analisarEntradasCentrais, caminhoSeguro,
-  hashPacote, movimentoCamada, opacidadeCamada, quadrosDeclarados,
-  retanguloCover, sha256Texto, validarLinhaDoTempo, validarManifesto,
+  MontadorMp4, Sha256, analisarCabecalhoWav, analisarEntradasCentrais,
+  analisarMoovCompleto, caminhoSeguro, conferirArquivoGerado,
+  configuracoesAudioCandidatas, configuracoesVideoCandidatas, hashPacote,
+  movimentoCamada, opacidadeCamada, quadrosDeclarados, retanguloCover,
+  sha256Texto, validarLinhaDoTempo, validarManifesto,
 } from '../nucleo.js';
 
 test('SHA-256 incremental confere com o valor conhecido', () => {
@@ -93,4 +95,70 @@ test('cabeçalho WAV declara canais, amostragem e amostras', () => {
   const wav = analisarCabecalhoWav(bytes);
   assert.equal(wav.canais, 2);
   assert.equal(wav.amostras, 48000);
+});
+
+async function montarMp4Sintetico({ quadros = 90, ordemApresentacao = null } = {}) {
+  const partes = [];
+  let tamanho = 0;
+  const montador = new MontadorMp4(async (posicao, bytes) => {
+    partes.push([posicao, bytes]);
+    tamanho = Math.max(tamanho, posicao + bytes.length);
+  });
+  await montador.iniciar();
+  montador.video.avcC = new Uint8Array([1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]);
+  montador.audio.primingAmostras = 1024;
+  const ordem = ordemApresentacao || Array.from({ length: quadros }, (_, i) => i);
+  for (const quadro of ordem) {
+    montador.adicionarVideo(new Uint8Array(50000), quadro, quadro % 60 === 0);
+  }
+  const amostrasAac = Math.ceil(quadros * 1600 / 1024) + 1;
+  for (let i = 0; i < amostrasAac; i++) {
+    montador.adicionarAudio(new Uint8Array(341), 1024);
+  }
+  const montagem = await montador.finalizar(quadros);
+  const arquivoBytes = new Uint8Array(tamanho);
+  for (const [posicao, bytes] of partes) arquivoBytes.set(bytes, posicao);
+  return { bytes: arquivoBytes, montagem };
+}
+
+test('montador em fluxo gera MP4 lido de volta com as especificações', async () => {
+  const { bytes, montagem } = await montarMp4Sintetico();
+  assert.equal(montagem.bytesArquivo, bytes.length);
+  const analise = analisarMoovCompleto(bytes.subarray(bytes.length - montagem.bytesMoov));
+  assert.equal(analise.video.formato, 'avc1');
+  assert.equal(analise.video.largura, 1080);
+  assert.equal(analise.video.altura, 1920);
+  assert.equal(analise.video.totalAmostras, 90);
+  assert.deepEqual(analise.video.quadrosApresentacao,
+    Array.from({ length: 90 }, (_, i) => i));
+  assert.equal(analise.audio.formato, 'mp4a');
+  assert.equal(analise.audio.canais, 2);
+  assert.equal(analise.audio.amostragemHz, 48000);
+  assert.equal(analise.audio.edicao.mediaTime, 1024);
+  const conferencia = await conferirArquivoGerado(
+    new Blob([bytes], { type: 'video/mp4' }), { duracaoQuadros: 90 });
+  assert.deepEqual(conferencia.defeitos, []);
+  assert.ok(conferencia.especificacoes.video.taxaMbps > 11.9);
+  assert.ok(conferencia.especificacoes.audio.taxaKbps > 110);
+});
+
+test('ordem de decodificação com quadros B preserva a apresentação', async () => {
+  const ordem = [0, 3, 1, 2, 6, 4, 5, 9, 7, 8];
+  const { bytes, montagem } = await montarMp4Sintetico(
+    { quadros: 10, ordemApresentacao: ordem });
+  const analise = analisarMoovCompleto(bytes.subarray(bytes.length - montagem.bytesMoov));
+  assert.deepEqual(analise.video.quadrosApresentacao, ordem);
+});
+
+test('configurações candidatas declaram a calibragem vigente', () => {
+  const video = configuracoesVideoCandidatas()[0];
+  assert.equal(video.width, 1080);
+  assert.equal(video.height, 1920);
+  assert.equal(video.bitrate, 12000000);
+  assert.equal(video.framerate, 30);
+  assert.equal(video.avc.format, 'avc');
+  assert.equal(video.colorSpace.fullRange, false);
+  const audio = configuracoesAudioCandidatas()[0];
+  assert.deepEqual(audio, { codec: 'mp4a.40.2', sampleRate: 48000,
+    numberOfChannels: 2, bitrate: 128000 });
 });
