@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.6.1';
+export const VERSAO_APLICATIVO = '0.6.2';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -833,7 +833,7 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
     if (!porCaminho.has(nome)) defeitosEstrutura.push(defeito('arquivo do pacote', `ausente: ${nome}`, 'presente'));
   }
   if (defeitosEstrutura.length) throw new ErroPacote(defeitosEstrutura);
-  registrar('estrutura', 'Estrutura do ZIP', `${entradas.length} arquivos, caminhos seguros e sem duplicidade.`);
+  registrar('estrutura', 'Estrutura', `${entradas.length} arquivos.`);
 
   const manifesto = await lerJsonEntrada(arquivoZip, porCaminho.get('manifesto.json'));
   const linha = await lerJsonEntrada(arquivoZip, porCaminho.get('linha-do-tempo.json'));
@@ -848,8 +848,8 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
     if (!porCaminho.has(nome)) defeitos.push(defeito('arquivo do inventário', `ausente: ${nome}`, 'presente'));
   }
   if (defeitos.length) throw new ErroPacote(defeitos);
-  registrar('manifesto', 'Manifesto e linha do tempo',
-    `${manifesto.producao.portal} · ${manifesto.duracao_quadros} quadros · pacote ${manifesto.pacote_id}.`);
+  registrar('manifesto', 'Manifesto',
+    `${manifesto.producao.portal} · ${manifesto.duracao_quadros} quadros`);
 
   const bytesDescompactados = [...inventario.values()].reduce((s, a) => s + a.bytes, 0) +
     porCaminho.get('manifesto.json').tamanho;
@@ -871,8 +871,8 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
           `${Math.ceil(necessario / 1048576)} MB para pacote, vídeo e margem`,
           'liberar espaço no aparelho e adicionar o pacote de novo')]);
       }
-      registrar('espaco', 'Espaço no aparelho',
-        `${Math.round(livre / 1048576)} MB livres estimados para ${Math.ceil(necessario / 1048576)} MB de trabalho.`);
+      registrar('espaco', 'Espaço',
+        `${Math.round(livre / 1048576)} MB livres · ${Math.ceil(necessario / 1048576)} MB necessários`);
     }
   }
 
@@ -951,8 +951,8 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
   if (erroExtracao) throw erroExtracao;
   avisarExtracao(entradas.length ? entradas[entradas.length - 1].caminho : '', true);
   relatorio.temposMs = { extracaoEConferencia: Math.round(performance.now() - inicioExtracao) };
-  registrar('integridade', 'Integridade dos arquivos',
-    `${entradas.length} arquivos extraídos em fluxo, tamanhos e SHA-256 conferindo com o inventário.`);
+  registrar('integridade', 'Integridade',
+    `${entradas.length} arquivos · SHA-256 conferido`);
 
   const pacote = { manifesto, linha, relatorio, raiz: raizPacote, textos: {},
     async arquivo(caminho) {
@@ -966,8 +966,7 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
     }
     pacote.textos[campo] = texto;
   }
-  registrar('textos', 'Matéria e legenda da postagem',
-    'Textos completos no pacote, prontos para copiar ao concluir a renderização.');
+  registrar('textos', 'Matéria e legenda', 'Textos completos.');
   await validarMidiaPacote(pacote, registrar);
   return pacote;
 }
@@ -1228,8 +1227,7 @@ async function validarMidiaPacote(pacote, registrar) {
   }
   pacote.videos = videos;
   if (!defeitos.length) {
-    registrar('segmentos', 'Segmentos de vídeo',
-      `${videos.size} arquivos H.264 conferidos em dimensões, taxa e quadros da janela declarada.`);
+    registrar('segmentos', 'Segmentos', `${videos.size} arquivos H.264.`);
   }
 
   if (typeof createImageBitmap !== 'undefined') {
@@ -1266,8 +1264,7 @@ async function validarMidiaPacote(pacote, registrar) {
     });
     pacote.imagens = imagens;
     if (!defeitos.length) {
-      registrar('imagens', 'Fotografias e camadas gráficas',
-        'Foto inferior, título e selo, marca d’água e miniaturas nas dimensões declaradas.');
+      registrar('imagens', 'Imagens', 'Dimensões declaradas.');
     }
   }
 
@@ -1285,8 +1282,7 @@ async function validarMidiaPacote(pacote, registrar) {
       defeitos.push(defeito('amostras do áudio master', wav.amostras, linha.audio.amostras));
     }
     if (!defeitos.length) {
-      registrar('audio', 'Áudio master',
-        `WAV dual-mono a 48 kHz com ${wav.amostras.toLocaleString('pt-BR')} amostras por canal.`);
+      registrar('audio', 'Áudio', `Dual-mono · 48 kHz · ${wav.amostras.toLocaleString('pt-BR')} amostras`);
     }
   } catch (erro) {
     if (erro instanceof ErroPacote) defeitos.push(...erro.defeitos);
@@ -2642,9 +2638,9 @@ export async function conferirArquivoGerado(arquivo, esperado) {
     conferencias.push({ id, titulo, ok, detalhe });
     if (!ok) defeitos.push(defeito(titulo, medido, vigente, ROTA_SERVIDOR));
   };
-  conferir('estrutura', 'Estrutura do MP4',
+  conferir('estrutura', 'Estrutura',
     analise.caixasTopo.map((c) => c.tipo).join(',') === 'ftyp,mdat,moov',
-    `Caixas ${analise.caixasTopo.map((c) => c.tipo).join(', ')}; ${arquivo.size.toLocaleString('pt-BR')} bytes.`,
+    `${analise.caixasTopo.map((c) => c.tipo).join(', ')} · ${arquivo.size.toLocaleString('pt-BR')} bytes`,
     analise.caixasTopo.map((c) => c.tipo).join(','), 'ftyp,mdat,moov');
   if (!video || !audio) {
     throw new ErroPacote([defeito('trilhas do MP4 gerado',
@@ -2657,54 +2653,48 @@ export async function conferirArquivoGerado(arquivo, esperado) {
   conferir('video', 'Vídeo H.264',
     video.formato === 'avc1' && video.largura === LARGURA && video.altura === ALTURA &&
       sequenciaIntegra,
-    `${video.formato} ${video.largura} × ${video.altura}, ${video.totalAmostras.toLocaleString('pt-BR')} quadros, ` +
-      `${video.quadrosChave} quadros-chave, apresentação ${sequenciaIntegra ? 'íntegra de 0 ao último' : 'com falha'}.`,
+    `${video.largura} × ${video.altura} · ${video.totalAmostras.toLocaleString('pt-BR')} quadros · ` +
+      `apresentação ${sequenciaIntegra ? 'íntegra' : 'com falha'}`, 
     `${video.formato} ${video.largura}×${video.altura} ${video.totalAmostras} quadros`,
     `avc1 ${LARGURA}×${ALTURA} ${esperado.duracaoQuadros} quadros`);
   const taxaVideoMbps = video.taxaBitsPorSegundo / 1000000;
   conferir('taxa-video', 'Taxa de vídeo',
     taxaVideoMbps >= TAXA_VIDEO_MINIMA_MBPS && taxaVideoMbps <= TAXA_VIDEO_MAXIMA_MBPS,
-    `${taxaVideoMbps.toFixed(2).replace('.', ',')} Mbps medidos no arquivo ` +
-      `(faixa vigente de 10 a 12 Mbps, alvo de 11 Mbps).`,
+    `${taxaVideoMbps.toFixed(2).replace('.', ',')} Mbps · faixa 10–12`, 
     `${taxaVideoMbps.toFixed(2)} Mbps`, 'entre 10 e 12 Mbps');
-  conferir('cor', 'Espaço de cor',
+  conferir('cor', 'Cor',
     !video.cor || (video.cor.primarias === 1 && video.cor.transferencia === 1 &&
       video.cor.matriz === 1 && !video.cor.faixaCompleta),
-    video.cor ? 'BT.709 de faixa limitada declarado no arquivo.' : 'Sem declaração de cor no arquivo.',
+    video.cor ? 'BT.709 limitado.' : 'Sem declaração.',
     video.cor ? JSON.stringify(video.cor) : 'ausente', 'BT.709 limitado');
   const taxaAudioKbps = audio.taxaBitsPorSegundo / 1000;
-  conferir('audio', 'Áudio AAC dual-mono',
+  conferir('audio', 'Áudio AAC',
     audio.formato === 'mp4a' && audio.canais === 2 && audio.amostragemHz === AMOSTRAGEM_AUDIO,
-    `${audio.formato}, ${audio.canais} canais, ${audio.amostragemHz} Hz, ` +
-      `${audio.totalAmostras.toLocaleString('pt-BR')} amostras AAC.`,
+    `${audio.canais} canais · ${audio.amostragemHz} Hz`, 
     `${audio.formato} ${audio.canais} canais ${audio.amostragemHz} Hz`,
     `mp4a 2 canais ${AMOSTRAGEM_AUDIO} Hz`);
   conferir('taxa-audio', 'Taxa de áudio',
     taxaAudioKbps >= TAXA_AUDIO_MINIMA_KBPS && taxaAudioKbps <= TAXA_AUDIO_MAXIMA_KBPS,
-    `${taxaAudioKbps.toFixed(1).replace('.', ',')} kbps medidos no arquivo (alvo de 128 kbps).`,
+    `${taxaAudioKbps.toFixed(1).replace('.', ',')} kbps · alvo 128`,
     `${taxaAudioKbps.toFixed(1)} kbps`, 'entre 110 e 145 kbps');
   const duracaoEsperada = esperado.duracaoQuadros / QUADROS_POR_SEGUNDO;
-  conferir('duracao', 'Duração da peça',
+  conferir('duracao', 'Duração',
     Math.abs((audio.edicao ? audio.edicao.duracaoMs / 1000 : audio.duracaoSegundos) - duracaoEsperada) <= 0.05 &&
       Math.abs(video.duracaoSegundos - duracaoEsperada) <= 0.05,
-    `Vídeo ${video.duracaoSegundos.toFixed(2).replace('.', ',')} s e edição de áudio ` +
-      `${((audio.edicao ? audio.edicao.duracaoMs : 0) / 1000).toFixed(2).replace('.', ',')} s ` +
-      `para ${duracaoEsperada.toFixed(2).replace('.', ',')} s de peça.`,
+    `${video.duracaoSegundos.toFixed(2).replace('.', ',')} s`, 
     `${video.duracaoSegundos.toFixed(2)} s`, `${duracaoEsperada.toFixed(2)} s`);
 
   let identidade = null;
   if (typeof AudioDecoder !== 'undefined') {
     identidade = await medirIdentidadeCanais(arquivo, audio).catch((erro) => ({ erro: String(erro.message || erro) }));
     if (identidade && !identidade.erro) {
-      conferir('dual-mono', 'Canais idênticos no mesmo nível',
+      conferir('dual-mono', 'Canais idênticos',
         identidade.diferencaRmsRelativa <= 0.01,
-        `Diferença RMS entre esquerdo e direito de ` +
-          `${(identidade.diferencaRmsRelativa * 100).toFixed(3).replace('.', ',')}% do nível do sinal, ` +
-          `medida em ${identidade.amostrasMedidas.toLocaleString('pt-BR')} amostras decodificadas do AAC.`,
+        `Diferença RMS ${(identidade.diferencaRmsRelativa * 100).toFixed(3).replace('.', ',')}%`,
         `${(identidade.diferencaRmsRelativa * 100).toFixed(3)}%`, 'até 1%');
     } else {
-      conferir('dual-mono', 'Canais idênticos no mesmo nível', false,
-        `Decodificação do AAC para medição não concluída: ${identidade ? identidade.erro : 'indisponível'}.`,
+      conferir('dual-mono', 'Canais idênticos', false,
+        `Medição não concluída: ${identidade ? identidade.erro : 'indisponível'}.`,
         identidade ? identidade.erro : 'indisponível', 'medição dos dois canais');
     }
   }

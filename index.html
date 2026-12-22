@@ -11,20 +11,20 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#06132B}body{background:#06132B;color:#FFFFFF}</style>
-<link rel="stylesheet" href="styles.css?v=0.6.1">
-<link rel="modulepreload" href="nucleo.js?v=0.6.1">
+<link rel="stylesheet" href="styles.css?v=0.6.2">
+<link rel="modulepreload" href="nucleo.js?v=0.6.2">
 </head>
 <body>
-<a class="pular" href="#passo1">Pular para adicionar o pacote</a>
+<a class="pular" href="#passo1">Adicionar pacote</a>
 <main>
   <header>
     <div class="marca">
       <span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10 9.2v5.6L15 12z" fill="currentColor" stroke="none"/></svg></span>
       <div>
         <h1>Renderizador Editorial</h1>
-        <p class="versao-cabecalho">Versão <span id="versao-app">0.6.1</span></p>
+        <p class="versao-cabecalho">Versão <span id="versao-app">0.6.2</span></p>
       </div>
-      <button id="btn-menu" class="btn-menu" type="button" aria-label="Abrir menu: ajuda, configurações e diagnóstico" aria-haspopup="true" aria-expanded="false" aria-controls="menu-painel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <button id="btn-menu" class="btn-menu" type="button" aria-label="Abrir menu" aria-haspopup="true" aria-expanded="false" aria-controls="menu-painel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
 
 
@@ -38,26 +38,25 @@
 
   <section class="card" id="cartao-recuperacao" hidden aria-labelledby="titulo-recuperacao">
     <h2 id="titulo-recuperacao">O aplicativo não terminou de abrir</h2>
-    <p id="texto-recuperacao">Algo interrompeu a abertura neste aparelho. Recarregue o aplicativo; se continuar, limpe a cópia guardada e recarregue, ou abra no Safari, onde o ícone de escudo permite recarregar com as proteções reduzidas.</p>
-    <button id="btn-recarregar" class="primary">Recarregar o aplicativo</button>
-    <button id="btn-limpar-copia" class="secondary">Limpar a cópia guardada e recarregar</button>
+    <p id="texto-recuperacao">Recarregue. Se continuar, limpe a cópia guardada ou abra no Safari.</p>
+    <button id="btn-recarregar" class="primary">Recarregar</button>
+    <button id="btn-limpar-copia" class="secondary">Limpar cópia e recarregar</button>
     <button id="btn-abrir-safari" class="secondary">Abrir no Safari</button>
   </section>
 
   <section class="card" id="cartao-atualizacao" hidden aria-labelledby="titulo-atualizacao">
     <h2 id="titulo-atualizacao">Versão nova disponível</h2>
-    <p id="texto-atualizacao">Há uma versão nova do aplicativo. Atualize antes de começar um trabalho; nenhuma atualização entra no meio de uma renderização.</p>
-    <button id="btn-atualizar" class="primary">Atualizar agora</button>
-    <button id="btn-atualizar-depois" class="secondary">Atualizar depois</button>
+    <p id="texto-atualizacao">Atualize antes de começar.</p>
+    <button id="btn-atualizar" class="primary">Atualizar</button>
+    <button id="btn-atualizar-depois" class="secondary">Depois</button>
   </section>
 
 
   <section class="card" id="cartao-passo1" aria-labelledby="passo1">
-    <h2 id="passo1" tabindex="-1">Adicione o pacote da pauta</h2>
-    <p>Escolha o arquivo ZIP da pauta. Nada sai do celular.</p>
+    <h2 id="passo1" tabindex="-1">Adicionar pacote ZIP</h2>
+    <p>Processamento local, neste aparelho.</p>
     <div class="zona-pacote">
       <span class="icone-zip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span>
-      <p class="rotulo-arquivo">Escolher arquivo ZIP</p>
       <!-- Um único botão com múltiplas capacidades: atrás dele vivem
            as formas de acionamento do seletor nativo. Cada toque usa
            uma forma; se a folha voltar sem escolha, o toque seguinte
@@ -67,29 +66,28 @@
       <button id="btn-escolher-pacote" class="botao-arquivo" type="button">Escolher o pacote ZIP</button>
       <input id="arquivo-pacote" type="file" tabindex="-1" aria-hidden="true">
     </div>
-    <p class="dica-arquivo">O pacote costuma estar em <strong>Recentes</strong> ou <strong>Downloads</strong> — toque no arquivo <strong>.zip</strong> da pauta. Se a folha abrir branca ou voltar sem escolha, toque de novo no mesmo botão: ele tenta outra forma de abrir os arquivos, automaticamente, sem perder nada. A leitura do ZIP acontece neste aparelho, sem envio para servidor.</p>
+    <p class="dica-arquivo"><strong>Recentes</strong> ou <strong>Downloads</strong> · arquivo <strong>.zip</strong> da pauta. Folha branca? Toque de novo.</p>
     <details id="alternativa-importacao" class="alternativa-importacao">
-      <summary>Outra forma de importar o pacote</summary>
-      <p>Se a folha de arquivos não entregar o pacote neste aplicativo, importe pelo link direto do ZIP ou abra no Safari. O processamento continua neste aparelho.</p>
-      <label class="campo-link" for="link-pacote">Link direto do pacote ZIP</label>
+      <summary>Importar pelo link</summary>
+      <label class="campo-link" for="link-pacote">Link direto do ZIP</label>
       <input id="link-pacote" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://…/pacote.zip">
       <button id="btn-importar-link" class="secondary" type="button">Importar pelo link</button>
-      <p class="dica-arquivo" id="rota-safari" hidden>Também dá para <a id="link-abrir-safari" href="./index.html" target="_blank" rel="noopener">abrir o Renderizador no Safari</a> e escolher o pacote por lá; a renderização é a mesma.</p>
+      <p class="dica-arquivo" id="rota-safari" hidden>Ou <a id="link-abrir-safari" href="./index.html" target="_blank" rel="noopener">abrir no Safari</a>.</p>
     </details>
     <progress id="progresso-pacote" max="1" value="0" hidden aria-label="Progresso da leitura e conferência do pacote"></progress>
     <p id="status-pacote" role="status" aria-live="polite"></p>
     <details id="conferencias-pacote-caixa" hidden>
-      <summary>Conferências do pacote</summary>
+      <summary>Conferências</summary>
       <ul id="conferencias" class="resultados"></ul>
       <details id="detalhes-pacote-caixa" hidden>
-        <summary>Detalhes para conferência</summary>
+        <summary>Detalhes</summary>
         <pre id="detalhes-pacote">{}</pre>
       </details>
     </details>
   </section>
 
   <section class="card" id="cartao-pauta" hidden aria-labelledby="passo2">
-    <h2 id="passo2" tabindex="-1">Confira a pauta</h2>
+    <h2 id="passo2" tabindex="-1">Pauta</h2>
     <div class="pauta">
       <img id="miniatura-pauta" alt="Miniatura de abertura da peça">
       <div>
@@ -98,15 +96,15 @@
         <p id="resumo-pauta"></p>
       </div>
     </div>
-    <p class="aviso-preparo"><strong>Antes de renderizar:</strong> aparelho na tomada, aplicativo aberto e tela acesa durante todo o processo.</p>
+    <p class="aviso-preparo">Na tomada, aplicativo aberto, tela acesa.</p>
     <div class="acoes-duplas">
-      <button id="btn-renderizar-topo" class="primary">Começar renderização</button>
+      <button id="btn-renderizar-topo" class="primary">Renderizar</button>
       <button id="btn-trocar-pacote" class="secondary discreto">Trocar pacote</button>
     </div>
     <details class="previa-caixa" id="caixa-previa">
-      <summary>Especificações e prévia dos quadros</summary>
+      <summary>Especificações e prévia</summary>
     <ul id="especificacoes-pauta" class="especificacoes"></ul>
-    <h3>Prévia dos quadros desenhados neste aparelho</h3>
+    <h3>Prévia</h3>
     <div class="quadros-declarados" id="quadros-declarados" aria-label="Quadros declarados da prévia"></div>
     <div class="moldura"><canvas id="previa" width="1080" height="1920" role="img" aria-label="Prévia do quadro desenhado no aparelho"></canvas></div>
     <p id="status-quadro" role="status" aria-live="polite"></p>
@@ -115,14 +113,13 @@
       <input id="quadro-escolhido" type="number" min="0" step="1" value="0">
     </label>
     <input id="quadro-controle" type="range" min="0" max="0" step="1" value="0" aria-label="Escolher quadro da prévia">
-    <button id="btn-desenhar" class="primary">Desenhar quadro escolhido</button>
-    <button id="btn-relatorio-pacote" class="secondary">Compartilhar relatório da prévia</button>
+    <button id="btn-desenhar" class="primary">Desenhar quadro</button>
+    <button id="btn-relatorio-pacote" class="secondary">Relatório da prévia</button>
     </details>
   </section>
 
   <section class="card" id="cartao-render" hidden aria-labelledby="passo3">
-    <h2 id="passo3" tabindex="-1">Renderize o vídeo neste aparelho</h2>
-    <p>Mantenha o aplicativo aberto, a tela acesa e, se puder, o aparelho na tomada.</p>
+    <h2 id="passo3" tabindex="-1">Renderização</h2>
     <button id="btn-renderizar" class="primary" hidden>Renderizar de novo</button>
     <button id="btn-voltar-pauta" class="secondary discreto" hidden>Voltar à pauta</button>
     <div class="painel-render">
@@ -131,17 +128,17 @@
       <p class="quadro-atual" id="quadro-render" hidden></p>
     </div>
     <details class="medidas-caixa">
-      <summary>Detalhes da renderização</summary>
+      <summary>Detalhes</summary>
     <dl class="medidas" id="medidas-render" hidden>
       <div><dt>Etapa</dt><dd id="medida-etapa">—</dd></div>
-      <div><dt>Tempo decorrido</dt><dd id="medida-decorrido">—</dd></div>
-      <div><dt>Tempo restante (estimativa)</dt><dd id="medida-restante">—</dd></div>
+      <div><dt>Decorrido</dt><dd id="medida-decorrido">—</dd></div>
+      <div><dt>Restante</dt><dd id="medida-restante">—</dd></div>
       <div><dt>Velocidade</dt><dd id="medida-velocidade">—</dd></div>
-      <div><dt>Arquivo em formação</dt><dd id="medida-tamanho">—</dd></div>
+      <div><dt>Arquivo</dt><dd id="medida-tamanho">—</dd></div>
     </dl>
     </details>
-    <p id="status-render" role="status" aria-live="polite">Pronto para renderizar a pauta conferida acima.</p>
-    <button id="btn-cancelar-render" class="secondary perigo" hidden>Cancelar renderização</button>
+    <p id="status-render" role="status" aria-live="polite"></p>
+    <button id="btn-cancelar-render" class="secondary perigo" hidden>Cancelar</button>
   </section>
 
   <section class="card" id="cartao-pronto" hidden aria-labelledby="passo4">
@@ -150,25 +147,25 @@
     <p id="resumo-pronto"></p>
     <p id="aviso-pronto" role="alert" hidden></p>
     <details id="conferencias-pronto-caixa">
-      <summary>Conferência do arquivo</summary>
+      <summary>Conferência</summary>
       <ul id="conferencias-pronto" class="resultados"></ul>
-      <button id="btn-relatorio-render" class="secondary">Baixar ou compartilhar relatório</button>
+      <button id="btn-relatorio-render" class="secondary">Relatório</button>
     </details>
     <button id="btn-salvar-fotos" class="primary">Salvar em Fotos</button>
-    <p id="status-salvar" role="status" aria-live="polite">Toque em Salvar em Fotos e confirme na folha do iPhone. Se cancelar na folha, o vídeo continua aqui para tentar de novo, sem renderizar outra vez.</p>
+    <p id="status-salvar" role="status" aria-live="polite"></p>
     <div class="linha-acoes">
     <button id="btn-compartilhar-video" class="secondary discreto">Compartilhar vídeo</button>
-    <button id="btn-outro-pacote" class="secondary discreto">Renderizar outro pacote</button>
+    <button id="btn-outro-pacote" class="secondary discreto">Outro pacote</button>
     </div>
     <section class="textos-postagem" aria-labelledby="titulo-textos-postagem">
-      <h3 id="titulo-textos-postagem">Matéria e legenda da postagem</h3>
+      <h3 id="titulo-textos-postagem">Matéria e legenda</h3>
       <div class="linha-texto"><h4>Matéria</h4><button id="btn-copiar-materia" class="secondary discreto">Copiar matéria</button></div>
-      <details><summary>Ver o texto da matéria</summary>
+      <details><summary>Ver matéria</summary>
       <textarea id="texto-materia" readonly rows="12" aria-label="Texto completo da matéria"></textarea>
       </details>
       <p id="status-copiar-materia" role="status" aria-live="polite"></p>
       <div class="linha-texto"><h4>Legenda</h4><button id="btn-copiar-legenda" class="secondary discreto">Copiar legenda</button></div>
-      <details><summary>Ver o texto da legenda</summary>
+      <details><summary>Ver legenda</summary>
       <textarea id="texto-legenda" readonly rows="7" aria-label="Texto completo da legenda da postagem"></textarea>
       </details>
       <p id="status-copiar-legenda" role="status" aria-live="polite"></p>
@@ -194,34 +191,32 @@
   </nav>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
-      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Estado offline: conferindo…</span></span>
+      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span>
       <button id="btn-buscar-atualizacao" class="secondary">Buscar atualização</button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.6.1. Toque em Buscar atualização para conferir se há uma versão nova.</p>  </section>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.6.2</p>  </section>
   <section class="card" id="cartao-historico" aria-labelledby="titulo-historico">
-    <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19a2 2 0 0 1 2-2h13"/></svg>Textos guardados</p>
     <h2 id="titulo-historico" tabindex="-1">Histórico</h2>
-    <p>A cada pacote lido e renderização, título, matéria e legenda ficam guardados aqui, com data, horário e dados da pauta e da renderização. Só textos leves neste aparelho: o ZIP não fica guardado e o vídeo segue na galeria, como você salvar.</p>
-    <label class="campo-link" for="busca-historico">Buscar no histórico</label>
+    <label class="campo-link" for="busca-historico">Buscar</label>
     <input id="busca-historico" type="search" autocomplete="off" placeholder="Manchete, portal ou data">
-    <p id="resumo-historico" role="status" aria-live="polite">Conferindo o histórico…</p>
+    <p id="resumo-historico" role="status" aria-live="polite"></p>
     <ul id="lista-historico" class="lista-historico"></ul>
     <div id="detalhe-historico" hidden>
       <h3 id="historico-titulo"></h3>
       <dl class="medidas historico-medidas" id="historico-dados"></dl>
       <div class="linha-texto"><h4>Matéria</h4><button id="btn-historico-copiar-materia" class="secondary discreto" type="button">Copiar matéria</button></div>
-      <details><summary>Ver o texto da matéria</summary>
+      <details><summary>Ver matéria</summary>
       <textarea id="historico-materia" readonly rows="12" aria-label="Texto completo da matéria guardada"></textarea>
       </details>
       <p id="status-historico-materia" role="status" aria-live="polite"></p>
       <div class="linha-texto"><h4>Legenda</h4><button id="btn-historico-copiar-legenda" class="secondary discreto" type="button">Copiar legenda</button></div>
-      <details><summary>Ver o texto da legenda</summary>
+      <details><summary>Ver legenda</summary>
       <textarea id="historico-legenda" readonly rows="7" aria-label="Texto completo da legenda guardada"></textarea>
       </details>
       <p id="status-historico-legenda" role="status" aria-live="polite"></p>
       <div class="linha-acoes">
-        <button id="btn-historico-fechar" class="secondary discreto" type="button">Voltar à lista</button>
-        <button id="btn-historico-apagar" class="secondary discreto perigo-texto" type="button">Apagar este registro</button>
+        <button id="btn-historico-fechar" class="secondary discreto" type="button">Voltar</button>
+        <button id="btn-historico-apagar" class="secondary discreto perigo-texto" type="button">Apagar registro</button>
       </div>
     </div>
     <div class="acoes-duplas">
@@ -229,65 +224,59 @@
       <button id="btn-importar-historico" class="secondary" type="button">Importar histórico</button>
     </div>
     <input id="arquivo-historico" type="file" accept=".zip,application/zip" tabindex="-1" aria-hidden="true" class="seletor-temporario">
-    <p class="dica-arquivo">Exportar gera um ZIP leve com título, matéria e legenda de cada pauta: na folha do iPhone, escolha <strong>Salvar em Arquivos</strong> e a pasta do histórico. Importar lê esse mesmo ZIP e restaura os registros, sem duplicar.</p>
     <p id="status-historico" role="status" aria-live="polite"></p>
   </section>
   <section class="card" aria-labelledby="titulo-inicio">
-    <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/></svg>Fluxo da peça</p>
     <h2 id="titulo-inicio">Como funciona</h2>
     <ol class="passos-resumo">
-      <li><strong>Baixe o pacote ZIP</strong> pelo Drive ou salve o arquivo recebido nos seus documentos.</li>
-      <li><strong>Adicione o pacote aqui</strong> e confira a pauta na tela.</li>
-      <li><strong>Toque em renderizar</strong> e acompanhe o progresso, quadro a quadro.</li>
-      <li><strong>Salve o vídeo em Fotos</strong>, copie a matéria e a legenda na tela final e poste manualmente, como sempre. Os textos ficam guardados no Histórico do menu.</li>
+      <li>Adicionar o pacote ZIP</li>
+      <li>Conferir a pauta</li>
+      <li>Renderizar</li>
+      <li>Salvar em Fotos e copiar os textos</li>
     </ol>
-    <p class="privacidade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Tudo acontece neste celular: o pacote não é enviado para servidor algum e o aplicativo não acessa suas contas.</span></p>
+    <p class="privacidade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Processamento local. Nada é enviado.</span></p>
     <div class="acoes-duplas">
       <button id="btn-comecar" class="primary">Adicionar pacote</button>
-      <button id="btn-ajuda-inicio" class="secondary">Ver ajuda passo a passo</button>
+      <button id="btn-ajuda-inicio" class="secondary">Ajuda</button>
     </div>
   </section>
   <section class="card" id="cartao-ajuda" aria-labelledby="titulo-ajuda">
-    <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.8-.9 1.7M12 17v.01"/></svg>Suporte</p>
     <h2 id="titulo-ajuda" tabindex="-1">Ajuda</h2>
     <details>
-      <summary>Baixar o pacote e encontrá-lo no aparelho</summary>
-      <p>Baixe o ZIP pelo Drive ou salve o arquivo recebido pelo chat nos seus documentos. No passo 1, toque em <strong>Escolher o pacote ZIP</strong>; o pacote costuma aparecer em <strong>Recentes</strong> ou <strong>Downloads</strong>. Escolha o <strong>.zip</strong> da pauta — outro tipo de arquivo é recusado na hora, com o nome dele na tela. Se a folha abrir branca ou voltar sem escolha no aplicativo instalado, toque de novo no mesmo botão: ele alterna sozinho a forma de abrir os arquivos a cada tentativa e memoriza a forma que funcionar. Copiar o ZIP no Arquivos (toque e segure, <strong>Copiar</strong>) e colar na tela inicial do Renderizador também entra, assim como abrir o endereço no Safari e escolher o pacote por lá.</p>
+      <summary>Encontrar o pacote</summary>
+      <p><strong>Recentes</strong> ou <strong>Downloads</strong>, arquivo <strong>.zip</strong> da pauta. Folha branca ou sem escolha: toque de novo no mesmo botão. Alternativas: colar o ZIP copiado no Arquivos, importar pelo link ou abrir no Safari.</p>
     </details>
     <details>
-      <summary>Instalar na tela de início e usar sem internet</summary>
-      <p>No Safari, toque em <strong>Compartilhar</strong> e depois em <strong>Adicionar à Tela de Início</strong>. Abra uma vez com internet para o aplicativo se guardar no aparelho; depois ele abre e renderiza sem internet.</p>
+      <summary>Instalar e usar offline</summary>
+      <p>No Safari: <strong>Compartilhar → Adicionar à Tela de Início</strong>. Abra uma vez com internet; depois funciona offline.</p>
     </details>
     <details>
-      <summary>Tela branca no aplicativo instalado e o escudo de segurança do Safari</summary>
-      <p>O ícone de escudo que aparece no Safari é da <strong>Proteção Avançada contra Rastreamento e Impressão Digital</strong> do iPhone: ela embaralha leituras de tela, canvas e áudio para sites não reconhecerem o aparelho, e o Safari oferece <strong>recarregar com as proteções reduzidas</strong> quando a página não se comporta. Esse recarregamento vale só para aquela aba do Safari.</p>
-      <p>No aplicativo salvo na tela de início não há barra de endereço nem escudo, então esse caminho não existe aqui dentro, e a redução feita na aba do Safari não passa para o aplicativo instalado, que guarda cópia e armazenamento próprios. Se a tela ficar branca aqui, feche e reabra o aplicativo com internet e confira a versão no cabeçalho; persistindo, use <strong>Recarregar o aplicativo</strong> ou <strong>Limpar a cópia guardada e recarregar</strong> no cartão de recuperação, ou abra o endereço no Safari e trabalhe por lá.</p>
-      <p>Para a proteção valer só na Navegação Privada, em vez de em toda a navegação: <strong>Ajustes &gt; Apps &gt; Safari &gt; Avançado &gt; Proteção Avançada contra Rastreamento e Impressão Digital</strong> e escolha a opção da Navegação Privada. Depois apague o ícone da tela de início e adicione de novo pelo Safari, para o aplicativo nascer com a cópia nova.</p>
+      <summary>Tela branca no instalado</summary>
+      <p>O escudo do Safari (Proteção Avançada) só vale na aba, não no aplicativo instalado. Aqui: reabra com internet, use <strong>Recarregar</strong> ou <strong>Limpar cópia</strong>, ou trabalhe pelo Safari.</p>
+      <p>Proteção só na Navegação Privada: <strong>Ajustes → Apps → Safari → Avançado → Proteção Avançada contra Rastreamento e Impressão Digital</strong>. Depois apague o ícone e adicione de novo.</p>
     </details>
     <details>
-      <summary>O pacote foi recusado</summary>
-      <p>A tela nomeia o ponto encontrado e a rota: baixar o pacote de novo, pedir um pacote novo ao sistema ou renderizar no servidor. Nenhuma renderização começa com pacote incompleto ou divergente.</p>
+      <summary>Pacote recusado</summary>
+      <p>A tela nomeia o defeito e a rota. Nada renderiza com pacote divergente.</p>
     </details>
     <details>
-      <summary>A renderização foi interrompida</summary>
-      <p>Se a tela bloquear ou você trocar de aplicativo, o iPhone pode pausar o processo. Volte ao aplicativo e veja o estado nomeado na tela; se o trabalho se perdeu, renderize de novo a partir do mesmo pacote, com o aparelho na tomada e a tela acesa.</p>
+      <summary>Renderização interrompida</summary>
+      <p>Tela bloqueada ou troca de aplicativo pode pausar o processo. Volte e veja o estado; se perdeu, renderize de novo, na tomada e com a tela acesa.</p>
     </details>
     <details>
-      <summary>Salvar em Fotos e copiar matéria e legenda</summary>
-      <p>No passo 4, toque em <strong>Salvar em Fotos</strong> e confirme <strong>Salvar Vídeo</strong> na folha do iPhone. A matéria completa e a legenda da postagem aparecem na mesma tela, cada uma com seu botão de copiar.</p>
+      <summary>Salvar e copiar textos</summary>
+      <p><strong>Salvar em Fotos → Salvar Vídeo</strong> na folha. Matéria e legenda têm botão de copiar na tela final.</p>
     </details>
     <details>
-      <summary>Histórico de textos, exportação e restauração</summary>
-      <p>A cada pacote lido e renderização, o título, a matéria e a legenda ficam guardados automaticamente no <strong>Histórico</strong>, dentro do menu, com data, horário e dados da pauta e da renderização. São só textos leves neste aparelho: o ZIP do pacote não fica guardado e o vídeo segue na galeria. Limpar os arquivos temporários não apaga o histórico.</p>
-      <p>Em <strong>Exportar histórico</strong>, o aplicativo gera um ZIP leve e abre a folha do iPhone: escolha <strong>Salvar em Arquivos</strong> e a pasta onde o histórico deve ficar, em No Meu iPhone ou no iCloud Drive. Em <strong>Importar histórico</strong>, escolha esse ZIP para restaurar os registros neste aparelho, sem duplicar os que já existem.</p>
+      <summary>Histórico</summary>
+      <p>Título, matéria e legenda guardados neste aparelho, sem ZIP nem vídeo. <strong>Exportar</strong> gera ZIP leve para os Arquivos; <strong>Importar</strong> restaura sem duplicar.</p>
     </details>
     <details>
-      <summary>Espaço usado e arquivos temporários</summary>
-      <p>O pacote extraído e o vídeo em formação vivem no armazenamento privado do aplicativo. Em <strong>Configurações</strong>, o botão de limpar apaga esses temporários e nomeia o espaço liberado; o ZIP original e o vídeo já salvo em Fotos ficam como estão.</p>
+      <summary>Temporários</summary>
+      <p>Em <strong>Configurações</strong>, limpar apaga pacote extraído e vídeo em formação. ZIP original e vídeo em Fotos ficam.</p>
     </details>
   </section>
   <section class="card" id="cartao-configuracoes" aria-labelledby="titulo-configuracoes">
-    <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h4M12 16h8"/><circle cx="16" cy="8" r="2.2"/><circle cx="10" cy="16" r="2.2"/></svg>Preferências</p>
     <h2 id="titulo-configuracoes">Configurações</h2>
     <label class="opcao">
       <input id="config-previa" type="checkbox" checked>
@@ -297,34 +286,30 @@
       <input id="config-tela-acesa" type="checkbox" checked>
       <span>Manter a tela acesa durante a renderização</span>
     </label>
-    <p id="espaco-temporarios" role="status" aria-live="polite">Espaço dos temporários: conferindo…</p>
-    <button id="btn-limpar-temporarios" class="secondary">Limpar arquivos temporários</button>
+    <p id="espaco-temporarios" role="status" aria-live="polite">Temporários: conferindo…</p>
+    <button id="btn-limpar-temporarios" class="secondary">Limpar temporários</button>
     <p id="status-limpeza" role="status" aria-live="polite"></p>
-    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.6.1</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
+    <p class="sub">Versão <span id="versao-configuracoes">0.6.2</span></p>
   </section>
   <section class="card" id="cartao-sondagem">
-    <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg>Diagnóstico</p>
     <h2 id="titulo-sondagem" tabindex="-1">Sondagem do aparelho</h2>
-    <p>Conferência das capacidades de codificação, armazenamento e salvamento em Fotos, como na versão inicial.</p>
     <button id="btn-sondar" class="secondary">Conferir aparelho</button>
-    <button id="btn-teste" class="secondary" disabled>Teste curto de codificação</button>
-    <button id="btn-share-video" class="secondary" disabled>Salvar vídeo de prova em Fotos</button>
-    <button id="btn-relatorio" class="secondary" disabled>Compartilhar relatório da sondagem</button>
+    <button id="btn-teste" class="secondary" disabled>Teste curto</button>
+    <button id="btn-share-video" class="secondary" disabled>Salvar prova em Fotos</button>
+    <button id="btn-relatorio" class="secondary" disabled>Relatório</button>
     <details id="diagnostico-entrada-caixa">
-      <summary>Diagnóstico da entrada do pacote</summary>
-      <p>Registro técnico das tentativas de abrir a folha de arquivos: forma acionada, abertura, foco, escolha, entrega e etapa da falha. Sem nomes de arquivos e sem conteúdo pessoal.</p>
+      <summary>Diagnóstico da entrada</summary>
       <ul id="diagnostico-entrada" class="resultados"></ul>
-      <button id="btn-diagnostico-entrada" class="secondary" type="button">Compartilhar diagnóstico da entrada</button>
+      <button id="btn-diagnostico-entrada" class="secondary" type="button">Compartilhar diagnóstico</button>
       <button id="btn-limpar-diagnostico-entrada" class="secondary discreto" type="button">Limpar diagnóstico</button>
     </details>
-    <p id="status" role="status" aria-live="polite">Pronto para começar.</p>
+    <p id="status" role="status" aria-live="polite"></p>
     <ul id="resultados" class="resultados"></ul>
     <details>
-      <summary>Detalhes da sondagem</summary>
+      <summary>Detalhes</summary>
       <pre id="detalhes">{}</pre>
     </details>
   </section>
-  <p class="rodape">Renderizador Editorial · processamento local neste aparelho<br>Nenhum pacote, vídeo ou dado editorial passa pela hospedagem.</p>
 </aside>
 <script>
 // Vigia de abertura, independente do aplicativo: se o módulo principal
@@ -348,9 +333,8 @@ window.__renderizadorPronto = false;
   window.__mostrarRecuperacao = mostrarRecuperacao;
   window.addEventListener('error', function (evento) {
     if (!window.__renderizadorPronto) {
-      mostrarRecuperacao('A abertura foi interrompida por um erro neste aparelho (' +
-        (evento.message || 'erro de script') + '). Recarregue o aplicativo; ' +
-        'se continuar, limpe a cópia guardada e recarregue, ou abra no Safari.');
+      mostrarRecuperacao('Erro na abertura (' +
+        (evento.message || 'erro de script') + '). Recarregue, limpe a cópia ou abra no Safari.');
     }
   });
   window.addEventListener('unhandledrejection', function () {
@@ -384,6 +368,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.6.1"></script>
+<script type="module" src="app.js?v=0.6.2"></script>
 </body>
 </html>

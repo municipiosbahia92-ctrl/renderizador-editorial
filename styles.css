@@ -94,9 +94,6 @@ p,li{line-height:1.58;font-size:1.02rem}
 .passo{display:inline-flex;align-items:center;gap:8px;margin:0 0 12px;padding:6px 11px;border-radius:999px;
   background:var(--accent-soft);border:1px solid rgba(255,106,0,.40);color:#ffa25e;
   text-transform:uppercase;letter-spacing:.13em;font-weight:850;font-size:.7rem}
-.eyebrow{display:flex;align-items:center;gap:9px;margin:0 0 12px;color:var(--faint);
-  text-transform:uppercase;letter-spacing:.14em;font-weight:800;font-size:.72rem}
-.eyebrow svg{width:18px;height:18px;color:var(--accent)}
 .passos-resumo{list-style:none;counter-reset:passo;margin:16px 0;padding:0;display:grid;gap:10px}
 .passos-resumo li{counter-increment:passo;position:relative;
   background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px 14px 14px 54px}
@@ -131,7 +128,6 @@ button:disabled{opacity:.42;cursor:not-allowed;transform:none}
 .zona-pacote .icone-zip{width:44px;height:44px;border-radius:13px;display:grid;place-items:center;
   background:var(--accent-soft);border:1px solid rgba(255,106,0,.40);color:#ffa25e;margin-bottom:10px}
 .zona-pacote .icone-zip svg{width:24px;height:24px}
-.rotulo-arquivo{font-size:1.08rem;font-weight:800;margin:0 0 2px;color:var(--text)}
 /* O campo persistente vive atrás do botão único, fora da vista: ele é
    uma das formas de acionamento que o botão alterna, não um controle
    para o editor tocar. Fica no documento, sem display:none, para o
@@ -233,7 +229,6 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--inset);border:1p
 .opcao input:checked{background:linear-gradient(145deg,#ff8a3d,#FF6A00);border-color:transparent}
 .opcao input:checked::after{transform:translateX(20px);background:#FFFFFF}
 .opcao span{flex:1}
-.rodape{color:var(--faint);text-align:center;font-size:.88rem;line-height:1.6;padding:10px 20px 0}
 
 @media(min-width:760px){
   main{max-width:760px}
@@ -290,8 +285,7 @@ body.menu-aberto{overflow:hidden}
   border-radius:20px;background:var(--surface)}
 .menu-estado .linha-estado{margin:0}
 .menu-painel .card{margin:14px 0;padding:20px 16px;scroll-margin-top:16px}
-.menu-painel .rodape{padding-bottom:0}
-.menu-estado .pilula{border-radius:16px;align-items:flex-start;line-height:1.45}
+.menu-painel .menu-estado .pilula{border-radius:16px;align-items:flex-start;line-height:1.45}
 .menu-estado .pilula .ponto{margin-top:7px}
 
 /* ---------- Reestrutura 0.5.2: uma etapa por tela ----------
@@ -324,7 +318,10 @@ button.primary{width:auto;min-width:min(300px,100%);margin-left:auto;margin-righ
 .linha-texto h4{margin:0}
 .linha-texto .discreto{margin:0}
 #status-pacote:empty,#status-quadro:empty,#status-copiar-materia:empty,
-#status-copiar-legenda:empty,#status-limpeza:empty{min-height:0;margin:0}
+#status-copiar-legenda:empty,#status-limpeza:empty,#status-render:empty,
+#status-salvar:empty,#status:empty,#resumo-historico:empty,
+#status-historico:empty,#status-historico-materia:empty,
+#status-historico-legenda:empty{min-height:0;margin:0}
 .zona-pacote{padding:14px 14px 4px}
 .pauta{grid-template-columns:104px 1fr;gap:14px}
 .pauta img{width:104px;border-radius:14px}

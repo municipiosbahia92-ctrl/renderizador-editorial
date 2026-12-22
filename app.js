@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip } from './nucleo.js?v=0.6.1';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip } from './nucleo.js?v=0.6.2';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -26,7 +26,7 @@ function desenhar() {
   $('detalhes').textContent = JSON.stringify(relatorio, null, 2);
 }
 async function sondarVideo() {
-  if (!('VideoEncoder' in window)) { registrar('video-encoder', 'Codificação de vídeo H.264', false, 'VideoEncoder não está disponível neste navegador.'); return; }
+  if (!('VideoEncoder' in window)) { registrar('video-encoder', 'Vídeo H.264', false, 'VideoEncoder indisponível.'); return; }
   const codecs = ['avc1.640034', 'avc1.640033', 'avc1.640032', 'avc1.4d4034', 'avc1.420034'];
   const tentativas = [];
   for (const codec of codecs) {
@@ -43,25 +43,25 @@ async function sondarVideo() {
     if (melhorVideo) break;
   }
   relatorio.aparelho.videoTentativas = tentativas;
-  registrar('video-encoder', 'Codificação de vídeo H.264 1080×1920, 30 fps, entre 10 e 12 Mbps', !!melhorVideo,
-    melhorVideo ? `Configuração aceita: ${melhorVideo.codec}, taxa ${melhorVideo.bitrateMode || 'padrão'}, aceleração ${melhorVideo.hardwareAcceleration || 'padrão'}.`
-      : 'Nenhuma configuração H.264 da peça foi aceita neste navegador.');
+  registrar('video-encoder', 'Vídeo H.264 · 1080×1920 · 10–12 Mbps', !!melhorVideo,
+    melhorVideo ? `${melhorVideo.codec} · ${melhorVideo.bitrateMode || 'padrão'} · ${melhorVideo.hardwareAcceleration || 'padrão'}`
+      : 'Configuração não aceita.');
   if ('VideoDecoder' in window && melhorVideo) {
     try {
       const r = await VideoDecoder.isConfigSupported({ codec: melhorVideo.codec, codedWidth: 1080, codedHeight: 1920, hardwareAcceleration: 'prefer-hardware' });
-      registrar('video-decoder', 'Decodificação de vídeo quadro a quadro', !!r.supported,
-        r.supported ? 'O navegador declarou decodificar H.264 1080×1920.' : 'Decodificação H.264 1080×1920 não declarada.');
-    } catch (e) { registrar('video-decoder', 'Decodificação de vídeo quadro a quadro', false, String(e)); }
-  } else registrar('video-decoder', 'Decodificação de vídeo quadro a quadro', false, 'VideoDecoder indisponível ou sem configuração de vídeo aceita.');
+      registrar('video-decoder', 'Decodificação H.264', !!r.supported,
+        r.supported ? '1080×1920 aceito.' : 'Não declarado.');
+    } catch (e) { registrar('video-decoder', 'Decodificação H.264', false, String(e)); }
+  } else registrar('video-decoder', 'Decodificação H.264', false, 'VideoDecoder indisponível.');
 }
 async function sondarAudio() {
-  if (!('AudioEncoder' in window)) { registrar('audio-encoder', 'Codificação de áudio AAC dual-mono', false, 'AudioEncoder não está disponível neste navegador.'); return; }
+  if (!('AudioEncoder' in window)) { registrar('audio-encoder', 'Áudio AAC dual-mono', false, 'AudioEncoder indisponível.'); return; }
   const config = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000, bitrateMode: 'constant' };
   try {
     const r = await AudioEncoder.isConfigSupported(config);
-    registrar('audio-encoder', 'Codificação de áudio AAC dual-mono, 48 kHz, 128 kbps', !!r.supported,
-      r.supported ? 'Configuração aceita: AAC, 2 canais, 48 kHz, 128 kbps em taxa constante.' : 'Configuração AAC da peça não aceita.');
-  } catch (e) { registrar('audio-encoder', 'Codificação de áudio AAC dual-mono', false, String(e)); }
+    registrar('audio-encoder', 'Áudio AAC · 48 kHz · 128 kbps', !!r.supported,
+      r.supported ? '2 canais, taxa constante.' : 'Não aceita.');
+  } catch (e) { registrar('audio-encoder', 'Áudio AAC dual-mono', false, String(e)); }
 }
 async function sondarArmazenamento() {
   try {
@@ -72,23 +72,22 @@ async function sondarArmazenamento() {
     if (r.modo === 'armazenamento-privado') {
       let espaco = '';
       if (r.estimativa && r.estimativa.quota) {
-        espaco = ` Cota estimada do navegador: ${(r.estimativa.quota / 1073741824).toFixed(1)} GB.`;
+        espaco = ` Cota: ${(r.estimativa.quota / 1073741824).toFixed(1)} GB.`;
       }
-      registrar('opfs', 'Escrita em fluxo no armazenamento do navegador', true,
-        `${mb} MB gravados em blocos, lidos de volta e apagados.${espaco}`);
+      registrar('opfs', 'Armazenamento em fluxo', true,
+        `${mb} MB gravados e lidos.${espaco}`);
     } else {
-      registrar('opfs', 'Escrita em fluxo no armazenamento do navegador', true,
-        `Armazenamento privado indisponível nesta sessão (${r.erroArmazenamentoPrivado || 'sem detalhe'}); ` +
-        `rota alternativa em memória ativa e provada com ${mb} MB gravados e lidos de volta. ` +
-        'O pacote e o vídeo vivem na memória até salvar em Fotos; mantenha o aplicativo aberto.');
+      registrar('opfs', 'Armazenamento em fluxo', true,
+        `Privado indisponível (${r.erroArmazenamentoPrivado || 'sem detalhe'}); memória ativa, ${mb} MB provados. ` +
+        'Mantenha o aplicativo aberto até salvar.');
     }
-  } catch (e) { registrar('opfs', 'Escrita em fluxo no armazenamento do navegador', false, String(e)); }
+  } catch (e) { registrar('opfs', 'Armazenamento em fluxo', false, String(e)); }
 }
 function sondarCompartilhar() {
   const arquivo = new File([new Uint8Array([0, 0, 0, 24])], 'prova.mp4', { type: 'video/mp4' });
   const ok = !!(navigator.canShare && navigator.canShare({ files: [arquivo] }));
-  registrar('compartilhar', 'Salvar vídeo em Fotos pelo compartilhamento', ok,
-    ok ? 'O navegador aceita compartilhar arquivo de vídeo; a ação Salvar Vídeo aparece na folha do iOS.' : 'Compartilhamento de arquivo de vídeo não declarado neste navegador.');
+  registrar('compartilhar', 'Salvar em Fotos', ok,
+    ok ? 'Compartilhamento de vídeo aceito.' : 'Não declarado.');
 }
 async function sondar() {
   $('btn-sondar').disabled = true;
@@ -105,12 +104,12 @@ async function sondar() {
     wakeLock: 'wakeLock' in navigator,
     serviceWorker: 'serviceWorker' in navigator,
   };
-  registrar('contexto', 'Página em contexto seguro (HTTPS)', window.isSecureContext,
-    window.isSecureContext ? 'HTTPS ativo, como o WebCodecs exige.' : 'Sem HTTPS o WebCodecs fica indisponível.');
-  registrar('instalado', 'Aplicativo instalado na tela de início', relatorio.aparelho.instalado,
-    relatorio.aparelho.instalado ? 'Aberto como aplicativo instalado.' : 'Aberto no navegador. Instale pela folha de compartilhamento do Safari e abra de novo pelo ícone.');
-  registrar('tela-acesa', 'Manter a tela acesa durante a renderização', relatorio.aparelho.wakeLock,
-    relatorio.aparelho.wakeLock ? 'O navegador oferece manter a tela acesa.' : 'Recurso não declarado; a orientação é manter a tela acesa manualmente.');
+  registrar('contexto', 'HTTPS', window.isSecureContext,
+    window.isSecureContext ? 'Ativo.' : 'Sem HTTPS, sem WebCodecs.');
+  registrar('instalado', 'Aplicativo instalado', relatorio.aparelho.instalado,
+    relatorio.aparelho.instalado ? 'Aberto pelo ícone.' : 'Aberto no navegador.');
+  registrar('tela-acesa', 'Tela acesa', relatorio.aparelho.wakeLock,
+    relatorio.aparelho.wakeLock ? 'Disponível.' : 'Mantenha a tela acesa manualmente.');
   await sondarVideo();
   await sondarAudio();
   await sondarArmazenamento();
@@ -118,14 +117,14 @@ async function sondar() {
   $('btn-teste').disabled = !melhorVideo;
   $('btn-relatorio').disabled = false;
   $('btn-sondar').disabled = false;
-  status(melhorVideo ? 'Conferência pronta. Agora faça o teste curto de codificação.' : 'Conferência pronta. Veja os itens marcados.');
+  status(melhorVideo ? 'Conferência pronta.' : 'Veja os itens marcados.');
   desenhar();
 }
 
 async function testeCurto() {
   if (!melhorVideo) return;
   $('btn-teste').disabled = true;
-  status('Codificando 30 quadros de prova em 1080×1920…');
+  status('Testando codificação…');
   const inicio = performance.now();
   const chunks = [];
   let configDecodificador = null;
@@ -209,13 +208,13 @@ async function testeCurto() {
     descricaoDecodificador: configDecodificador ? { codec: configDecodificador.codec, codedWidth: configDecodificador.codedWidth, codedHeight: configDecodificador.codedHeight, descricaoBytes: configDecodificador.description ? (configDecodificador.description.byteLength || null) : null } : null,
     audio: { blocos: audioChunks, bytes: audioBytes, tempoMs: Math.round(tempoAudio), descricaoAac, erro: erroAudio },
   };
-  registrar('teste-video', 'Teste curto: 30 quadros codificados', chunks.length === 30,
-    `${chunks.length} quadros em ${(tempoCodificar / 1000).toFixed(2)} s (${relatorio.testeCurto.quadrosPorSegundo} quadros/s), ${(bytes / 1024).toFixed(0)} KB gerados.`);
-  registrar('teste-decode', 'Teste curto: quadros decodificados de volta', decodificados === 30,
-    erroDecode || `${decodificados} de 30 quadros decodificados.`);
-  registrar('teste-audio', 'Teste curto: 1 segundo de AAC dual-mono', audioChunks > 0 && !erroAudio,
-    erroAudio || `${audioChunks} blocos, ${(audioBytes / 1024).toFixed(1)} KB, descrição AAC ${descricaoAac ? descricaoAac.join(' ') : 'não entregue'}.`);
-  status('Teste curto pronto. Gere o vídeo de prova para conferir o salvamento em Fotos.');
+  registrar('teste-video', 'Teste: codificação', chunks.length === 30,
+    `${chunks.length} quadros · ${relatorio.testeCurto.quadrosPorSegundo} quadros/s · ${(bytes / 1024).toFixed(0)} KB`);
+  registrar('teste-decode', 'Teste: decodificação', decodificados === 30,
+    erroDecode || `${decodificados}/30 quadros.`);
+  registrar('teste-audio', 'Teste: AAC dual-mono', audioChunks > 0 && !erroAudio,
+    erroAudio || `${audioChunks} blocos · ${(audioBytes / 1024).toFixed(1)} KB`);
+  status('Teste pronto.');
   await gerarVideoProva();
   $('btn-teste').disabled = false;
   desenhar();
@@ -223,14 +222,14 @@ async function testeCurto() {
 
 async function gerarVideoProva() {
   try {
-    if (!('MediaRecorder' in window)) throw new Error('MediaRecorder indisponível para o vídeo de prova.');
+    if (!('MediaRecorder' in window)) throw new Error('MediaRecorder indisponível.');
     const canvas = document.createElement('canvas');
     canvas.width = 540; canvas.height = 960;
     const ctx = canvas.getContext('2d');
     const stream = canvas.captureStream(30);
     const tipos = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
     const mime = tipos.find((t) => MediaRecorder.isTypeSupported(t));
-    if (!mime) throw new Error('Nenhum formato de gravação de prova suportado.');
+    if (!mime) throw new Error('Formato de prova não suportado.');
     const partes = [];
     const gravador = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4_000_000 });
     gravador.ondataavailable = (e) => { if (e.data.size) partes.push(e.data); };
@@ -256,10 +255,10 @@ async function gerarVideoProva() {
     videoProva = new File(partes, `video-prova-renderizador.${ext}`, { type: mime });
     relatorio.videoProva = { tipo: mime, bytes: videoProva.size };
     $('btn-share-video').disabled = false;
-    registrar('video-prova', 'Vídeo de prova gerado para salvar em Fotos', true,
-      `${ext.toUpperCase()} de ${(videoProva.size / 1024).toFixed(0)} KB. Toque em Salvar vídeo de prova em Fotos e confirme na folha do iOS.`);
+    registrar('video-prova', 'Vídeo de prova', true,
+      `${ext.toUpperCase()} · ${(videoProva.size / 1024).toFixed(0)} KB`);
   } catch (e) {
-    registrar('video-prova', 'Vídeo de prova gerado para salvar em Fotos', false, String(e));
+    registrar('video-prova', 'Vídeo de prova', false, String(e));
   }
 }
 
@@ -268,11 +267,11 @@ async function compartilharVideo() {
   try {
     if (navigator.canShare && navigator.canShare({ files: [videoProva] })) {
       await navigator.share({ files: [videoProva], title: 'Vídeo de prova do Renderizador Editorial' });
-      registrar('salvar-fotos', 'Salvar em Fotos pela folha do iOS', true, 'Folha de compartilhamento aberta com o vídeo de prova. Confirme Salvar Vídeo nela.');
-    } else throw new Error('Compartilhamento de arquivo não aceito neste navegador.');
+      registrar('salvar-fotos', 'Salvar em Fotos', true, 'Folha aberta. Confirme Salvar Vídeo.');
+    } else throw new Error('Compartilhamento não aceito.');
   } catch (e) {
-    if (e && e.name === 'AbortError') registrar('salvar-fotos', 'Salvar em Fotos pela folha do iOS', false, 'Compartilhamento cancelado na folha do iOS.');
-    else registrar('salvar-fotos', 'Salvar em Fotos pela folha do iOS', false, String(e));
+    if (e && e.name === 'AbortError') registrar('salvar-fotos', 'Salvar em Fotos', false, 'Cancelado.');
+    else registrar('salvar-fotos', 'Salvar em Fotos', false, String(e));
   }
   desenhar();
 }
@@ -290,7 +289,7 @@ async function compartilharRelatorio() {
     }
     throw new Error('sem compartilhamento de arquivo');
   } catch (e) {
-    if (e && e.name === 'AbortError') { status('Compartilhamento cancelado.'); return; }
+    if (e && e.name === 'AbortError') { status('Cancelado.'); return; }
     const url = URL.createObjectURL(arquivo);
     const a = document.createElement('a');
     a.href = url; a.download = arquivo.name; a.click();
@@ -321,13 +320,13 @@ function aplicarAtualizacao() {
   if (!trabalhadorEsperando) return false;
   if (renderEmAndamento()) {
     aplicarAtualizacaoAutomaticamente = true;
-    statusAtualizacao('Há uma versão nova. Ela será instalada e aplicada automaticamente quando esta renderização terminar. Versão atual: ' + VERSAO + '.');
-    $('texto-atualizacao').textContent = 'Há uma versão nova do aplicativo. Ela entra depois que esta renderização terminar.';
+    statusAtualizacao('Versão nova após a renderização.');
+    $('texto-atualizacao').textContent = 'Entra após a renderização.';
     $('cartao-atualizacao').hidden = false;
     return true;
   }
-  statusAtualizacao('Versão nova encontrada. Instalando e aplicando a atualização…');
-  $('texto-atualizacao').textContent = 'Instalando e aplicando a versão nova…';
+  statusAtualizacao('Atualizando…');
+  $('texto-atualizacao').textContent = 'Atualizando…';
   $('cartao-atualizacao').hidden = false;
   trabalhadorEsperando.postMessage({ tipo: 'ativar-versao-nova' });
   return true;
@@ -336,11 +335,11 @@ function oferecerAtualizacao() {
   if (!trabalhadorEsperando) return;
   if (aplicarAtualizacaoAutomaticamente) { aplicarAtualizacao(); return; }
   statusAtualizacao(renderEmAndamento()
-    ? 'Há uma versão nova. Ela entra depois que esta renderização terminar. Versão atual: ' + VERSAO + '.'
-    : 'Há uma versão nova do aplicativo. Toque em Buscar atualização para instalar e aplicar. Versão atual: ' + VERSAO + '.');
+    ? 'Versão nova após a renderização.'
+    : 'Versão nova disponível.');
   $('texto-atualizacao').textContent = renderEmAndamento()
-    ? 'Há uma versão nova do aplicativo. Ela entra depois que esta renderização terminar.'
-    : 'Há uma versão nova do aplicativo. Atualize antes de começar um trabalho.';
+    ? 'Entra após a renderização.'
+    : 'Atualize antes de começar.';
   $('cartao-atualizacao').hidden = false;
 }
 function compararVersoes(a, b) {
@@ -354,17 +353,17 @@ function compararVersoes(a, b) {
 async function buscarAtualizacao() {
   if (buscandoAtualizacao) return;
   if (!('serviceWorker' in navigator)) {
-    statusAtualizacao('Este navegador não instala atualizações do aplicativo. Abra no Safari atualizado. Versão atual: ' + VERSAO + '.');
+    statusAtualizacao('Sem atualização neste navegador. Use o Safari.');
     return;
   }
   if (!navigator.onLine) {
-    statusAtualizacao('Sem internet agora, não dá para buscar atualização. Conecte-se e toque de novo. Versão atual: ' + VERSAO + '.');
+    statusAtualizacao('Sem internet. Conecte-se e tente de novo.');
     return;
   }
   buscandoAtualizacao = true;
   aplicarAtualizacaoAutomaticamente = true;
   $('btn-buscar-atualizacao').disabled = true;
-  statusAtualizacao('Buscando atualização no servidor… Versão atual: ' + VERSAO + '.');
+  statusAtualizacao('Buscando atualização…');
   try {
     if (!registroTrabalhador) registroTrabalhador = await navigator.serviceWorker.ready;
     if (registroTrabalhador.waiting && navigator.serviceWorker.controller) {
@@ -398,7 +397,7 @@ async function buscarAtualizacao() {
       }
       if (!registroTrabalhador.installing
         && !(versaoServidor && compararVersoes(versaoServidor, VERSAO) > 0)) break;
-      statusAtualizacao('Versão nova encontrada. Baixando e instalando… Versão atual: ' + VERSAO + '.');
+      statusAtualizacao('Baixando versão nova…');
       await new Promise((r) => setTimeout(r, 400));
     }
     if (registroTrabalhador.waiting && navigator.serviceWorker.controller) {
@@ -409,13 +408,13 @@ async function buscarAtualizacao() {
     if (trabalhadorEsperando) { aplicarAtualizacao(); return; }
     aplicarAtualizacaoAutomaticamente = false;
     if (versaoServidor && compararVersoes(versaoServidor, VERSAO) > 0) {
-      statusAtualizacao('Há uma versão nova (' + versaoServidor + ') no servidor, mas ela ainda não chegou a este aparelho. Toque em Buscar atualização de novo em alguns instantes. Versão atual: ' + VERSAO + '.');
+      statusAtualizacao('Versão ' + versaoServidor + ' ainda não chegou. Tente de novo em instantes.');
     } else {
-      statusAtualizacao('Você já está na versão mais recente: ' + VERSAO + '.');
+      statusAtualizacao('Versão mais recente: ' + VERSAO + '.');
     }
   } catch (e) {
     aplicarAtualizacaoAutomaticamente = false;
-    statusAtualizacao('Não foi possível buscar atualização agora (' + (e.message || e) + '). Confira a internet e toque de novo. Versão atual: ' + VERSAO + '.');
+    statusAtualizacao('Falha ao buscar (' + (e.message || e) + '). Confira a internet.');
   } finally {
     buscandoAtualizacao = false;
     $('btn-buscar-atualizacao').disabled = false;
@@ -459,11 +458,11 @@ if ('serviceWorker' in navigator) {
     }
     const pronto = await navigator.serviceWorker.ready;
     $('offline').textContent = pronto.active
-      ? 'Pronto para usar sem internet: o aplicativo está guardado neste aparelho.'
-      : 'Guardando o aplicativo neste aparelho para abrir sem internet…';
-  }).catch((e) => { $('offline').textContent = 'Não foi possível guardar o aplicativo para uso sem internet (' + (e.message || e) + '). Abra uma vez com internet e tente de novo.'; });
+      ? 'Pronto offline.'
+      : 'Guardando para uso offline…';
+  }).catch((e) => { $('offline').textContent = 'Offline indisponível (' + (e.message || e) + '). Abra com internet e tente de novo.'; });
 } else {
-  $('offline').textContent = 'Este navegador não guarda o aplicativo para uso sem internet. Abra no Safari atualizado.';
+  $('offline').textContent = 'Sem suporte offline. Use o Safari atualizado.';
 }
 $('btn-buscar-atualizacao').addEventListener('click', buscarAtualizacao);
 $('btn-atualizar').addEventListener('click', () => {
@@ -518,7 +517,7 @@ async function desenharQuadro(quadro, rotulo = '') {
   const alvo = Math.min(total - 1, Math.max(0, Math.round(Number(quadro) || 0)));
   $('quadro-escolhido').value = alvo;
   $('quadro-controle').value = alvo;
-  $('status-quadro').textContent = `Desenhando o quadro ${alvo.toLocaleString('pt-BR')} de ${total.toLocaleString('pt-BR')}…`;
+  $('status-quadro').textContent = `Quadro ${alvo.toLocaleString('pt-BR')} de ${total.toLocaleString('pt-BR')}…`;
   const inicio = performance.now();
   const ctx = $('previa').getContext('2d');
   const resultado = await renderizadorAtual.desenhar(ctx, alvo);
@@ -530,14 +529,14 @@ async function desenharQuadro(quadro, rotulo = '') {
   else relatorioPrevia.quadrosDesenhados.push(registro);
   relatorioPrevia.quadrosDesenhados.sort((a, b) => a.quadro - b.quadro);
   $('status-quadro').textContent =
-    `Quadro ${alvo.toLocaleString('pt-BR')} de ${total.toLocaleString('pt-BR')} desenhado em ${tempoMs} ms` +
-    (rotulo ? ` · ${rotulo}.` : '.');
+    `Quadro ${alvo.toLocaleString('pt-BR')} · ${tempoMs} ms` +
+    (rotulo ? ` · ${rotulo}` : '');
   desenharConferencias();
   return resultado;
 }
 function enfileirarDesenho(quadro, rotulo = '') {
   filaDesenho = filaDesenho.then(() => desenharQuadro(quadro, rotulo)).catch((erro) => {
-    $('status-quadro').textContent = 'Não foi possível desenhar este quadro: ' + (erro.message || erro);
+    $('status-quadro').textContent = 'Falha ao desenhar: ' + (erro.message || erro);
   });
   return filaDesenho;
 }
@@ -553,7 +552,7 @@ async function carregarPacote(arquivo) {
   mostrarEtapa(1);
   $('progresso-pacote').hidden = false;
   $('progresso-pacote').value = 0;
-  statusPacote(`Lendo ${arquivo.name} em fluxo e conferindo o pacote…`);
+  statusPacote(`Lendo ${arquivo.name}…`);
   desenharConferencias();
   try {
     let ultimoProgresso = 0;
@@ -565,7 +564,7 @@ async function carregarPacote(arquivo) {
         if (agora - ultimoProgresso >= 150 || progresso.fracao >= 1) {
           ultimoProgresso = agora;
           $('progresso-pacote').value = progresso.fracao;
-          statusPacote(`Extraindo e conferindo ${progresso.arquivo} · ${Math.round(progresso.fracao * 100)}%`);
+          statusPacote(`Conferindo · ${Math.round(progresso.fracao * 100)}%`);
         }
       }
     });
@@ -578,10 +577,10 @@ async function carregarPacote(arquivo) {
       hashPacote: pacoteAtual.manifesto.hash_pacote,
       bytesDescompactados: pacoteAtual.relatorio.bytesDescompactados,
     };
-    statusPacote('Pacote aprovado na conferência. Preparando os decodificadores dos segmentos…');
+    statusPacote('Preparando…');
     renderizadorAtual = await new Renderizador(pacoteAtual).preparar();
-    registrarConferencia('decodificadores', 'Decodificadores dos segmentos',
-      'Configurações H.264 dos segmentos e da vinheta aceitas por este aparelho.');
+    registrarConferencia('decodificadores', 'Decodificadores',
+      'H.264 aceito neste aparelho.');
 
     if (miniaturaUrl) URL.revokeObjectURL(miniaturaUrl);
     miniaturaUrl = URL.createObjectURL(await pacoteAtual.arquivo('graficos/miniatura-abertura.jpg'));
@@ -594,11 +593,10 @@ async function carregarPacote(arquivo) {
     const manifesto = pacoteAtual.manifesto;
     const tamanhoEstimadoMb = manifesto.duracao_segundos * (11 + 0.128) / 8;
     $('especificacoes-pauta').innerHTML = [
-      ['Duração', `${manifesto.duracao_segundos.toFixed(2).replace('.', ',')} segundos · ${manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros`],
-      ['Vídeo', '1080 × 1920 · 30 quadros por segundo · entre 10 e 12 Mbps'],
-      ['Áudio', 'AAC dual-mono · 48 kHz · 128 kbps · mesmo som nos dois lados'],
-      ['Tamanho estimado do vídeo', `cerca de ${tamanhoEstimadoMb.toFixed(0)} MB`],
-      ['Aparelho', 'Pacote conferido e decodificadores aceitos neste aparelho'],
+      ['Duração', `${manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s · ${manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros`],
+      ['Vídeo', '1080 × 1920 · 30 fps · 10–12 Mbps'],
+      ['Áudio', 'AAC dual-mono · 48 kHz · 128 kbps'],
+      ['Tamanho estimado', `~${tamanhoEstimadoMb.toFixed(0)} MB`],
     ].map(([nome, valor]) => `<li><strong>${nome}:</strong> ${escaparHtml(valor)}</li>`).join('');
     const controle = $('quadro-controle');
     controle.max = pacoteAtual.linha.duracao_quadros - 1;
@@ -619,7 +617,7 @@ async function carregarPacote(arquivo) {
     await registrarLeituraHistorico(arquivo).catch(() => {});
     mostrarEtapa(2);
     $('progresso-pacote').value = 1;
-    statusPacote('Pacote pronto. Confira a pauta e toque em Começar renderização.');
+    statusPacote('');
     // O botão de renderizar aparece logo no cartão da pauta e a tela
     // rola até ele: a prévia dos quadros vem depois, sem esconder a ação.
     $('cartao-pauta').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
@@ -637,9 +635,9 @@ async function carregarPacote(arquivo) {
         relatorioPrevia.conferencias.push({ id: d.item, titulo: d.item, ok: false,
           detalhe: `Medido: ${JSON.stringify(d.medido)}. Vigente: ${JSON.stringify(d.vigente)}. Rota: ${d.rota}.` });
       }
-      statusPacote('O pacote foi recusado na conferência. Veja o item nomeado abaixo.');
+      statusPacote('Pacote recusado. Veja abaixo.');
     } else {
-      statusPacote('Não foi possível abrir o pacote: ' + (erro.message || erro));
+      statusPacote('Não foi possível abrir: ' + (erro.message || erro));
     }
     desenharConferencias();
     $('status-pacote').scrollIntoView({ behavior: comportamentoRolagem(), block: 'center' });
@@ -720,7 +718,7 @@ function desenharDiagnosticoEntrada() {
       .map(([k, v]) => `${k}: ${v}`).join(' · ');
     return `<li><b>${escaparHtml(r.evento)}</b>${r.instalado ? 'aplicativo instalado' : 'navegador'}` +
       `${detalhes ? ' · ' + escaparHtml(detalhes) : ''}<br>${escaparHtml(r.em)}</li>`;
-  }).join('') : '<li>Nenhuma tentativa registrada ainda neste aparelho.</li>';
+  }).join('') : '<li>Sem registros.</li>';
 }
 function faixaTamanho(bytes) {
   if (!Number.isFinite(bytes)) return 'desconhecida';
@@ -778,13 +776,13 @@ function tratarEscolha(arquivos, tentativa) {
     faixaTamanho: lista.length ? faixaTamanho(lista[0].size) : 'sem-arquivo' });
   if (!lista.length) {
     if (tentativa) memorizarFormaEntrada(tentativa.forma);
-    statusPacote('Nenhum arquivo escolhido. Nada se perdeu: toque de novo em Escolher o pacote ZIP e selecione o pacote em Recentes ou Downloads.');
+    statusPacote('Nenhum arquivo escolhido.');
     return;
   }
   const arquivo = lista.find((a) => /\.zip$/i.test(a.name)) || lista[0];
   if (!/\.zip$/i.test(arquivo.name)) {
     if (tentativa) memorizarFormaEntrada(tentativa.forma);
-    statusPacote(`Arquivo inválido: “${arquivo.name}” não é o pacote ZIP da pauta. Nada foi alterado: toque de novo em Escolher o pacote ZIP e escolha o arquivo .zip recebido.`);
+    statusPacote(`Arquivo inválido: “${arquivo.name}”. Escolha o .zip da pauta.`);
     return;
   }
   if (tentativa) memorizarFormaEntrada(tentativa.forma);
@@ -820,9 +818,9 @@ function vigiarRetornoDoSeletor(tentativa) {
         if (alternativa) alternativa.open = true;
         const rota = $('rota-safari');
         if (rota && modoInstalado()) rota.hidden = false;
-        statusPacote('A folha de arquivos voltou sem escolha em todas as formas de abertura. Nada se perdeu: use Outra forma de importar o pacote, logo abaixo — pelo link direto do ZIP ou abrindo no Safari. O diagnóstico da entrada, no menu, guarda o registro técnico desta falha.');
+        statusPacote('Folha sem escolha. Importe pelo link ou abra no Safari.');
       } else {
-        statusPacote('A folha de arquivos fechou sem escolha. Nada se perdeu: toque de novo em Escolher o pacote ZIP — o botão tenta outra forma de abrir os arquivos, automaticamente.');
+        statusPacote('Folha fechada sem escolha. Toque de novo.');
       }
     }, 700);
   };
@@ -905,7 +903,7 @@ $('btn-escolher-pacote').addEventListener('click', () => {
     tentativa.resolvida = true;
     if (tentativaEntrada === tentativa) tentativaEntrada = null;
     avancarFormaEntrada();
-    statusPacote('Não foi possível abrir a folha de arquivos agora. Nada se perdeu: toque de novo em Escolher o pacote ZIP — o botão tenta outra forma de abertura — ou use Outra forma de importar o pacote, logo abaixo.');
+    statusPacote('Não foi possível abrir os arquivos. Toque de novo ou importe pelo link.');
   }
 });
 // Rotas alternativas de entrada do pacote, para quando a folha de
@@ -915,7 +913,7 @@ $('btn-escolher-pacote').addEventListener('click', () => {
 function receberArquivoSolto(arquivo) {
   if (!arquivo) return false;
   if (!/\.zip$/i.test(arquivo.name)) {
-    statusPacote(`Arquivo inválido: “${arquivo.name}” não é o pacote ZIP da pauta. Cole ou arraste o arquivo .zip recebido.`);
+    statusPacote(`Arquivo inválido: “${arquivo.name}”. Use o .zip da pauta.`);
     return true;
   }
   carregarPacote(arquivo);
@@ -944,12 +942,12 @@ async function importarPacotePorLink() {
   const endereco = (campo.value || '').trim();
   let url;
   try { url = new URL(endereco); } catch {
-    statusPacote('Link inválido: informe o endereço direto do arquivo ZIP do pacote, começando com https://.');
+    statusPacote('Link inválido. Use o endereço https:// do ZIP.');
     campo.focus();
     return;
   }
   if (url.protocol !== 'https:') {
-    statusPacote('Link recusado: por segurança, a importação aceita somente endereço https:// direto do pacote ZIP.');
+    statusPacote('Por segurança, só link https://.');
     campo.focus();
     return;
   }
@@ -960,7 +958,7 @@ async function importarPacotePorLink() {
   try {
     $('progresso-pacote').hidden = false;
     $('progresso-pacote').value = 0;
-    statusPacote('Baixando o pacote pelo link neste aparelho…');
+    statusPacote('Baixando pacote…');
     const resposta = await fetch(url.href, { credentials: 'omit' });
     if (!resposta.ok) throw new Error('resposta ' + resposta.status);
     const total = Number(resposta.headers.get('content-length')) || 0;
@@ -983,7 +981,7 @@ async function importarPacotePorLink() {
               recebidos >= total) {
             ultimoProgressoLink = agoraProgresso;
             $('progresso-pacote').value = recebidos / total;
-            statusPacote(`Baixando o pacote pelo link neste aparelho · ${Math.round(recebidos / total * 100)}%`);
+            statusPacote(`Baixando pacote · ${Math.round(recebidos / total * 100)}%`);
           }
         }
       }
@@ -998,7 +996,7 @@ async function importarPacotePorLink() {
       registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'conteudo-nao-zip',
         faixaTamanho: faixaTamanho(blob.size) });
       $('progresso-pacote').hidden = true;
-      statusPacote('O link não entregou um arquivo ZIP: ele pode apontar para uma página, e não para o pacote. Use o link direto do arquivo .zip ou abra o Renderizador no Safari e escolha o pacote por lá.');
+      statusPacote('O link não entregou um ZIP. Use o link direto do arquivo.');
       return;
     }
     registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'entrega',
@@ -1013,7 +1011,7 @@ async function importarPacotePorLink() {
     registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'falha',
       excecao: erro && erro.name ? erro.name : 'Error' });
     $('progresso-pacote').hidden = true;
-    statusPacote('Não foi possível baixar o pacote por esse link neste aparelho. O servidor do link pode não autorizar a leitura direta pelo aplicativo. Nada se perdeu: confira o link direto do ZIP ou abra o Renderizador no Safari e escolha o pacote por lá.');
+    statusPacote('Não foi possível baixar. Confira o link ou abra no Safari.');
   } finally {
     importandoPorLink = false;
     botao.disabled = false;
@@ -1197,17 +1195,16 @@ function desenharHistorico() {
   const pendentes = registrosHistorico.filter((r) => !r.exportadoEm).length;
   const bytes = new Blob([JSON.stringify(registrosHistorico)]).size;
   $('resumo-historico').textContent = registrosHistorico.length
-    ? `${registrosHistorico.length} ${registrosHistorico.length === 1 ? 'pauta guardada' : 'pautas guardadas'}` +
-      ` · cerca de ${Math.max(1, Math.round(bytes / 1024))} KB de textos neste aparelho` +
-      (pendentes ? ` · ${pendentes} ainda sem exportação para os Arquivos.` : ' · tudo exportado para os Arquivos.')
-    : 'Nenhuma pauta guardada ainda. Ao ler um pacote e renderizar, título, matéria e legenda entram aqui automaticamente.';
+    ? `${registrosHistorico.length} ${registrosHistorico.length === 1 ? 'pauta' : 'pautas'} · ${Math.max(1, Math.round(bytes / 1024))} KB` +
+      (pendentes ? ` · ${pendentes} sem exportar` : '')
+    : 'Nenhuma pauta guardada.';
   lista.innerHTML = '';
   if (!visiveis.length) {
     const item = document.createElement('li');
     item.className = 'vazio';
     item.textContent = registrosHistorico.length
-      ? 'Nada encontrado para essa busca no histórico.'
-      : 'O histórico começa na primeira pauta lida.';
+      ? 'Nada encontrado.'
+      : 'Sem registros.';
     lista.appendChild(item);
     return;
   }
@@ -1217,9 +1214,9 @@ function desenharHistorico() {
     botao.type = 'button';
     const render = registro.ultimaRenderizacao;
     botao.innerHTML = `<strong>${escaparHtml(registro.titulo || 'Pauta sem título')}</strong>` +
-      `<span>${escaparHtml(registro.pauta.portal || '')} · lido em ${escaparHtml(formatarDataHora(registro.lidoEm))}` +
-      (render ? ` · renderizado em ${escaparHtml(formatarDataHora(render.em))}` : ' · ainda sem renderização') +
-      (registro.exportadoEm ? '' : ' · sem exportação') + '</span>';
+      `<span>${escaparHtml(registro.pauta.portal || '')} · ${escaparHtml(formatarDataHora(registro.lidoEm))}` +
+      (render ? ` · ${escaparHtml(formatarDataHora(render.em))}` : '') +
+      (registro.exportadoEm ? '' : ' · sem exportar') + '</span>';
     botao.addEventListener('click', () => abrirRegistroHistorico(registro.id));
     item.appendChild(botao);
     lista.appendChild(item);
@@ -1234,25 +1231,25 @@ function abrirRegistroHistorico(id) {
   const dados = [
     ['Portal', pauta.portal || '—'],
     ['Lido em', formatarDataHora(registro.lidoEm)],
-    ['Leituras do pacote', String(registro.leituras || 0)],
+    ['Leituras', String(registro.leituras || 0)],
     ['Renderizações', String(registro.renderizacoes || 0)],
-    ['Última renderização', render ? formatarDataHora(render.em) : 'ainda não renderizado'],
-    ['Estado da renderização', render
-      ? (render.estado === 'concluida' ? 'concluída e conferida' : 'concluída com defeito nomeado')
-      : (registro.ultimaTentativa ? `última tentativa: ${registro.ultimaTentativa.estado} em ${formatarDataHora(registro.ultimaTentativa.em)}` : '—')],
-    ['Duração da peça', pauta.duracaoSegundos != null
+    ['Última renderização', render ? formatarDataHora(render.em) : '—'],
+    ['Estado', render
+      ? (render.estado === 'concluida' ? 'concluída' : 'com defeito')
+      : (registro.ultimaTentativa ? `${registro.ultimaTentativa.estado} · ${formatarDataHora(registro.ultimaTentativa.em)}` : '—')],
+    ['Duração', pauta.duracaoSegundos != null
       ? `${Number(pauta.duracaoSegundos).toFixed(2).replace('.', ',')} s · ${Number(pauta.duracaoQuadros || 0).toLocaleString('pt-BR')} quadros` : '—'],
-    ['Vídeo gerado', render && render.arquivoVideo
+    ['Vídeo', render && render.arquivoVideo
       ? `${render.arquivoVideo}${render.bytesVideo ? ` · ${(render.bytesVideo / 1048576).toFixed(1).replace('.', ',')} MB` : ''}` : '—'],
     ['Taxa de vídeo', render && render.video && render.video.taxaMbps != null
       ? `${Number(render.video.taxaMbps).toFixed(2).replace('.', ',')} Mbps · ${render.video.largura} × ${render.video.altura}` : '—'],
     ['Áudio', render && render.audio && render.audio.taxaKbps != null
       ? `AAC dual-mono · ${render.audio.amostragemHz} Hz · ${Number(render.audio.taxaKbps).toFixed(1).replace('.', ',')} kbps` : '—'],
-    ['Tempo de renderização', render && render.tempoMs != null
+    ['Tempo', render && render.tempoMs != null
       ? `${formatarTempo(render.tempoMs)}${render.quadrosPorSegundo ? ` · ${String(render.quadrosPorSegundo).replace('.', ',')} quadros/s` : ''}` : '—'],
     ['Pacote', pauta.arquivoPacote || pauta.pacoteId || '—'],
-    ['Exportado para os Arquivos', registro.exportadoEm
-      ? formatarDataHora(registro.exportadoEm) : 'ainda não'],
+    ['Exportado', registro.exportadoEm
+      ? formatarDataHora(registro.exportadoEm) : 'não'],
   ];
   $('historico-titulo').textContent = registro.titulo || 'Pauta sem título';
   $('historico-dados').innerHTML = dados.map(([nome, valor]) =>
@@ -1267,7 +1264,7 @@ function abrirRegistroHistorico(id) {
 async function exportarHistorico() {
   if (!historicoCarregado) await carregarHistorico();
   if (!registrosHistorico.length) {
-    statusHistorico('O histórico está vazio: leia um pacote e renderize para guardar os primeiros textos.');
+    statusHistorico('Histórico vazio.');
     return;
   }
   const agora = new Date();
@@ -1285,17 +1282,17 @@ async function exportarHistorico() {
     }
   } catch (erro) {
     if (erro && erro.name === 'AbortError') {
-      statusHistorico('Exportação cancelada na folha do iPhone. O histórico continua guardado neste aparelho.');
+      statusHistorico('Exportação cancelada.');
       return;
     }
-    statusHistorico('Não foi possível exportar agora: ' + (erro.message || erro));
+    statusHistorico('Não foi possível exportar: ' + (erro.message || erro));
     return;
   }
   const quando = agora.toISOString();
   await guardarRegistrosHistorico(registrosHistorico
     .filter((registro) => !registro.exportadoEm)
     .map((registro) => ({ ...registro, exportadoEm: quando })));
-  statusHistorico('Histórico exportado em ZIP leve. Confira o arquivo na pasta escolhida nos Arquivos.');
+  statusHistorico('Histórico exportado.');
 }
 async function importarHistorico(arquivo) {
   if (!arquivo) return;
@@ -1305,15 +1302,13 @@ async function importarHistorico(arquivo) {
     const antes = registrosHistorico.length;
     registrosHistorico = mesclarHistorico(registrosHistorico, importados);
     await guardarRegistrosHistorico(registrosHistorico);
-    statusHistorico(`Histórico importado: ${importados.length} ` +
-      `${importados.length === 1 ? 'registro lido' : 'registros lidos'}, ` +
-      `${registrosHistorico.length - antes} novo(s) neste aparelho, sem duplicar os que já existiam.`);
+    statusHistorico(`Importados: ${importados.length} · novos: ${registrosHistorico.length - antes}.`);
   } catch (erro) {
     statusHistorico(erro instanceof ErroPacote
       ? 'Arquivo recusado: ' + erro.defeitos.map((d) =>
           `${d.item} — medido ${JSON.stringify(d.medido)}, vigente ${JSON.stringify(d.vigente)}. Rota: ${d.rota}.`).join(' ')
-      : 'Não foi possível importar esse arquivo: ' + (erro.message || erro) +
-        ' Escolha o ZIP gerado em Exportar histórico.');
+      : 'Não foi possível importar: ' + (erro.message || erro) +
+        ' Escolha o ZIP exportado.');
   }
 }
 let temporizadorBuscaHistorico = null;
@@ -1339,7 +1334,7 @@ $('btn-historico-fechar')?.addEventListener('click', () => {
 });
 $('btn-historico-apagar')?.addEventListener('click', async () => {
   if (!registroHistoricoAberto) return;
-  if (!confirm('Apagar este registro do histórico? Título, matéria e legenda guardados saem deste aparelho. O vídeo na galeria e o ZIP exportado ficam como estão.')) return;
+  if (!confirm('Apagar este registro? Os textos saem deste aparelho. Vídeo e ZIP exportado ficam.')) return;
   const id = registroHistoricoAberto.id;
   registrosHistorico = registrosHistorico.filter((r) => r.id !== id);
   try { await operacaoHistorico('readwrite', (loja) => loja.delete(id)); }
@@ -1347,7 +1342,7 @@ $('btn-historico-apagar')?.addEventListener('click', async () => {
   registroHistoricoAberto = null;
   $('detalhe-historico').hidden = true;
   desenharHistorico();
-  statusHistorico('Registro apagado do histórico neste aparelho.');
+  statusHistorico('Registro apagado.');
 });
 // O histórico carrega sob demanda, ao abrir o menu ou ao registrar
 // uma pauta: abrir o aplicativo não lê o banco nem monta a lista
@@ -1391,9 +1386,9 @@ async function renderizar(opcoes = {}) {
   let travaTela = null;
   try {
     if (preferencias.telaAcesa && navigator.wakeLock) travaTela = await navigator.wakeLock.request('screen').catch(() => null);
-    const etapas = { preparando: 'Preparando codificadores',
-      renderizando: 'Desenhando e codificando', finalizando: 'Finalizando áudio e arquivo',
-      conferindo: 'Conferindo o arquivo gerado', concluido: 'Concluído' };
+    const etapas = { preparando: 'Preparando…',
+      renderizando: 'Renderizando vídeo…', finalizando: 'Finalizando…',
+      conferindo: 'Conferindo…', concluido: 'Concluído' };
     let ultimoStatus = 0;
     resultadoRender = await renderizarPacote(pacoteAtual, renderizadorAtual, {
       sinal: sinalRender,
@@ -1428,12 +1423,7 @@ async function renderizar(opcoes = {}) {
             ? `${(progresso.quadro / (progresso.decorridoMs / 1000)).toFixed(1).replace('.', ',')} quadros/s` : '—';
           $('medida-tamanho').textContent =
             `${(progresso.bytesEscritos / 1048576).toFixed(1).replace('.', ',')} MB`;
-          statusRender(
-            `${etapas[progresso.etapa] || progresso.etapa} · quadro ` +
-            `${progresso.quadro.toLocaleString('pt-BR')} de ${progresso.totalQuadros.toLocaleString('pt-BR')} · ` +
-            `${formatarTempo(progresso.decorridoMs)} decorridos` +
-            (progresso.restanteMs != null ? ` · cerca de ${formatarTempo(progresso.restanteMs)} restantes` : '') +
-            ` · ${(progresso.bytesEscritos / 1048576).toFixed(1).replace('.', ',')} MB gravados.`);
+          statusRender(etapas[progresso.etapa] || progresso.etapa);
         }
       },
     });
@@ -1444,12 +1434,8 @@ async function renderizar(opcoes = {}) {
     const esp = relatorio.especificacoes;
     $('resumo-pronto').textContent =
       `${relatorio.pacote.manchete} · ${esp.duracaoSegundos.toFixed(2).replace('.', ',')} s · ` +
-      `${esp.video.largura} × ${esp.video.altura} · ${esp.video.quadros.toLocaleString('pt-BR')} quadros · ` +
-      `${esp.video.taxaMbps.toFixed(2).replace('.', ',')} Mbps · AAC dual-mono ` +
-      `${esp.audio.taxaKbps.toFixed(1).replace('.', ',')} kbps · ` +
-      `${(arquivo.size / 1048576).toFixed(1).replace('.', ',')} MB · renderizado em ` +
-      `${formatarTempo(relatorio.renderizacao.tempoMs)} ` +
-      `(${String(relatorio.renderizacao.quadrosPorSegundo).replace('.', ',')} quadros/s).`;
+      `${(arquivo.size / 1048576).toFixed(1).replace('.', ',')} MB · ` +
+      `${formatarTempo(relatorio.renderizacao.tempoMs)}`;
     $('conferencias-pronto').innerHTML = relatorio.conferencias.map((x) =>
       `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
     const defeitos = relatorio.defeitos || resultadoRender.defeitos || [];
@@ -1457,9 +1443,9 @@ async function renderizar(opcoes = {}) {
     if (caixaPronto) caixaPronto.open = defeitos.length > 0;
     if (defeitos.length) {
       $('aviso-pronto').textContent =
-        'A conferência final nomeou defeito: ' +
+        'Defeito na conferência: ' +
         defeitos.map((d) => `${d.item} — medido ${JSON.stringify(d.medido)}, vigente ${JSON.stringify(d.vigente)}. Rota: ${d.rota}.`).join(' ') +
-        ' O vídeo renderizado foi preservado: assista, salve em Fotos abaixo se quiser guardar esta cópia, baixe o relatório e decida renderizar de novo.';
+        ' Vídeo preservado.';
       $('aviso-pronto').hidden = false;
     } else {
       $('aviso-pronto').textContent = '';
@@ -1473,8 +1459,8 @@ async function renderizar(opcoes = {}) {
     mostrarEtapa(4);
     $('passo4').focus({ preventScroll: true });
     statusRender(defeitos.length
-      ? 'Renderização concluída com defeito nomeado na conferência. O vídeo foi preservado abaixo, com Salvar em Fotos e o relatório disponíveis.'
-      : 'Renderização concluída e arquivo conferido. Salve o vídeo em Fotos abaixo.');
+      ? 'Concluído com defeito nomeado.'
+      : 'Concluído e conferido.');
     $('cartao-pronto').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
     return resultadoRender;
   } catch (erro) {
@@ -1482,15 +1468,14 @@ async function renderizar(opcoes = {}) {
     $('btn-voltar-pauta').hidden = false;
     if (erro instanceof ErroCancelamento || (erro && erro.cancelado)) {
       registrarTentativaHistorico('cancelada').catch(() => {});
-      statusRender('Renderização cancelada. O arquivo parcial foi apagado; o pacote segue pronto para renderizar de novo.');
+      statusRender('Cancelada. Parcial apagado.');
     } else if (erro instanceof ErroPacote) {
       registrarTentativaHistorico('interrompida-na-conferencia').catch(() => {});
-      statusRender('A renderização parou na conferência: ' +
+      statusRender('Parou na conferência: ' +
         erro.defeitos.map((d) => `${d.item} — medido ${JSON.stringify(d.medido)}, vigente ${JSON.stringify(d.vigente)}. Rota: ${d.rota}.`).join(' '));
     } else {
       registrarTentativaHistorico('falha').catch(() => {});
-      statusRender('Não foi possível renderizar: ' + (erro.message || erro) +
-        ' Você pode tentar de novo ou renderizar no servidor pela rota vigente.');
+      statusRender('Não foi possível renderizar: ' + (erro.message || erro) + ' Tente de novo.');
     }
     return null;
   } finally {
@@ -1510,19 +1495,19 @@ async function salvarEmFotos() {
   try {
     if (navigator.canShare && navigator.canShare({ files: [paraCompartilhar] })) {
       await navigator.share({ files: [paraCompartilhar], title: resultadoRender.relatorio.pacote.manchete });
-      $('status-salvar').textContent = 'Folha de compartilhamento concluída. Confira o vídeo em Fotos; ele continua aqui se precisar salvar de novo.';
+      $('status-salvar').textContent = 'Confira em Fotos.';
       return;
     }
     throw new Error('sem compartilhamento de arquivo');
   } catch (erro) {
     if (erro && erro.name === 'AbortError') {
-      $('status-salvar').textContent = 'Salvamento cancelado na folha do iPhone. O vídeo continua aqui: toque em Salvar em Fotos para tentar de novo, sem renderizar outra vez.';
+      $('status-salvar').textContent = 'Cancelado. O vídeo continua aqui.';
       return;
     }
     const url = URL.createObjectURL(arquivo);
     const a = document.createElement('a');
     a.href = url; a.download = nomeArquivo; a.click();
-    $('status-salvar').textContent = 'Download iniciado para o aplicativo Arquivos.';
+    $('status-salvar').textContent = 'Download iniciado.';
     URL.revokeObjectURL(url);
   }
 }
@@ -1560,7 +1545,7 @@ async function copiarTexto(idTexto, idStatus, nome) {
     campo.focus();
     campo.select();
     if (!document.execCommand('copy')) {
-      $(idStatus).textContent = `Não foi possível copiar automaticamente. Toque no texto da ${nome}, selecione tudo e copie.`;
+      $(idStatus).textContent = 'Cópia automática falhou. Selecione o texto e copie.';
       return;
     }
   }
@@ -1629,19 +1614,18 @@ async function atualizarEspacoTemporarios() {
     const usoMb = ((e.usage || 0) / 1048576).toFixed(1).replace('.', ',');
     const cotaGb = e.quota ? (e.quota / 1073741824).toFixed(1).replace('.', ',') : null;
     $('espaco-temporarios').textContent =
-      `Espaço usado pelo aplicativo neste aparelho: cerca de ${usoMb} MB` +
-      (cotaGb ? `, de uma cota estimada de ${cotaGb} GB.` : '.');
+      `Temporários: ${usoMb} MB` + (cotaGb ? ` de ${cotaGb} GB` : '');
   } catch (_) {
-    $('espaco-temporarios').textContent = 'Espaço dos temporários: estimativa indisponível neste navegador.';
+    $('espaco-temporarios').textContent = 'Temporários: indisponível.';
   }
 }
 atualizarEspacoTemporarios();
 $('btn-limpar-temporarios').addEventListener('click', async () => {
   if (sinalRender) {
-    $('status-limpeza').textContent = 'A renderização está em andamento. Limpe os temporários quando ela terminar.';
+    $('status-limpeza').textContent = 'Renderização em andamento. Aguarde terminar.';
     return;
   }
-  if (!confirm('Limpar os arquivos temporários? O pacote extraído e o vídeo guardado no aplicativo serão apagados. O ZIP original e o vídeo salvo em Fotos ficam como estão.')) return;
+  if (!confirm('Limpar temporários? Pacote extraído e vídeo no aplicativo serão apagados. ZIP original e vídeo em Fotos ficam.')) return;
   try {
     const r = await limparTemporarios();
     if (renderizadorAtual) renderizadorAtual.fechar();
@@ -1650,9 +1634,8 @@ $('btn-limpar-temporarios').addEventListener('click', async () => {
     const liberado = (r.usoAntesBytes != null && r.usoDepoisBytes != null)
       ? Math.max(0, (r.usoAntesBytes - r.usoDepoisBytes) / 1048576) : null;
     $('status-limpeza').textContent = 'Temporários limpos' +
-      (liberado != null ? `: cerca de ${liberado.toFixed(1).replace('.', ',')} MB liberados.` : '.') +
-      ' Adicione um pacote no passo 1 para renderizar.';
-    statusPacote('Pronto para receber o pacote.');
+      (liberado != null ? ` · ${liberado.toFixed(1).replace('.', ',')} MB liberados.` : '.');
+    statusPacote('');
     atualizarEspacoTemporarios();
   } catch (erro) {
     $('status-limpeza').textContent = 'Não foi possível limpar os temporários: ' + (erro.message || erro);
