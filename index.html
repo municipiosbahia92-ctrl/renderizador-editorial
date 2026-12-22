@@ -17,11 +17,11 @@
   <header>
     <p class="kicker">Sistema de Produção Editorial</p>
     <h1>Renderizador Editorial</h1>
-    <p class="sub">Núcleo do renderizador e prévia dos quadros · versão 0.2.1</p>
+    <p class="sub">Renderização completa no aparelho · versão 0.3.1</p>
   </header>
 
   <section class="card" aria-labelledby="passo1">
-    <p class="passo">Passo 1 de 2</p>
+    <p class="passo">Passo 1 de 4</p>
     <h2 id="passo1">Adicione o pacote da pauta</h2>
     <p>Escolha o arquivo ZIP do pacote. Ele é lido em fluxo, conferido arquivo a arquivo e guardado no armazenamento privado deste aparelho. Nada sai do celular.</p>
     <ol>
@@ -43,7 +43,7 @@
   </section>
 
   <section class="card" id="cartao-pauta" hidden aria-labelledby="passo2">
-    <p class="passo">Passo 2 de 2</p>
+    <p class="passo">Passo 2 de 4</p>
     <h2 id="passo2">Confira a pauta e os quadros</h2>
     <div class="pauta">
       <img id="miniatura-pauta" alt="Miniatura de abertura da peça">
@@ -63,6 +63,28 @@
     <input id="quadro-controle" type="range" min="0" max="0" step="1" value="0" aria-label="Escolher quadro da prévia">
     <button id="btn-desenhar" class="primary">Desenhar quadro escolhido</button>
     <button id="btn-relatorio-pacote" class="secondary">Compartilhar relatório da prévia</button>
+  </section>
+
+  <section class="card" id="cartao-render" hidden aria-labelledby="passo3">
+    <p class="passo">Passo 3 de 4</p>
+    <h2 id="passo3">Renderize o vídeo neste aparelho</h2>
+    <p>O desenho, a codificação H.264 e AAC e a montagem do MP4 acontecem aqui, usando o processamento do celular. Mantenha o aplicativo aberto, a tela acesa e, se puder, o aparelho na tomada.</p>
+    <button id="btn-renderizar" class="primary">Começar renderização</button>
+    <progress id="progresso-render" max="1" value="0" hidden></progress>
+    <p class="percentual" id="percentual-render" hidden>0%</p>
+    <p id="status-render" role="status" aria-live="polite">Pronto para renderizar a pauta conferida acima.</p>
+    <button id="btn-cancelar-render" class="secondary" hidden>Cancelar renderização</button>
+  </section>
+
+  <section class="card" id="cartao-pronto" hidden aria-labelledby="passo4">
+    <p class="passo">Passo 4 de 4</p>
+    <h2 id="passo4">Vídeo pronto</h2>
+    <video id="video-pronto" controls playsinline preload="metadata"></video>
+    <p id="resumo-pronto"></p>
+    <ul id="conferencias-pronto" class="resultados"></ul>
+    <button id="btn-salvar-fotos" class="primary">Salvar em Fotos</button>
+    <button id="btn-relatorio-render" class="secondary">Compartilhar relatório da renderização</button>
+    <p>Para o fechamento formal da produção, devolva o vídeo e o relatório ao sistema pelo Drive ou pelo chat.</p>
   </section>
 
   <section class="card">
