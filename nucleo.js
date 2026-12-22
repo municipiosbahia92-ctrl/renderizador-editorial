@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.6.9';
+export const VERSAO_APLICATIVO = '0.6.10';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -1745,20 +1745,37 @@ export class ErroCancelamento extends Error {
 // deste conteúdo, a peça completa é renderizada uma única vez, em
 // resolução máxima, do primeiro ao último quadro. Durante ela, só
 // uma trava de segurança observa a projeção: se o arquivo fosse
-// fechar fora da faixa, a solicitação do restante é corrigida uma
-// vez, nomeada no relatório.
+// fechar fora da faixa, a solicitação do restante é corrigida,
+// nomeada no relatório. Na primeira medição real da amostra leve
+// neste aparelho, a baixa resolução entregou fração de 0,4205 da
+// solicitação, mas a resolução cheia entregou só 0,219 da
+// solicitação efetiva: a razão entre as frações é 0,52, e não
+// acima de 1 — em 360 × 640 o detalhe da composição ocupa mais
+// pixels relativos e o codificador gasta mais por pixel, enquanto
+// em 1080 × 1920 o segmento de 720 × 934 é ampliado sem detalhe
+// novo e comprime fácil. O fator inicial nasce dessa medição, e
+// o aprendizado aceita a razão observada sem piso que a impeça de
+// chegar nela.
 const TAXA_VIDEO_BPS = 11000000;
 const TAXA_VIDEO_SOLICITADA_BPS = 29000000;
 const TAXA_VIDEO_ALVO_MBPS = 11;
-const TAXA_VIDEO_ALVO_CALIBRACAO_MBPS = 10.8;
+const TAXA_VIDEO_ALVO_CALIBRACAO_MBPS = 11.0;
 const TAXA_VIDEO_MINIMA_MBPS = 10;
 const TAXA_VIDEO_MAXIMA_MBPS = 12;
 const QUADROS_POR_AJUSTE_TAXA_VIDEO = 160;
 const CALIBRACAO_LARGURA = 360;
 const CALIBRACAO_ALTURA = 640;
-const CALIBRACAO_JANELAS = 6;
-const CALIBRACAO_QUADROS_POR_JANELA = 48;
-const CALIBRACAO_FATOR_INICIAL = 1.10;
+const CALIBRACAO_JANELAS = 8;
+const CALIBRACAO_QUADROS_POR_JANELA = 36;
+const CALIBRACAO_FATOR_INICIAL = 0.55;
+const CALIBRACAO_FATOR_MINIMO = 0.35;
+const CALIBRACAO_FATOR_MAXIMO = 1.40;
+// Solicitação de referência da amostra, sempre a mesma em
+// resolução cheia equivalente: a fração medida só é comparável
+// entre peças — e o fator só aprende — se a amostra pedir sempre
+// a mesma taxa por pixel, sem herdar a solicitação da peça
+// anterior.
+const CALIBRACAO_REFERENCIA_BPS = 36000000;
 const TAXA_AUDIO_BPS = 128000;
 const TAXA_AUDIO_MINIMA_KBPS = 110;
 const TAXA_AUDIO_MAXIMA_KBPS = 145;
@@ -1811,13 +1828,14 @@ export function taxaVideoSolicitadaCalibrada(medicaoAnterior = null) {
 }
 
 // Ajuste da solicitação durante a renderização, a partir do trecho
-// recém-codificado: a fração que o aparelho entregou da solicitação
-// vigente neste conteúdo, e a taxa que o restante da peça precisa
-// entregar para o arquivo inteiro fechar no alvo de 11 Mbps. Peça
-// fácil de comprimir, que entrega fração pequena, pede solicitação
-// bem maior no trecho seguinte; peça movimentada, que entrega
-// fração grande, pede menor. O passo por ajuste é limitado ao
-// dobro ou à metade, e a solicitação fica entre 14 e 60 Mbps.
+// recém-codificado: a taxa que o restante da peça precisa entregar
+// para o arquivo inteiro fechar no alvo de 11 Mbps, dividida pela
+// fração estimada deste conteúdo. A fração estimada mistura o
+// trecho recente, o acumulado da peça e a previsão da calibragem
+// leve: o conteúdo muda ao longo da peça — céu parado no começo,
+// lançamento movimentado depois — e nenhum trecho sozinho prevê o
+// restante. O passo por ajuste é limitado a 60% para cima ou para
+// baixo, e a solicitação fica entre 14 e 64 Mbps.
 export function taxaVideoSolicitadaAjustada(estado) {
   const atual = estado && estado.taxaSolicitadaTrechoBps;
   const quadrosTrecho = estado && estado.quadrosTrecho;
@@ -1833,24 +1851,43 @@ export function taxaVideoSolicitadaAjustada(estado) {
   }
   const entregueTrechoMbps =
     bytesTrecho * 8 / (quadrosTrecho / QUADROS_POR_SEGUNDO) / 1000000;
-  const fracaoEntregue = Math.min(0.85, Math.max(0.12,
-    entregueTrechoMbps / (atual / 1000000)));
+  const fracaoTrecho = entregueTrechoMbps / (atual / 1000000);
+  const mediaSolicitada = estado.taxaSolicitadaMediaBps;
+  const fracaoAcumulada = Number.isFinite(mediaSolicitada) &&
+      mediaSolicitada > 0
+    ? (bytesFeitos * 8 / (quadrosFeitos / QUADROS_POR_SEGUNDO) / 1000000) /
+      (mediaSolicitada / 1000000)
+    : fracaoTrecho;
+  const fracaoCalibracao = estado.fracaoEstimadaCalibracao;
+  const fracaoEsperadaRestante = estado.fracaoEsperadaRestante;
+  const fracaoEntregue = Math.min(0.85, Math.max(0.08,
+    Number.isFinite(fracaoEsperadaRestante) &&
+        fracaoEsperadaRestante > 0
+      ? fracaoEsperadaRestante * 0.55 + fracaoTrecho * 0.25 +
+        fracaoAcumulada * 0.2
+      : Number.isFinite(fracaoCalibracao) && fracaoCalibracao > 0
+        ? fracaoTrecho * 0.5 + fracaoAcumulada * 0.3 +
+          fracaoCalibracao * 0.2
+        : fracaoTrecho * 0.6 + fracaoAcumulada * 0.4));
   const orcamentoBytes = TAXA_VIDEO_ALVO_MBPS * 1000000 / 8 *
     (totalQuadros / QUADROS_POR_SEGUNDO) - bytesFeitos;
   const restantes = totalQuadros - quadrosFeitos;
   const necessariaMbps = Math.min(15.5, Math.max(4.5,
     orcamentoBytes * 8 / (restantes / QUADROS_POR_SEGUNDO) / 1000000));
-  const ajustadaMbps = Math.min(60, Math.max(14,
-    Math.min(atual * 2 / 1000000,
-      Math.max(atual * 0.5 / 1000000, necessariaMbps / fracaoEntregue))));
+  const ajustadaMbps = Math.min(64, Math.max(14,
+    Math.min(atual * 1.6 / 1000000,
+      Math.max(atual * 0.625 / 1000000,
+        necessariaMbps / fracaoEntregue))));
   return Math.round(ajustadaMbps * 10) * 100000;
 }
 
 
-// Janelas da pré-renderização leve: trechos reais distribuídos do
-// primeiro ao último quadro da peça, para a amostra enxergar o
-// conteúdo inteiro — abertura, meio, fecho e vinheta — e não só o
-// começo. Peça curta amostra o que existe, sem repetir quadro.
+// Janelas da pré-renderização leve: trechos reais centrados em
+// fatias iguais da peça inteira, para a amostra enxergar o
+// conteúdo todo na proporção em que ele aparece — abertura e
+// vinheta pesam na amostra o que pesam na peça, sem janela
+// colada nas pontas super-representando o começo ou o fecho.
+// Peça curta amostra o que existe, sem repetir quadro.
 export function janelasCalibracaoTaxaVideo(totalQuadros) {
   if (!Number.isFinite(totalQuadros) || totalQuadros <= 0) return [];
   const porJanela = Math.min(CALIBRACAO_QUADROS_POR_JANELA, totalQuadros);
@@ -1859,20 +1896,23 @@ export function janelasCalibracaoTaxaVideo(totalQuadros) {
   const inicios = [];
   for (let i = 0; i < janelas; i++) {
     const inicio = janelas === 1 ? 0
-      : Math.round((totalQuadros - porJanela) * i / (janelas - 1));
+      : Math.min(totalQuadros - porJanela, Math.max(0,
+          Math.round((i + 0.5) * totalQuadros / janelas -
+            porJanela / 2)));
     if (!inicios.includes(inicio)) inicios.push(inicio);
   }
   return inicios.map((inicio) => ({ inicio, quadros: porJanela }));
 }
 
 // Tradução da medição leve para a solicitação da renderização
-// completa. A pré-renderização pede a mesma taxa por pixel da
-// solicitação candidata em resolução cheia; a fração entregue em
-// 360 × 640, corrigida pelo fator aprendido no aparelho — em baixa
-// resolução o conteúdo perde detalhe e entrega fração um pouco
-// menor — estima a fração em 1080 × 1920. A solicitação final mira
-// 10,8 Mbps entregues, com folga para o teto de 12, e fica entre
-// 17 e 58 Mbps: abaixo disso a peça movimentada passaria do teto,
+// completa. A pré-renderização pede sempre a mesma taxa por pixel
+// de referência; a fração entregue em 360 × 640, corrigida pelo
+// fator aprendido no aparelho — medido em 0,52 na primeira peça
+// real, porque em baixa resolução o detalhe ocupa mais pixels
+// relativos e em resolução cheia o segmento ampliado comprime
+// fácil — estima a fração em 1080 × 1920. A solicitação final
+// mira o centro da faixa, 11 Mbps entregues, e fica entre 17 e
+// 64 Mbps: abaixo disso a peça movimentada passaria do teto,
 // acima o céu parado não ganha qualidade, só arquivo maior.
 export function taxaSolicitadaDaCalibracao(medicao) {
   const bytes = medicao && medicao.bytesCalibracao;
@@ -1886,8 +1926,8 @@ export function taxaSolicitadaDaCalibracao(medicao) {
   const entregueBaixaMbps =
     bytes * 8 / (quadros / QUADROS_POR_SEGUNDO) / 1000000;
   const fracaoBaixa = entregueBaixaMbps / (solicitadaBaixa / 1000000);
-  const fracaoEstimada = Math.min(0.85, Math.max(0.12, fracaoBaixa * fator));
-  const solicitadaMbps = Math.min(58, Math.max(17,
+  const fracaoEstimada = Math.min(0.85, Math.max(0.08, fracaoBaixa * fator));
+  const solicitadaMbps = Math.min(64, Math.max(17,
     TAXA_VIDEO_ALVO_CALIBRACAO_MBPS / fracaoEstimada));
   return {
     taxaSolicitadaBps: Math.round(solicitadaMbps * 10) * 100000,
@@ -1898,27 +1938,30 @@ export function taxaSolicitadaDaCalibracao(medicao) {
   };
 }
 
-const CHAVE_FATOR_CALIBRACAO = 'renderizador-editorial:fator-calibracao-taxa';
-function lerFatorCalibracao() {
+const CHAVE_FATOR_CALIBRACAO = 'renderizador-editorial:fator-calibracao-taxa-v2';
+export function lerFatorCalibracao() {
   try {
     const bruto = globalThis.localStorage &&
       globalThis.localStorage.getItem(CHAVE_FATOR_CALIBRACAO);
     const fator = bruto ? JSON.parse(bruto).fator : null;
-    return Number.isFinite(fator) && fator >= 0.8 && fator <= 1.6
+    return Number.isFinite(fator) && fator >= CALIBRACAO_FATOR_MINIMO &&
+      fator <= CALIBRACAO_FATOR_MAXIMO
       ? fator : CALIBRACAO_FATOR_INICIAL;
   } catch (_) { return CALIBRACAO_FATOR_INICIAL; }
 }
 // Aprendizado do fator: cada renderização compara a fração que a
 // resolução cheia entregou de verdade com a fração medida na
-// pré-renderização leve, e o fator guardado anda metade do caminho
-// até a razão observada. Poucas peças bastam para a tradução ficar
-// fiel a este aparelho e a este tipo de conteúdo.
-function guardarFatorCalibracao(fracaoBaixa, fracaoCheia) {
+// pré-renderização leve, e o fator guardado anda a maior parte do
+// caminho até a razão observada, sem piso que impeça chegar nela.
+// Poucas peças bastam para a tradução ficar fiel a este aparelho
+// e a este tipo de conteúdo.
+export function guardarFatorCalibracao(fracaoBaixa, fracaoCheia) {
   try {
     if (!globalThis.localStorage || !(fracaoBaixa > 0) ||
         !(fracaoCheia > 0)) return;
-    const razao = Math.min(1.6, Math.max(0.8, fracaoCheia / fracaoBaixa));
-    const novo = lerFatorCalibracao() * 0.5 + razao * 0.5;
+    const razao = Math.min(CALIBRACAO_FATOR_MAXIMO,
+      Math.max(CALIBRACAO_FATOR_MINIMO, fracaoCheia / fracaoBaixa));
+    const novo = lerFatorCalibracao() * 0.35 + razao * 0.65;
     globalThis.localStorage.setItem(CHAVE_FATOR_CALIBRACAO, JSON.stringify({
       fator: Number(novo.toFixed(4)), em: new Date().toISOString() }));
   } catch (_) { /* sem armazenamento local, vale o fator inicial */ }
@@ -1926,8 +1969,9 @@ function guardarFatorCalibracao(fracaoBaixa, fracaoCheia) {
 
 // Pré-renderização leve de calibragem: desenha as janelas reais da
 // peça em 360 × 640 — um nono dos pixels da resolução cheia — e
-// codifica em H.264 com a mesma taxa por pixel da solicitação
-// candidata, contando os bytes entregues. Nada é gravado: o
+// codifica em H.264 com a taxa por pixel da solicitação de
+// referência, sempre a mesma, contando os bytes entregues. Nada
+// é gravado: o
 // resultado é só a medição que calibra a solicitação da
 // renderização completa. O progresso avança quadro a quadro da
 // amostra, para a tela mostrar a calibragem acontecendo.
@@ -1940,7 +1984,7 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
   const escalaPixels = (CALIBRACAO_LARGURA * CALIBRACAO_ALTURA) /
     (LARGURA * ALTURA);
   const taxaSolicitadaCalibracaoBps =
-    Math.round(taxaCandidataBps * escalaPixels);
+    Math.round(CALIBRACAO_REFERENCIA_BPS * escalaPixels);
   const config = await sondarConfiguracao(
     typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined,
     configuracoesVideoCandidatas(taxaSolicitadaCalibracaoBps,
@@ -1951,10 +1995,25 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
   let bytesCalibracao = 0;
   let quadrosEntregues = 0;
   let erroCalibracao = null;
+  // Bytes de cada janela, atribuídos pelo carimbo do quadro: o
+  // conteúdo muda ao longo da peça, e a trava de segurança projeta
+  // o restante pelas janelas que ainda vêm, não pelo trecho que
+  // acabou de passar.
+  const bytesPorJanela = janelas.map(() => 0);
   const codificador = new VideoEncoder({
     output: (chunk) => {
       bytesCalibracao += chunk.byteLength;
       quadrosEntregues++;
+      const indiceAmostra = Math.round(
+        chunk.timestamp * QUADROS_POR_SEGUNDO / 1000000);
+      let acumulado = 0;
+      for (let j = 0; j < janelas.length; j++) {
+        acumulado += janelas[j].quadros;
+        if (indiceAmostra < acumulado) {
+          bytesPorJanela[j] += chunk.byteLength;
+          break;
+        }
+      }
     },
     error: (erro) => { erroCalibracao = erroCalibracao || erro; },
   });
@@ -2010,6 +2069,13 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
     largura: CALIBRACAO_LARGURA, altura: CALIBRACAO_ALTURA,
     janelas: janelas.length, quadrosAmostra: totalAmostra,
     quadrosEntregues, bytesCalibracao, taxaSolicitadaCalibracaoBps,
+    taxaReferenciaBps: CALIBRACAO_REFERENCIA_BPS,
+    janelasDetalhe: janelas.map((janela, j) => ({
+      inicio: janela.inicio, quadros: janela.quadros,
+      bytes: bytesPorJanela[j],
+      taxaEntregueMbps: Number((bytesPorJanela[j] * 8 /
+        (janela.quadros / QUADROS_POR_SEGUNDO) / 1000000).toFixed(3)),
+    })),
   };
 }
 
@@ -2871,8 +2937,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     ? opcoes.medicaoTaxaVideo : lerMedicaoTaxaVideo();
   // Solicitação candidata: a guardada no ponto de retomada, ou a
   // calibrada das medições reais do aparelho deslocada pela última
-  // peça. É a candidata que a pré-renderização leve põe à prova
-  // neste conteúdo, na mesma taxa por pixel.
+  // peça — ela só vale se a calibragem leve falhar, porque a
+  // amostra mede este conteúdo sempre na mesma taxa de referência.
   let taxaVideoSolicitada = retomada && retomada.taxaSolicitadaBps
     ? retomada.taxaSolicitadaBps
     : taxaVideoSolicitadaCalibrada(medicaoAnterior);
@@ -3068,7 +3134,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   let solicitacaoPonderadaTaxa = 0;
   let quadrosPonderadosTaxa = 0;
   let forcarQuadroChave = false;
-  const ajustarTaxaVideo = async (proximoQuadro) => {
+  const ajustarTaxaVideo = async (proximoQuadro,
+      taxaEsperadaRestanteMbps = null) => {
     await codificadorVideo.flush();
     if (erroCodificacao) throw erroCodificacao;
     const bytesFeitos = montador.video.amostras
@@ -3081,7 +3148,16 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     const novaTaxa = taxaVideoSolicitadaAjustada({
       quadrosFeitos: proximoQuadro, totalQuadros,
       bytesVideoFeitos: bytesFeitos, quadrosTrecho, bytesTrecho,
-      taxaSolicitadaTrechoBps: taxaVideoSolicitada });
+      taxaSolicitadaTrechoBps: taxaVideoSolicitada,
+      taxaSolicitadaMediaBps: quadrosPonderadosTaxa > 0
+        ? solicitacaoPonderadaTaxa / quadrosPonderadosTaxa : null,
+      fracaoEstimadaCalibracao: calibracaoTaxaVideo &&
+        !calibracaoTaxaVideo.falha
+        ? calibracaoTaxaVideo.fracaoEstimada : null,
+      fracaoEsperadaRestante: Number.isFinite(taxaEsperadaRestanteMbps) &&
+          taxaVideoSolicitada > 0
+        ? taxaEsperadaRestanteMbps / (taxaVideoSolicitada / 1000000)
+        : null });
     quadroUltimoAjusteTaxa = proximoQuadro;
     bytesUltimoAjusteTaxa = bytesFeitos;
     if (!Number.isFinite(novaTaxa) ||
@@ -3237,25 +3313,75 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         progresso('renderizando', quadro + 1,
           0.97 * (quadro + 1) / totalQuadros);
       }
-      if (((quadro + 1) % QUADROS_POR_AJUSTE_TAXA_VIDEO === 0 ||
-            quadro + 1 === Math.floor(totalQuadros / 2)) &&
-          quadro + 1 < totalQuadros &&
-          quadro + 1 >= totalQuadros * 0.2 &&
-          ajustesTaxaVideo.length < 3) {
+      if ((quadro + 1) % QUADROS_POR_AJUSTE_TAXA_VIDEO === 0 &&
+          totalQuadros - (quadro + 1) >= QUADROS_POR_AJUSTE_TAXA_VIDEO &&
+          ajustesTaxaVideo.length < 12) {
         const amostras = montador.video.amostras;
         if (amostras.length >= 30) {
-          const bytesFeitos = amostras
+          // O critério é a projeção do arquivo inteiro: bytes já
+          // entregues mais o restante na taxa que as janelas da
+          // calibragem que ainda vêm preveem para este conteúdo.
+          // Trecho inicial fácil ou movimentado, sozinho, não
+          // dispara correção enquanto a projeção fecha na faixa;
+          // projeção fora da faixa dispara, em qualquer ponto da
+          // peça, sem esgotar as correções no meio do caminho.
+          const bytesEntregues = amostras
             .reduce((total, amostra) => total + amostra.tamanho, 0);
-          const recentes = amostras
-            .slice(-QUADROS_POR_AJUSTE_TAXA_VIDEO);
-          const bytesRecentes = recentes
-            .reduce((total, amostra) => total + amostra.tamanho, 0);
-          const ritmoRecente = bytesRecentes / recentes.length;
-          const projecaoMbps = (bytesFeitos + ritmoRecente *
-            Math.max(0, totalQuadros - amostras.length)) * 8 /
+          const restantes = totalQuadros - (quadro + 1);
+          let taxaEsperadaRestanteMbps = bytesEntregues * 8 /
+            (amostras.length / QUADROS_POR_SEGUNDO) / 1000000;
+          const detalhe = calibracaoTaxaVideo &&
+            !calibracaoTaxaVideo.falha &&
+            calibracaoTaxaVideo.janelasDetalhe;
+          // Taxa esperada num intervalo da peça, pelas janelas da
+          // calibragem que cobrem esse intervalo: taxa da janela
+          // em baixa resolução traduzida pela fração entregue na
+          // amostra, pelo fator de tradução e pela solicitação
+          // vigente em resolução cheia.
+          const taxaEsperadaEntre = (inicio, fim) => {
+            if (!detalhe || !detalhe.length || fim <= inicio) return null;
+            let somaTaxa = 0;
+            let somaQuadros = 0;
+            detalhe.forEach((janela, j) => {
+              const fatiaInicio = j * totalQuadros / detalhe.length;
+              const fatiaFim = (j + 1) * totalQuadros / detalhe.length;
+              const sobreposicao = Math.max(0,
+                Math.min(fatiaFim, fim) - Math.max(fatiaInicio, inicio));
+              if (sobreposicao > 0) {
+                somaTaxa += janela.taxaEntregueMbps *
+                  ((LARGURA * ALTURA) /
+                    (CALIBRACAO_LARGURA * CALIBRACAO_ALTURA)) *
+                  calibracaoTaxaVideo.fatorCorrecao *
+                  (taxaVideoSolicitada /
+                    calibracaoTaxaVideo.taxaReferenciaBps) *
+                  sobreposicao;
+                somaQuadros += sobreposicao;
+              }
+            });
+            return somaQuadros > 0 ? somaTaxa / somaQuadros : null;
+          };
+          taxaEsperadaRestanteMbps =
+            taxaEsperadaEntre(quadro + 1, totalQuadros) ??
+            taxaEsperadaRestanteMbps;
+          // Amostras ainda na fila do codificador não entraram na
+          // tabela: os quadros em fila entram na projeção pela
+          // taxa esperada da posição deles na peça, para a fila
+          // não virar déficit fantasma disparando correção sem
+          // necessidade.
+          const quadrosEmFila = Math.max(0, quadro + 1 - amostras.length);
+          const taxaEsperadaFilaMbps =
+            taxaEsperadaEntre(amostras.length, quadro + 1) ??
+            taxaEsperadaRestanteMbps;
+          const bytesFeitos = bytesEntregues +
+            taxaEsperadaFilaMbps * 1000000 / 8 *
+            (quadrosEmFila / QUADROS_POR_SEGUNDO);
+          const projecaoMbps = (bytesFeitos * 8 +
+              taxaEsperadaRestanteMbps * 1000000 *
+              (restantes / QUADROS_POR_SEGUNDO)) /
             (totalQuadros / QUADROS_POR_SEGUNDO) / 1000000;
-          if (projecaoMbps < 9.85 || projecaoMbps > 12.15) {
-            await ajustarTaxaVideo(quadro + 1);
+          if (projecaoMbps < 10.15 || projecaoMbps > 11.85) {
+            await ajustarTaxaVideo(quadro + 1,
+              taxaEsperadaRestanteMbps);
           }
         }
       }

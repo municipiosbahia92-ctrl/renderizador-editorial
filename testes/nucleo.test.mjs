@@ -310,36 +310,68 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
 
 import { taxaVideoSolicitadaCalibrada,
   taxaVideoSolicitadaAjustada, janelasCalibracaoTaxaVideo,
-  taxaSolicitadaDaCalibracao } from '../nucleo.js';
+  taxaSolicitadaDaCalibracao, lerFatorCalibracao,
+  guardarFatorCalibracao } from '../nucleo.js';
 
 test('pré-renderização leve amostra a peça inteira e traduz a fração', () => {
   const janelas = janelasCalibracaoTaxaVideo(2705);
-  assert.equal(janelas.length, 6);
-  assert.equal(janelas[0].inicio, 0);
-  assert.equal(janelas[5].inicio + janelas[5].quadros, 2705);
+  assert.equal(janelas.length, 8);
   assert.equal(janelas.reduce((t, j) => t + j.quadros, 0), 288);
-  // Céu quase parado: em baixa resolução entrega fração pequena da
-  // solicitação na mesma taxa por pixel; a solicitação da
-  // renderização completa sobe para a casa dos 45 Mbps, para
-  // entregar perto de 10,8 sem passar de 12.
-  const solicitadaBaixa = Math.round(29000000 / 9);
-  const bytesCeu = Math.round(solicitadaBaixa * 0.21 / 30 / 8) * 288;
+  // Janelas centradas em fatias iguais: nenhuma colada na abertura
+  // nem na vinheta, pesando na amostra mais do que na peça.
+  assert.ok(janelas[0].inicio > 0);
+  assert.ok(janelas[7].inicio + janelas[7].quadros < 2705);
+  assert.ok(janelas.every((j, i) => i === 0 ||
+    j.inicio > janelas[i - 1].inicio));
+  // Medição real no aparelho: a amostra leve entregou fração de
+  // 0,4205 da solicitação de referência e a resolução cheia só
+  // 0,219 da efetiva — razão de 0,52. Com o fator nascido dessa
+  // medição, a mesma amostra pede a solicitação que fecha a peça
+  // perto de 11 Mbps, e não os 23,3 Mbps que entregaram 9,72.
+  const solicitadaBaixa = Math.round(36000000 / 9);
+  const bytesCeu = Math.round(solicitadaBaixa * 0.4205 / 30 / 8) * 288;
   const ceu = taxaSolicitadaDaCalibracao({ bytesCalibracao: bytesCeu,
-    quadrosCalibracao: 288, taxaSolicitadaCalibracaoBps: solicitadaBaixa,
-    fatorCorrecao: 1.10 });
-  assert.ok(ceu.taxaSolicitadaBps >= 43000000 &&
-    ceu.taxaSolicitadaBps <= 48000000, `ceu=${ceu.taxaSolicitadaBps}`);
-  // Peça movimentada entrega fração grande: a solicitação cai.
-  const bytesMovimento = Math.round(solicitadaBaixa * 0.43 / 30 / 8) * 288;
+    quadrosCalibracao: 288, taxaSolicitadaCalibracaoBps: solicitadaBaixa });
+  assert.ok(ceu.taxaSolicitadaBps >= 46000000 &&
+    ceu.taxaSolicitadaBps <= 49000000, `ceu=${ceu.taxaSolicitadaBps}`);
+  assert.ok(Math.abs(ceu.taxaSolicitadaBps / 1000000 * 0.219 - 11) < 0.7);
+  // Peça movimentada entrega fração grande na amostra: a
+  // solicitação cai para a casa dos 23 Mbps.
+  const bytesMovimento = Math.round(solicitadaBaixa * 0.85 / 30 / 8) * 288;
   const movimento = taxaSolicitadaDaCalibracao({
     bytesCalibracao: bytesMovimento, quadrosCalibracao: 288,
-    taxaSolicitadaCalibracaoBps: solicitadaBaixa, fatorCorrecao: 1.10 });
-  assert.ok(movimento.taxaSolicitadaBps >= 21000000 &&
+    taxaSolicitadaCalibracaoBps: solicitadaBaixa });
+  assert.ok(movimento.taxaSolicitadaBps >= 22000000 &&
     movimento.taxaSolicitadaBps <= 25000000,
     `movimento=${movimento.taxaSolicitadaBps}`);
   assert.equal(taxaSolicitadaDaCalibracao({ bytesCalibracao: 0,
     quadrosCalibracao: 288, taxaSolicitadaCalibracaoBps: solicitadaBaixa }),
     null);
+});
+
+test('fator de tradução aprende a razão observada, sem piso antigo', () => {
+  const anterior = globalThis.localStorage;
+  const guardado = new Map([
+    ['renderizador-editorial:fator-calibracao-taxa',
+      JSON.stringify({ fator: 0.95 })]]);
+  globalThis.localStorage = {
+    getItem: (chave) => guardado.get(chave) ?? null,
+    setItem: (chave, valor) => guardado.set(chave, valor),
+  };
+  try {
+    // O fator guardado pela tradução anterior não vale: nasce o
+    // medido na peça real, 0,55.
+    assert.equal(lerFatorCalibracao(), 0.55);
+    // Razão observada de 0,52 entra no aprendizado sem piso de 0,8
+    // impedindo chegar nela.
+    guardarFatorCalibracao(0.4205, 0.219);
+    const aprendido = lerFatorCalibracao();
+    assert.ok(aprendido > 0.50 && aprendido < 0.55,
+      `aprendido=${aprendido}`);
+  } finally {
+    if (anterior === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = anterior;
+  }
 });
 
 test('solicitação inicial nasce das medições reais, aprendizado com passo curto', () => {
@@ -368,14 +400,14 @@ test('solicitação inicial nasce das medições reais, aprendizado com passo cu
 test('ajuste durante a renderização corrige pela fração entregue no conteúdo', () => {
   // Céu quase parado: 24 Mbps solicitados entregaram 5,80 Mbps na
   // peça inteira (24%). No primeiro trecho de 160 quadros dessa
-  // peça, a solicitação seguinte sobe para a casa dos 46 Mbps,
-  // para o restante entregar perto de 11 e a peça fechar na faixa.
+  // peça, a solicitação seguinte sobe com passo limitado a 60%,
+  // sem dobrar de uma vez e oscilar nos trechos seguintes.
   const bytesTrechoCeu = Math.round(5.80 * 1000000 / 8 * (160 / 30));
   const ajustadaCeu = taxaVideoSolicitadaAjustada({
     quadrosFeitos: 160, totalQuadros: 2705,
     bytesVideoFeitos: bytesTrechoCeu, quadrosTrecho: 160,
     bytesTrecho: bytesTrechoCeu, taxaSolicitadaTrechoBps: 24000000 });
-  assert.ok(ajustadaCeu >= 44000000 && ajustadaCeu <= 48000000,
+  assert.ok(ajustadaCeu >= 37000000 && ajustadaCeu <= 39000000,
     `ajustadaCeu=${ajustadaCeu}`);
   // Peça movimentada entregando fração grande: a solicitação
   // seguinte cai, para o restante não passar do teto de 12.
@@ -391,8 +423,9 @@ test('ajuste durante a renderização corrige pela fração entregue no conteúd
 });
 
 test('calibragem leve antes, renderização completa uma única vez', async () => {
-  // Codificador simulado entregando cerca de 37% da taxa solicitada,
-  // como medido no aparelho: a pré-renderização leve em 360 × 640
+  // Codificador simulado como medido no aparelho: a amostra leve
+  // entrega fração de 0,4205 e a resolução cheia só 0,219 da
+  // solicitação. A pré-renderização leve em 360 × 640
   // amostra janelas reais e calibra a solicitação; depois a peça
   // inteira é desenhada e codificada uma única vez, em resolução
   // máxima, e o progresso da calibragem precede o da renderização.
@@ -408,7 +441,8 @@ test('calibragem leve antes, renderização completa uma única vez', async () =
       this.totalQuadros++; this.quadros.push({ timestamp: quadro.timestamp, keyFrame });
     }
     async flush() {
-      const bytes = Math.round(this.config.bitrate * 0.37 / 30 / 8);
+      const fracao = this.config.width === 360 ? 0.4205 : 0.219;
+      const bytes = Math.round(this.config.bitrate * fracao / 30 / 8);
       // Flush entrega só o pendente, como o codificador do aparelho:
       // pontos de retomada drenam sem duplicar amostra.
       const pendentes = this.quadros.splice(0);
@@ -486,7 +520,7 @@ test('calibragem leve antes, renderização completa uma única vez', async () =
       .quadrosAmostra, 288);
     assert.ok(resultado.relatorio.renderizacao.desempenho.calibracaoMs >= 0);
     assert.equal(resultado.relatorio.renderizacao.configuracaoVideo.taxaSolicitadaBps,
-      26500000);
+      47600000);
     assert.deepEqual(resultado.relatorio.renderizacao.taxaVideo.faixaVigenteMbps,
       [10, 12]);
     // Progresso honesto: preparando, calibragem com porcentagem da
@@ -518,13 +552,14 @@ test('calibragem leve antes, renderização completa uma única vez', async () =
 });
 
 test('peça fácil de comprimir fecha na faixa pela calibragem leve', async () => {
-  // Codificador simulado entregando 24% da solicitação, como o céu
-  // quase parado medido no aparelho (24 solicitados, 5,80
-  // entregues): a pré-renderização leve enxerga a fração pequena e
-  // a solicitação da renderização completa já nasce alta, fechando
-  // a peça entre 10 e 12 com cada quadro codificado uma única vez
-  // em resolução máxima.
+  // Codificador simulado como a peça real do relatório: amostra
+  // leve entregando 0,4205 da solicitação de referência e
+  // resolução cheia entregando 0,219 — a tradução pelo fator
+  // medido faz a solicitação já nascer alta, fechando a peça
+  // entre 10 e 12 com cada quadro codificado uma única vez em
+  // resolução máxima, sem a trava precisar corrigir no caminho.
   const codificadores = [];
+  let quadroAtualPeca = 0;
   class VideoEncoderSimulado {
     static async isConfigSupported(config) { return { supported: true, config }; }
     constructor({ output }) {
@@ -534,11 +569,18 @@ test('peça fácil de comprimir fecha na faixa pela calibragem leve', async () =
     configure(config) { this.config = config; }
     encode(quadro, { keyFrame }) {
       this.totalQuadros++;
-      this.pendentes.push({ timestamp: quadro.timestamp, keyFrame });
+      this.pendentes.push({ timestamp: quadro.timestamp, keyFrame,
+        quadroPeca: quadroAtualPeca });
     }
     async flush() {
-      const bytes = Math.round(this.config.bitrate * 0.24 / 30 / 8);
       for (const quadro of this.pendentes.splice(0)) {
+        // Conteúdo heterogêneo como na peça real: primeira metade
+        // fácil de comprimir, segunda movimentada; a amostra leve
+        // enxerga a mesma mudança nas janelas.
+        const fracao = this.config.width === 360
+          ? (quadro.quadroPeca < 900 ? 0.25 : 0.59)
+          : (quadro.quadroPeca < 900 ? 0.12 : 0.32);
+        const bytes = Math.round(this.config.bitrate * fracao / 30 / 8);
         const dados = new Uint8Array(bytes);
         this.output({ byteLength: bytes, timestamp: quadro.timestamp,
           type: quadro.keyFrame ? 'key' : 'delta',
@@ -595,7 +637,8 @@ test('peça fácil de comprimir fecha na faixa pela calibragem leve', async () =
       arquivo: async () => new Blob([wav]),
     };
     const resultado = await renderizarPacote(pacote,
-      { desenhar: async () => {} }, { medicaoTaxaVideo: null });
+      { desenhar: async (_ctx, quadro) => { quadroAtualPeca = quadro; } },
+      { medicaoTaxaVideo: null });
     // Amostra leve à parte; cada quadro da peça uma única vez em
     // resolução máxima.
     assert.equal(codificadores
@@ -604,6 +647,7 @@ test('peça fácil de comprimir fecha na faixa pela calibragem leve', async () =
     assert.equal(codificadores
       .filter((c) => c.config && c.config.width === 1080)
       .reduce((t, c) => t + c.totalQuadros, 0), totalQuadros);
+    assert.deepEqual(resultado.relatorio.renderizacao.taxaVideo.ajustes, []);
     assert.ok(resultado.relatorio.renderizacao.taxaVideo
       .taxaSolicitadaBps > 40000000,
       `solicitada=${resultado.relatorio.renderizacao.taxaVideo.taxaSolicitadaBps}`);
@@ -862,7 +906,8 @@ test('fila do codificador drena sem depender do evento de saída', async () => {
     configure(config) { this.config = config; }
     encode(quadro, { keyFrame }) {
       this.encodeQueueSize++;
-      const bytes = Math.round(this.config.bitrate * 0.37 / 30 / 8);
+      const fracao = this.config.width === 360 ? 0.4205 : 0.219;
+      const bytes = Math.round(this.config.bitrate * fracao / 30 / 8);
       setTimeout(() => {
         this.encodeQueueSize--;
         const dados = new Uint8Array(bytes);
