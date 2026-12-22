@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Renderizador">
-<title>Renderizador Editorial — Sondagem do aparelho</title>
+<title>Renderizador Editorial</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="styles.css">
@@ -17,39 +17,73 @@
   <header>
     <p class="kicker">Sistema de Produção Editorial</p>
     <h1>Renderizador Editorial</h1>
-    <p class="sub">Sondagem do aparelho · versão 0.1.0</p>
+    <p class="sub">Núcleo do renderizador e prévia dos quadros · versão 0.2.0</p>
   </header>
 
-  <section class="card">
-    <h2>O que esta página faz</h2>
-    <p>Ela confere, neste celular, se o navegador consegue codificar o vídeo e o áudio da peça, guardar o arquivo em fluxo e salvar em Fotos. Nada sai do aparelho.</p>
+  <section class="card" aria-labelledby="passo1">
+    <p class="passo">Passo 1 de 2</p>
+    <h2 id="passo1">Adicione o pacote da pauta</h2>
+    <p>Escolha o arquivo ZIP do pacote. Ele é lido em fluxo, conferido arquivo a arquivo e guardado no armazenamento privado deste aparelho. Nada sai do celular.</p>
     <ol>
-      <li>Toque em <strong>Conferir aparelho</strong>.</li>
-      <li>Depois toque em <strong>Teste curto de codificação</strong>.</li>
-      <li>Por fim, toque em <strong>Compartilhar relatório</strong> e envie o resultado.</li>
+      <li>Baixe o ZIP pelo Drive ou salve o arquivo recebido nos seus documentos.</li>
+      <li>Toque em <strong>Escolher arquivo ZIP</strong> e selecione o pacote.</li>
+      <li>Confira a pauta e veja os quadros desenhados no aparelho.</li>
     </ol>
-    <button id="btn-sondar" class="primary">Conferir aparelho</button>
-    <button id="btn-teste" class="secondary" disabled>Teste curto de codificação</button>
-    <button id="btn-share-video" class="secondary" disabled>Salvar vídeo de prova em Fotos</button>
-    <button id="btn-relatorio" class="secondary" disabled>Compartilhar relatório</button>
-    <p id="status" role="status" aria-live="polite">Pronto para começar.</p>
+    <label class="botao-arquivo primary" for="arquivo-pacote">Escolher arquivo ZIP</label>
+    <input id="arquivo-pacote" type="file" accept=".zip,application/zip,application/x-zip-compressed">
+    <progress id="progresso-pacote" max="1" value="0" hidden></progress>
+    <p id="status-pacote" role="status" aria-live="polite">Pronto para receber o pacote.</p>
+    <ul id="conferencias" class="resultados"></ul>
+    <details id="detalhes-pacote-caixa" hidden>
+      <summary>Detalhes para conferência</summary>
+      <pre id="detalhes-pacote">{}</pre>
+    </details>
+  </section>
+
+  <section class="card" id="cartao-pauta" hidden aria-labelledby="passo2">
+    <p class="passo">Passo 2 de 2</p>
+    <h2 id="passo2">Confira a pauta e os quadros</h2>
+    <div class="pauta">
+      <img id="miniatura-pauta" alt="Miniatura de abertura da peça">
+      <div>
+        <p class="portal" id="portal-pauta"></p>
+        <h3 id="manchete-pauta"></h3>
+        <p id="resumo-pauta"></p>
+      </div>
+    </div>
+    <div class="quadros-declarados" id="quadros-declarados" aria-label="Quadros declarados da prévia"></div>
+    <canvas id="previa" width="1080" height="1920" aria-label="Prévia do quadro desenhado no aparelho"></canvas>
+    <p id="status-quadro" role="status" aria-live="polite"></p>
+    <label class="campo-quadro" for="quadro-escolhido">
+      Quadro
+      <input id="quadro-escolhido" type="number" min="0" step="1" value="0">
+    </label>
+    <input id="quadro-controle" type="range" min="0" max="0" step="1" value="0" aria-label="Escolher quadro da prévia">
+    <button id="btn-desenhar" class="primary">Desenhar quadro escolhido</button>
+    <button id="btn-relatorio-pacote" class="secondary">Compartilhar relatório da prévia</button>
   </section>
 
   <section class="card">
-    <h2>Resultado, item a item</h2>
+    <h2>Sondagem do aparelho</h2>
+    <p>Conferência das capacidades de codificação, armazenamento e salvamento em Fotos, como na versão inicial.</p>
+    <button id="btn-sondar" class="secondary">Conferir aparelho</button>
+    <button id="btn-teste" class="secondary" disabled>Teste curto de codificação</button>
+    <button id="btn-share-video" class="secondary" disabled>Salvar vídeo de prova em Fotos</button>
+    <button id="btn-relatorio" class="secondary" disabled>Compartilhar relatório da sondagem</button>
+    <p id="status" role="status" aria-live="polite">Pronto para começar.</p>
     <ul id="resultados" class="resultados"></ul>
     <details>
-      <summary>Detalhes para conferência</summary>
+      <summary>Detalhes da sondagem</summary>
       <pre id="detalhes">{}</pre>
     </details>
   </section>
 
   <section class="card">
     <h2>Instalar na tela de início</h2>
-    <p>No Safari, toque em <strong>Compartilhar</strong> e depois em <strong>Adicionar à Tela de Início</strong>. Depois de abrir uma vez com internet, esta página abre sem internet.</p>
+    <p>No Safari, toque em <strong>Compartilhar</strong> e depois em <strong>Adicionar à Tela de Início</strong>. Depois de abrir uma vez com internet, o aplicativo abre sem internet.</p>
     <p id="offline">Estado offline: conferindo…</p>
   </section>
 </main>
-<script src="app.js"></script>
+<script type="module" src="app.js"></script>
 </body>
 </html>

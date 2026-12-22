@@ -1,5 +1,6 @@
-'use strict';
-const VERSAO = '0.1.0';
+import { VERSAO_APLICATIVO, ErroPacote, abrirPacote, Renderizador, quadrosDeclarados } from './nucleo.js';
+
+const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
   aplicativo: 'Renderizador Editorial', versao: VERSAO,
   geradoEm: null, aparelho: {}, itens: [], testeCurto: null,
@@ -313,3 +314,180 @@ if ('serviceWorker' in navigator) {
   $('offline').textContent = 'Estado offline: trabalhador de serviço indisponível neste navegador.';
 }
 desenhar();
+
+// Passo 1 e 2: pacote, conferência e prévia dos quadros declarados.
+let pacoteAtual = null;
+let renderizadorAtual = null;
+let miniaturaUrl = null;
+let filaDesenho = Promise.resolve();
+const relatorioPrevia = {
+  aplicativo: 'Renderizador Editorial', versao: VERSAO, geradoEm: null,
+  pacote: null, conferencias: [], quadrosDesenhados: [],
+};
+function escaparHtml(texto) {
+  return String(texto).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+function statusPacote(texto) { $('status-pacote').textContent = texto; }
+function desenharConferencias() {
+  $('conferencias').innerHTML = relatorioPrevia.conferencias.map((x) =>
+    `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓' : '✗'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
+  $('detalhes-pacote').textContent = JSON.stringify(relatorioPrevia, null, 2);
+  $('detalhes-pacote-caixa').hidden = false;
+}
+function registrarConferencia(id, titulo, detalhe) {
+  const item = { id, titulo, ok: true, detalhe };
+  const i = relatorioPrevia.conferencias.findIndex((x) => x.id === id);
+  if (i >= 0) relatorioPrevia.conferencias[i] = item;
+  else relatorioPrevia.conferencias.push(item);
+  desenharConferencias();
+}
+async function desenharQuadro(quadro, rotulo = '') {
+  if (!renderizadorAtual || !pacoteAtual) return;
+  const total = pacoteAtual.linha.duracao_quadros;
+  const alvo = Math.min(total - 1, Math.max(0, Math.round(Number(quadro) || 0)));
+  $('quadro-escolhido').value = alvo;
+  $('quadro-controle').value = alvo;
+  $('status-quadro').textContent = `Desenhando o quadro ${alvo.toLocaleString('pt-BR')} de ${total.toLocaleString('pt-BR')}…`;
+  const inicio = performance.now();
+  const ctx = $('previa').getContext('2d');
+  const resultado = await renderizadorAtual.desenhar(ctx, alvo);
+  const tempoMs = Math.round(performance.now() - inicio);
+  const registro = { quadro: alvo, rotulo, tempoMs,
+    camadas: resultado.camadas.map((c) => c.id) };
+  const existente = relatorioPrevia.quadrosDesenhados.findIndex((q) => q.quadro === alvo);
+  if (existente >= 0) relatorioPrevia.quadrosDesenhados[existente] = registro;
+  else relatorioPrevia.quadrosDesenhados.push(registro);
+  relatorioPrevia.quadrosDesenhados.sort((a, b) => a.quadro - b.quadro);
+  $('status-quadro').textContent =
+    `Quadro ${alvo.toLocaleString('pt-BR')} de ${total.toLocaleString('pt-BR')} desenhado em ${tempoMs} ms` +
+    (rotulo ? ` · ${rotulo}.` : '.');
+  desenharConferencias();
+  return resultado;
+}
+function enfileirarDesenho(quadro, rotulo = '') {
+  filaDesenho = filaDesenho.then(() => desenharQuadro(quadro, rotulo)).catch((erro) => {
+    $('status-quadro').textContent = 'Não foi possível desenhar este quadro: ' + (erro.message || erro);
+  });
+  return filaDesenho;
+}
+async function carregarPacote(arquivo) {
+  if (!arquivo) return;
+  if (renderizadorAtual) renderizadorAtual.fechar();
+  renderizadorAtual = null;
+  pacoteAtual = null;
+  relatorioPrevia.geradoEm = new Date().toISOString();
+  relatorioPrevia.pacote = null;
+  relatorioPrevia.conferencias = [];
+  relatorioPrevia.quadrosDesenhados = [];
+  $('cartao-pauta').hidden = true;
+  $('progresso-pacote').hidden = false;
+  $('progresso-pacote').value = 0;
+  statusPacote(`Lendo ${arquivo.name} em fluxo e conferindo o pacote…`);
+  desenharConferencias();
+  try {
+    let ultimoProgresso = 0;
+    pacoteAtual = await abrirPacote(arquivo, (progresso) => {
+      if (progresso.etapa === 'conferencia') {
+        registrarConferencia(progresso.id, progresso.titulo, progresso.detalhe);
+      } else if (progresso.etapa === 'extracao') {
+        const agora = performance.now();
+        if (agora - ultimoProgresso >= 150 || progresso.fracao >= 1) {
+          ultimoProgresso = agora;
+          $('progresso-pacote').value = progresso.fracao;
+          statusPacote(`Extraindo e conferindo ${progresso.arquivo} · ${Math.round(progresso.fracao * 100)}%`);
+        }
+      }
+    });
+    relatorioPrevia.pacote = {
+      arquivo: arquivo.name, pacoteId: pacoteAtual.manifesto.pacote_id,
+      portal: pacoteAtual.manifesto.producao.portal,
+      manchete: pacoteAtual.manifesto.producao.manchete,
+      duracaoQuadros: pacoteAtual.manifesto.duracao_quadros,
+      duracaoSegundos: pacoteAtual.manifesto.duracao_segundos,
+      hashPacote: pacoteAtual.manifesto.hash_pacote,
+      bytesDescompactados: pacoteAtual.relatorio.bytesDescompactados,
+    };
+    statusPacote('Pacote aprovado na conferência. Preparando os decodificadores dos segmentos…');
+    renderizadorAtual = await new Renderizador(pacoteAtual).preparar();
+    registrarConferencia('decodificadores', 'Decodificadores dos segmentos',
+      'Configurações H.264 dos segmentos e da vinheta aceitas por este aparelho.');
+
+    if (miniaturaUrl) URL.revokeObjectURL(miniaturaUrl);
+    miniaturaUrl = URL.createObjectURL(await pacoteAtual.arquivo('graficos/miniatura-abertura.jpg'));
+    $('miniatura-pauta').src = miniaturaUrl;
+    $('portal-pauta').textContent = pacoteAtual.manifesto.producao.portal;
+    $('manchete-pauta').textContent = pacoteAtual.manifesto.producao.manchete;
+    $('resumo-pauta').textContent =
+      `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s · ` +
+      `${pacoteAtual.manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros · 1080 × 1920 · 30 fps`;
+    const controle = $('quadro-controle');
+    controle.max = pacoteAtual.linha.duracao_quadros - 1;
+    $('quadro-escolhido').max = pacoteAtual.linha.duracao_quadros - 1;
+    const caixaQuadros = $('quadros-declarados');
+    caixaQuadros.innerHTML = '';
+    for (const declarado of quadrosDeclarados(pacoteAtual.linha)) {
+      const botao = document.createElement('button');
+      botao.className = 'secondary';
+      botao.textContent = `${declarado.rotulo} · quadro ${declarado.quadro.toLocaleString('pt-BR')}`;
+      botao.addEventListener('click', () => enfileirarDesenho(declarado.quadro, declarado.rotulo));
+      caixaQuadros.appendChild(botao);
+    }
+    $('cartao-pauta').hidden = false;
+    $('progresso-pacote').value = 1;
+    statusPacote('Pacote pronto. Confira a pauta e os quadros desenhados abaixo.');
+    await enfileirarDesenho(0, 'Abertura');
+    $('cartao-pauta').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (erro) {
+    $('progresso-pacote').hidden = true;
+    if (erro instanceof ErroPacote) {
+      for (const d of erro.defeitos) {
+        relatorioPrevia.conferencias.push({ id: d.item, titulo: d.item, ok: false,
+          detalhe: `Medido: ${JSON.stringify(d.medido)}. Vigente: ${JSON.stringify(d.vigente)}. Rota: ${d.rota}.` });
+      }
+      statusPacote('O pacote foi recusado na conferência. Veja o item nomeado abaixo.');
+    } else {
+      statusPacote('Não foi possível abrir o pacote: ' + (erro.message || erro));
+    }
+    desenharConferencias();
+  }
+}
+async function compartilharRelatorioPrevia() {
+  relatorioPrevia.geradoEm = new Date().toISOString();
+  desenharConferencias();
+  const arquivo = new File([JSON.stringify(relatorioPrevia, null, 2)],
+    'relatorio-previa-renderizador.json', { type: 'application/json' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+      await navigator.share({ files: [arquivo], title: 'Relatório da prévia do Renderizador Editorial' });
+      return;
+    }
+    throw new Error('sem compartilhamento de arquivo');
+  } catch (erro) {
+    if (erro && erro.name === 'AbortError') return;
+    const url = URL.createObjectURL(arquivo);
+    const a = document.createElement('a');
+    a.href = url; a.download = arquivo.name; a.click();
+    URL.revokeObjectURL(url);
+  }
+}
+$('arquivo-pacote').addEventListener('change', (evento) => {
+  carregarPacote(evento.target.files[0]);
+  evento.target.value = '';
+});
+$('btn-desenhar').addEventListener('click', () => enfileirarDesenho($('quadro-escolhido').value));
+$('quadro-controle').addEventListener('change', (evento) => enfileirarDesenho(evento.target.value));
+$('quadro-escolhido').addEventListener('change', (evento) => enfileirarDesenho(evento.target.value));
+$('btn-relatorio-pacote').addEventListener('click', compartilharRelatorioPrevia);
+
+// Superfície de conferência automatizada do núcleo, sem efeito na
+// interface do editor.
+window.__renderizador = {
+  versao: VERSAO,
+  carregarPacote,
+  desenharQuadro: (quadro) => enfileirarDesenho(quadro),
+  estado: () => ({ pacote: relatorioPrevia.pacote,
+    conferencias: relatorioPrevia.conferencias,
+    quadrosDesenhados: relatorioPrevia.quadrosDesenhados }),
+};

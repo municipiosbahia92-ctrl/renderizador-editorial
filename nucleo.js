@@ -1,0 +1,1233 @@
+'use strict';
+
+// Núcleo do Renderizador Editorial: leitura do pacote em fluxo,
+// validação completa, decodificação dos segmentos e desenho quadro a
+// quadro em Canvas na geometria oficial. Sem biblioteca externa: ZIP,
+// SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
+// fornece DecompressionStream, OPFS, Canvas e WebCodecs.
+
+export const VERSAO_APLICATIVO = '0.2.0';
+export const FORMATO_PACOTE = 'pacote-render-celular';
+export const VERSAO_FORMATO = '1.0';
+export const QUADROS_POR_SEGUNDO = 30;
+export const LARGURA = 1080;
+export const ALTURA = 1920;
+
+const SAIDA = {
+  video_codec: 'h264', largura: LARGURA, altura: ALTURA,
+  quadros_por_segundo: QUADROS_POR_SEGUNDO, taxa_video_mbps_alvo: 12,
+  espaco_cor: 'bt709-limitado', audio_codec: 'aac', audio_canais: 2,
+  audio_dual_mono: true, audio_amostragem_hz: 48000, audio_taxa_kbps: 128,
+};
+const TIPOS_CAMADA = ['segmento-video', 'fotografia', 'foto-inferior',
+  'degrade', 'camada-grafica', 'marca-dagua', 'vinheta'];
+const TIPOS_COM_ARQUIVO = TIPOS_CAMADA.filter((t) => t !== 'degrade');
+const TIPOS_AREA_SUPERIOR = ['segmento-video', 'fotografia'];
+const ARQUIVOS_OBRIGATORIOS = ['linha-do-tempo.json', 'LEIA-ME.txt',
+  'midia/foto-inferior.jpg', 'graficos/titulo-e-selo.png',
+  'graficos/marca-dagua.png', 'graficos/miniatura-abertura.jpg',
+  'graficos/miniatura-meio.jpg', 'graficos/miniatura-fecho.jpg',
+  'audio/audio-master.wav'];
+const ROTA_PACOTE = 'baixar o pacote de novo ou pedir um pacote novo ao sistema';
+const ROTA_SERVIDOR = 'renderizar no servidor pela rota vigente';
+
+export function defeito(item, medido, vigente, rota = ROTA_PACOTE) {
+  return { item, medido, vigente, rota };
+}
+export class ErroPacote extends Error {
+  constructor(defeitos) {
+    super(defeitos.map((d) => `${d.item}: medido ${JSON.stringify(d.medido)}, vigente ${JSON.stringify(d.vigente)}`).join('; '));
+    this.defeitos = defeitos;
+  }
+}
+const inteiro = (v) => Number.isInteger(v);
+const numero = (v) => typeof v === 'number' && Number.isFinite(v);
+export function caminhoSeguro(caminho) {
+  return typeof caminho === 'string' && caminho.length > 0 &&
+    !caminho.startsWith('/') && !caminho.startsWith('\\') &&
+    !caminho.includes('\\') && !caminho.split('/').includes('..') &&
+    !caminho.split('/').includes('');
+}
+function compararVersao(a, b) {
+  const pa = String(a).split('.').map(Number);
+  const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
+}
+
+// SHA-256 incremental: o hash de cada arquivo é medido enquanto ele
+// atravessa a leitura em fluxo, sem guardar o arquivo inteiro na memória.
+const K_SHA256 = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+export class Sha256 {
+  constructor() {
+    this.estado = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    this.resto = new Uint8Array(0);
+    this.total = 0;
+    this.w = new Uint32Array(64);
+  }
+  _bloco(bloco, desloc) {
+    const w = this.w;
+    for (let i = 0; i < 16; i++) {
+      const j = desloc + i * 4;
+      w[i] = (bloco[j] << 24) | (bloco[j + 1] << 16) | (bloco[j + 2] << 8) | bloco[j + 3];
+    }
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+    }
+    let [a, b, c, d, e, f, g, h] = this.estado;
+    for (let i = 0; i < 64; i++) {
+      const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + s1 + ch + K_SHA256[i] + w[i]) | 0;
+      const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (s0 + maj) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0;
+      d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    const novos = [a, b, c, d, e, f, g, h];
+    for (let i = 0; i < 8; i++) this.estado[i] = (this.estado[i] + novos[i]) | 0;
+  }
+  atualizar(dados) {
+    const bytes = dados instanceof Uint8Array ? dados : new Uint8Array(dados);
+    this.total += bytes.length;
+    let junto = bytes;
+    if (this.resto.length) {
+      junto = new Uint8Array(this.resto.length + bytes.length);
+      junto.set(this.resto); junto.set(bytes, this.resto.length);
+    }
+    const cheios = junto.length - (junto.length % 64);
+    for (let i = 0; i < cheios; i += 64) this._bloco(junto, i);
+    this.resto = junto.slice(cheios);
+    return this;
+  }
+  hex() {
+    const copia = new Sha256();
+    copia.estado.set(this.estado); copia.resto = this.resto; copia.total = this.total;
+    const bits = copia.total * 8;
+    const resto = copia.resto.length;
+    const preenchimento = resto < 56 ? 56 - resto : 120 - resto;
+    const fim = new Uint8Array(preenchimento + 8);
+    fim[0] = 0x80;
+    const vista = new DataView(fim.buffer);
+    vista.setUint32(preenchimento, Math.floor(bits / 4294967296));
+    vista.setUint32(preenchimento + 4, bits >>> 0);
+    copia.atualizar(fim);
+    return Array.from(copia.estado, (x) => (x >>> 0).toString(16).padStart(8, '0')).join('');
+  }
+}
+export function sha256Texto(texto) {
+  return new Sha256().atualizar(new TextEncoder().encode(texto)).hex();
+}
+export function hashPacote(arquivos) {
+  const linhas = [...arquivos].sort((a, b) => (a.caminho < b.caminho ? -1 : a.caminho > b.caminho ? 1 : 0))
+    .map((a) => `${a.caminho}:${a.sha256}`);
+  return sha256Texto(linhas.join('\n'));
+}
+
+// Validação do manifesto e da linha do tempo, na mesma forma do esquema
+// conferível do sistema: cada reprovação nomeia item, valor medido,
+// valor vigente e rota.
+export function validarManifesto(manifesto) {
+  const defeitos = [];
+  if (!manifesto || typeof manifesto !== 'object' || Array.isArray(manifesto)) {
+    return [defeito('manifesto', typeof manifesto, 'objeto JSON')];
+  }
+  if (manifesto.formato !== FORMATO_PACOTE) {
+    defeitos.push(defeito('formato do manifesto', manifesto.formato, FORMATO_PACOTE));
+  }
+  const versao = manifesto.versao_formato;
+  if (typeof versao !== 'string' || versao.split('.')[0] !== VERSAO_FORMATO.split('.')[0]) {
+    defeitos.push(defeito('versão do formato do pacote', versao, `versão maior ${VERSAO_FORMATO.split('.')[0]}`));
+  }
+  if (!/^\d+\.\d+\.\d+$/.test(String(manifesto.versao_minima_aplicativo || ''))) {
+    defeitos.push(defeito('versão mínima do aplicativo', manifesto.versao_minima_aplicativo, 'padrão X.Y.Z'));
+  } else if (compararVersao(VERSAO_APLICATIVO, manifesto.versao_minima_aplicativo) < 0) {
+    defeitos.push(defeito('versão do aplicativo', VERSAO_APLICATIVO,
+      `pelo menos ${manifesto.versao_minima_aplicativo}`, 'atualizar o aplicativo com internet e abrir o pacote de novo'));
+  }
+  for (const campo of ['pacote_id', 'gerado_em']) {
+    if (!manifesto[campo]) defeitos.push(defeito(`campo ${campo} do manifesto`, manifesto[campo], 'preenchido'));
+  }
+  const producao = manifesto.producao || {};
+  for (const campo of ['slug', 'portal', 'manchete', 'hash_montagem']) {
+    if (!producao[campo]) defeitos.push(defeito(`produção.${campo}`, producao[campo], 'preenchido'));
+  }
+  if (!['tela-dividida', 'roteiro-misto'].includes(producao.formato_visual)) {
+    defeitos.push(defeito('produção.formato_visual', producao.formato_visual, 'tela-dividida ou roteiro-misto'));
+  }
+  if (!['vinheta', 'falado'].includes(producao.encerramento)) {
+    defeitos.push(defeito('produção.encerramento', producao.encerramento, 'vinheta ou falado'));
+  }
+  const saida = manifesto.saida || {};
+  for (const [campo, vigente] of Object.entries(SAIDA)) {
+    if (saida[campo] !== vigente) defeitos.push(defeito(`saída.${campo}`, saida[campo], vigente));
+  }
+  const duracao = manifesto.duracao_quadros;
+  if (!inteiro(duracao) || duracao <= 0) {
+    defeitos.push(defeito('duração em quadros', duracao, 'inteiro maior que zero'));
+  } else if (Math.abs((manifesto.duracao_segundos || 0) - duracao / QUADROS_POR_SEGUNDO) > 0.001) {
+    defeitos.push(defeito('duração em segundos', manifesto.duracao_segundos, duracao / QUADROS_POR_SEGUNDO));
+  }
+  const arquivos = manifesto.arquivos;
+  if (!Array.isArray(arquivos) || !arquivos.length) {
+    defeitos.push(defeito('inventário de arquivos', arquivos, 'lista preenchida'));
+    return defeitos;
+  }
+  const caminhos = [];
+  for (const arquivo of arquivos) {
+    const caminho = (arquivo && arquivo.caminho) || '';
+    caminhos.push(caminho);
+    if (!caminhoSeguro(caminho)) defeitos.push(defeito('caminho no inventário', caminho, 'caminho interno seguro'));
+    if (!inteiro(arquivo.bytes) || arquivo.bytes < 0) {
+      defeitos.push(defeito(`tamanho de ${caminho}`, arquivo.bytes, 'inteiro maior ou igual a zero'));
+    }
+    if (!/^[0-9a-f]{64}$/.test(String(arquivo.sha256 || ''))) {
+      defeitos.push(defeito(`sha256 de ${caminho}`, arquivo.sha256, '64 dígitos hexadecimais'));
+    }
+  }
+  const duplicados = [...new Set(caminhos.filter((c, i) => caminhos.indexOf(c) !== i))].sort();
+  if (duplicados.length) defeitos.push(defeito('arquivos duplicados no inventário', duplicados, 'cada caminho uma vez'));
+  for (const obrigatorio of ARQUIVOS_OBRIGATORIOS) {
+    if (!caminhos.includes(obrigatorio)) {
+      defeitos.push(defeito('arquivo obrigatório do pacote', `ausente: ${obrigatorio}`, 'presente'));
+    }
+  }
+  if (producao.encerramento === 'vinheta' && !caminhos.includes('midia/vinheta.mp4')) {
+    defeitos.push(defeito('vinheta do encerramento', 'ausente: midia/vinheta.mp4', 'presente'));
+  }
+  if (!duplicados.length && manifesto.hash_pacote !== hashPacote(arquivos)) {
+    defeitos.push(defeito('hash do pacote', manifesto.hash_pacote, hashPacote(arquivos)));
+  }
+  return defeitos;
+}
+
+function validarCamada(camada, duracao, inventario) {
+  const defeitos = [];
+  const nome = camada.id || '(sem id)';
+  const tipo = camada.tipo;
+  if (!TIPOS_CAMADA.includes(tipo)) {
+    defeitos.push(defeito(`tipo da camada ${nome}`, tipo, TIPOS_CAMADA.join(' ou '), ROTA_SERVIDOR));
+  }
+  let { inicio_quadro: inicio, fim_quadro: fim } = camada;
+  if (!(inteiro(inicio) && inteiro(fim) && 0 <= inicio && inicio < fim && fim <= duracao)) {
+    defeitos.push(defeito(`permanência da camada ${nome}`, `${inicio} a ${fim}`, `dentro de 0 a ${duracao}, fim exclusivo`));
+    inicio = 0; fim = duracao;
+  }
+  if (TIPOS_COM_ARQUIVO.includes(tipo)) {
+    const arquivo = camada.arquivo || '';
+    if (!caminhoSeguro(arquivo)) {
+      defeitos.push(defeito(`arquivo da camada ${nome}`, arquivo, 'caminho interno seguro'));
+    } else if (inventario.size && !inventario.has(arquivo)) {
+      defeitos.push(defeito(`arquivo da camada ${nome}`, arquivo, 'presente no inventário do manifesto'));
+    }
+  }
+  if ((tipo === 'segmento-video' || tipo === 'vinheta') &&
+      !(inteiro(camada.fonte_quadro_inicial) && camada.fonte_quadro_inicial >= 0)) {
+    defeitos.push(defeito(`janela da fonte da camada ${nome}`, camada.fonte_quadro_inicial,
+      'quadro inicial inteiro maior ou igual a zero'));
+  }
+  const destino = camada.destino || {};
+  const { x, y, largura, altura } = destino;
+  if (![x, y, largura, altura].every(numero) || x < 0 || y < 0 ||
+      largura <= 0 || altura <= 0 || x + largura > LARGURA || y + altura > ALTURA) {
+    defeitos.push(defeito(`destino da camada ${nome}`, destino, `retângulo dentro de ${LARGURA} × ${ALTURA}`));
+  }
+  const movimento = camada.movimento;
+  if (movimento != null) {
+    const campos = ['escala_inicio', 'escala_fim', 'deslocamento_x_inicio',
+      'deslocamento_x_fim', 'deslocamento_y_inicio', 'deslocamento_y_fim'];
+    if (!campos.every((c) => numero(movimento[c])) ||
+        movimento.escala_inicio <= 0 || movimento.escala_fim <= 0 ||
+        !['linear', 'sine-in-out'].includes(movimento.curva)) {
+      defeitos.push(defeito(`movimento da camada ${nome}`, movimento,
+        'escala maior que zero, deslocamentos numéricos, curva linear ou sine-in-out'));
+    }
+  }
+  if (camada.opacidade != null) {
+    if (!Array.isArray(camada.opacidade) || !camada.opacidade.length) {
+      defeitos.push(defeito(`opacidade da camada ${nome}`, camada.opacidade, 'trechos cobrindo a permanência'));
+    } else {
+      let cursor = inicio;
+      for (const trecho of camada.opacidade) {
+        const valores = [trecho.valor_inicio, trecho.valor_fim];
+        if (!(inteiro(trecho.inicio_quadro) && inteiro(trecho.fim_quadro) &&
+            trecho.inicio_quadro === cursor && trecho.inicio_quadro < trecho.fim_quadro &&
+            trecho.fim_quadro <= fim && valores.every((v) => numero(v) && 0 <= v && v <= 1))) {
+          defeitos.push(defeito(`opacidade da camada ${nome}`, trecho,
+            `trechos contínuos de ${inicio} a ${fim}, valores entre 0 e 1`));
+          break;
+        }
+        cursor = trecho.fim_quadro;
+      }
+      if (cursor !== fim && !defeitos.some((d) => d.item === `opacidade da camada ${nome}`)) {
+        defeitos.push(defeito(`opacidade da camada ${nome}`, `trechos até o quadro ${cursor}`,
+          `trechos contínuos de ${inicio} a ${fim}`));
+      }
+    }
+  }
+  if (tipo === 'degrade') {
+    const cores = camada.cores || [];
+    if (!['vertical', 'horizontal'].includes(camada.direcao)) {
+      defeitos.push(defeito(`direção do degradê ${nome}`, camada.direcao, 'vertical ou horizontal'));
+    }
+    if (cores.length < 2 || cores.some((c) => !numero(c.posicao) || c.posicao < 0 || c.posicao > 1 ||
+        !/^#[0-9a-fA-F]{6}$/.test(String(c.cor || '')) ||
+        (c.alfa != null && (!numero(c.alfa) || c.alfa < 0 || c.alfa > 1)))) {
+      defeitos.push(defeito(`cores do degradê ${nome}`, cores,
+        'duas ou mais paradas com posição e alfa entre 0 e 1 e cor hexadecimal'));
+    }
+  }
+  return defeitos;
+}
+
+export function validarLinhaDoTempo(linha, manifesto = null) {
+  const defeitos = [];
+  if (!linha || typeof linha !== 'object' || Array.isArray(linha)) {
+    return [defeito('linha do tempo', typeof linha, 'objeto JSON')];
+  }
+  if (String(linha.versao_formato || '').split('.')[0] !== VERSAO_FORMATO.split('.')[0]) {
+    defeitos.push(defeito('versão do formato da linha do tempo', linha.versao_formato,
+      `versão maior ${VERSAO_FORMATO.split('.')[0]}`));
+  }
+  for (const [campo, vigente] of [['quadros_por_segundo', QUADROS_POR_SEGUNDO],
+      ['largura', LARGURA], ['altura', ALTURA], ['instante_quadro', 'inicio']]) {
+    if (linha[campo] !== vigente) defeitos.push(defeito(`linha do tempo.${campo}`, linha[campo], vigente));
+  }
+  if (linha.fundo != null && !/^#[0-9a-fA-F]{6}$/.test(String(linha.fundo))) {
+    defeitos.push(defeito('fundo da linha do tempo', linha.fundo, 'cor hexadecimal'));
+  }
+  const duracao = linha.duracao_quadros;
+  if (!inteiro(duracao) || duracao <= 0) {
+    defeitos.push(defeito('duração da linha do tempo', duracao, 'inteiro maior que zero'));
+    return defeitos;
+  }
+  if (manifesto && manifesto.duracao_quadros !== duracao) {
+    defeitos.push(defeito('duração entre manifesto e linha do tempo', duracao, manifesto.duracao_quadros));
+  }
+  let fimNarracao = linha.fim_narracao_quadro;
+  if (!inteiro(fimNarracao) || fimNarracao <= 0 || fimNarracao > duracao) {
+    defeitos.push(defeito('fim do segmento narrativo', fimNarracao, `entre 1 e ${duracao}`));
+    fimNarracao = duracao;
+  }
+  const audio = linha.audio || {};
+  if (audio.arquivo !== 'audio/audio-master.wav') {
+    defeitos.push(defeito('arquivo de áudio', audio.arquivo, 'audio/audio-master.wav'));
+  }
+  const amostras = duracao * (SAIDA.audio_amostragem_hz / QUADROS_POR_SEGUNDO);
+  if (audio.amostras !== amostras) {
+    defeitos.push(defeito('amostras do áudio master', audio.amostras, amostras));
+  }
+  if (audio.amostragem_hz !== SAIDA.audio_amostragem_hz || audio.canais !== SAIDA.audio_canais) {
+    defeitos.push(defeito('formato do áudio master',
+      `${audio.canais} canais a ${audio.amostragem_hz} Hz`,
+      `${SAIDA.audio_canais} canais a ${SAIDA.audio_amostragem_hz} Hz`));
+  }
+  const camadas = linha.camadas;
+  if (!Array.isArray(camadas) || !camadas.length) {
+    defeitos.push(defeito('camadas da linha do tempo', camadas, 'lista preenchida'));
+    return defeitos;
+  }
+  const ids = camadas.map((c) => c.id);
+  if (new Set(ids).size !== ids.length || ids.some((i) => !i)) {
+    defeitos.push(defeito('identificação das camadas', ids, 'id único e preenchido por camada'));
+  }
+  const ordens = camadas.map((c) => c.ordem);
+  if (ordens.some((o, i) => !inteiro(o) || (i > 0 && o <= ordens[i - 1]))) {
+    defeitos.push(defeito('ordem de empilhamento das camadas', ordens, 'crescente e sem repetição'));
+  }
+  const inventario = new Set(((manifesto || {}).arquivos || []).map((a) => a.caminho));
+  for (const camada of camadas) defeitos.push(...validarCamada(camada, duracao, inventario));
+  const segmentos = camadas.filter((c) => TIPOS_AREA_SUPERIOR.includes(c.tipo))
+    .sort((a, b) => a.inicio_quadro - b.inicio_quadro);
+  let cursor = 0;
+  for (const segmento of segmentos) {
+    if (segmento.inicio_quadro !== cursor) {
+      defeitos.push(defeito('cobertura da área superior',
+        `quadro ${cursor} sem segmento ou sobreposto`,
+        `segmentos contínuos de 0 a ${fimNarracao}`));
+      cursor = null;
+      break;
+    }
+    cursor = segmento.fim_quadro;
+  }
+  if (cursor !== null && cursor !== fimNarracao) {
+    defeitos.push(defeito('cobertura da área superior', `segmentos até o quadro ${cursor}`,
+      `segmentos contínuos de 0 a ${fimNarracao}`));
+  }
+  return defeitos;
+}
+
+// Estado determinístico de uma camada num quadro. O instante do quadro é
+// o início do seu intervalo: progresso zero no primeiro quadro da
+// permanência e aproximando-se de um no último.
+export function progressoCamada(camada, quadro) {
+  const duracao = camada.fim_quadro - camada.inicio_quadro;
+  return Math.min(1, Math.max(0, (quadro - camada.inicio_quadro) / duracao));
+}
+export function aplicarCurva(curva, progresso) {
+  return curva === 'sine-in-out' ? 0.5 - Math.cos(Math.PI * progresso) / 2 : progresso;
+}
+export function opacidadeCamada(camada, quadro) {
+  if (!camada.opacidade) return 1;
+  const trecho = camada.opacidade.find((t) => quadro >= t.inicio_quadro && quadro < t.fim_quadro) ||
+    camada.opacidade[camada.opacidade.length - 1];
+  if (!trecho) return 1;
+  const progresso = (quadro - trecho.inicio_quadro) / (trecho.fim_quadro - trecho.inicio_quadro);
+  // Os fades da composição nascem em sine.inOut; os trechos declaram os
+  // valores das pontas e o desenho interpola com a mesma curva.
+  const eased = aplicarCurva('sine-in-out', Math.min(1, Math.max(0, progresso)));
+  return trecho.valor_inicio + (trecho.valor_fim - trecho.valor_inicio) * eased;
+}
+export function movimentoCamada(camada, quadro) {
+  if (!camada.movimento) return { escala: 1, deslocamentoX: 0, deslocamentoY: 0 };
+  const m = camada.movimento;
+  const p = aplicarCurva(m.curva, progressoCamada(camada, quadro));
+  const interpolar = (a, b) => a + (b - a) * p;
+  return {
+    escala: interpolar(m.escala_inicio, m.escala_fim),
+    deslocamentoX: interpolar(m.deslocamento_x_inicio, m.deslocamento_x_fim),
+    deslocamentoY: interpolar(m.deslocamento_y_inicio, m.deslocamento_y_fim),
+  };
+}
+export function retanguloCover(origemLargura, origemAltura, destino, movimento = { escala: 1, deslocamentoX: 0, deslocamentoY: 0 }) {
+  const base = Math.max(destino.largura / origemLargura, destino.altura / origemAltura);
+  const largura = origemLargura * base * movimento.escala;
+  const altura = origemAltura * base * movimento.escala;
+  const centroX = destino.x + destino.largura / 2 + movimento.deslocamentoX;
+  const centroY = destino.y + destino.altura / 2 + movimento.deslocamentoY;
+  return { x: centroX - largura / 2, y: centroY - altura / 2, largura, altura };
+}
+
+// Leitura do ZIP pelo diretório central, com acesso direto a cada
+// arquivo: o pacote nunca é carregado inteiro na memória.
+export function analisarDiretorioCentral(bytes, tamanhoArquivo) {
+  const vista = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= 0; i--) {
+    if (vista.getUint32(i, true) === 0x06054b50 &&
+        i + 22 + vista.getUint16(i + 20, true) === bytes.length) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new ErroPacote([defeito('estrutura do ZIP', 'fim do diretório central ausente', 'ZIP legível')]);
+  const total = vista.getUint16(eocd + 10, true);
+  const tamanhoCentral = vista.getUint32(eocd + 12, true);
+  const inicioCentral = vista.getUint32(eocd + 16, true);
+  if (total === 0xffff || tamanhoCentral === 0xffffffff || inicioCentral === 0xffffffff) {
+    throw new ErroPacote([defeito('estrutura do ZIP', 'ZIP64', 'ZIP comum, sem ZIP64')]);
+  }
+  const inicioBytes = tamanhoArquivo - bytes.length;
+  const central = inicioCentral - inicioBytes;
+  if (central < 0 || central + tamanhoCentral > eocd) {
+    return { total, tamanhoCentral, inicioCentral, entradas: null };
+  }
+  return { total, tamanhoCentral, inicioCentral, entradas: analisarEntradasCentrais(bytes.subarray(central, central + tamanhoCentral), total) };
+}
+export function analisarEntradasCentrais(bytes, totalEsperado = null) {
+  const vista = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const entradas = [];
+  let pos = 0;
+  const decodificador = new TextDecoder('utf-8');
+  while (pos + 46 <= bytes.length) {
+    if (vista.getUint32(pos, true) !== 0x02014b50) break;
+    const flags = vista.getUint16(pos + 8, true);
+    const metodo = vista.getUint16(pos + 10, true);
+    const comprimido = vista.getUint32(pos + 20, true);
+    const tamanho = vista.getUint32(pos + 24, true);
+    const nomeBytes = vista.getUint16(pos + 28, true);
+    const extraBytes = vista.getUint16(pos + 30, true);
+    const comentarioBytes = vista.getUint16(pos + 32, true);
+    const deslocLocal = vista.getUint32(pos + 42, true);
+    const nome = decodificador.decode(bytes.subarray(pos + 46, pos + 46 + nomeBytes));
+    entradas.push({ caminho: nome, flags, metodo, comprimido, tamanho, deslocLocal,
+      diretorio: nome.endsWith('/') });
+    pos += 46 + nomeBytes + extraBytes + comentarioBytes;
+  }
+  if (totalEsperado != null && entradas.length !== totalEsperado) {
+    throw new ErroPacote([defeito('diretório central do ZIP', `${entradas.length} entradas lidas`,
+      `${totalEsperado} entradas declaradas`)]);
+  }
+  return entradas;
+}
+async function lerFatia(arquivo, inicio, fim) {
+  return new Uint8Array(await arquivo.slice(inicio, fim).arrayBuffer());
+}
+export async function listarZip(arquivo) {
+  if (!arquivo || arquivo.size < 22) {
+    throw new ErroPacote([defeito('arquivo do pacote', arquivo ? `${arquivo.size} bytes` : 'ausente', 'ZIP legível')]);
+  }
+  const cauda = Math.min(arquivo.size, 65557 + 22);
+  const bytes = await lerFatia(arquivo, arquivo.size - cauda, arquivo.size);
+  const central = analisarDiretorioCentral(bytes, arquivo.size);
+  if (central.entradas) return central.entradas;
+  const bytesCentral = await lerFatia(arquivo, central.inicioCentral,
+    central.inicioCentral + central.tamanhoCentral);
+  return analisarEntradasCentrais(bytesCentral, central.total);
+}
+async function inicioDadosEntrada(arquivo, entrada) {
+  const cabecalho = await lerFatia(arquivo, entrada.deslocLocal, entrada.deslocLocal + 30);
+  if (cabecalho.length < 30 || new DataView(cabecalho.buffer).getUint32(0, true) !== 0x04034b50) {
+    throw new ErroPacote([defeito(`cabeçalho local de ${entrada.caminho}`, 'assinatura ausente', 'entrada ZIP legível')]);
+  }
+  const vista = new DataView(cabecalho.buffer, cabecalho.byteOffset, cabecalho.byteLength);
+  const nomeBytes = vista.getUint16(26, true);
+  const extraBytes = vista.getUint16(28, true);
+  return entrada.deslocLocal + 30 + nomeBytes + extraBytes;
+}
+function fluxoDaFatia(arquivo, inicio, fim) {
+  let pos = inicio;
+  return new ReadableStream({
+    async pull(controlador) {
+      if (pos >= fim) { controlador.close(); return; }
+      const proximo = Math.min(fim, pos + 1024 * 1024);
+      controlador.enqueue(await lerFatia(arquivo, pos, proximo));
+      pos = proximo;
+    },
+  });
+}
+async function fluxoEntrada(arquivo, entrada) {
+  if (entrada.flags & 0x1) {
+    throw new ErroPacote([defeito(`arquivo ${entrada.caminho}`, 'criptografado', 'arquivo legível do pacote')]);
+  }
+  const inicio = await inicioDadosEntrada(arquivo, entrada);
+  const fluxo = fluxoDaFatia(arquivo, inicio, inicio + entrada.comprimido);
+  if (entrada.metodo === 0) return fluxo;
+  if (entrada.metodo === 8) {
+    if (typeof DecompressionStream === 'undefined') {
+      throw new ErroPacote([defeito('descompressão do pacote', 'DecompressionStream indisponível',
+        'navegador com DecompressionStream', 'abrir o aplicativo no Safari atualizado ou renderizar no servidor')]);
+    }
+    return fluxo.pipeThrough(new DecompressionStream('deflate-raw'));
+  }
+  throw new ErroPacote([defeito(`compressão de ${entrada.caminho}`, `método ${entrada.metodo}`,
+    'método 0 ou 8 do ZIP')]);
+}
+export async function lerEntradaBytes(arquivo, entrada, limite = 8 * 1024 * 1024) {
+  if (entrada.tamanho > limite) {
+    throw new ErroPacote([defeito(`tamanho de ${entrada.caminho}`, entrada.tamanho, `até ${limite} bytes`)]);
+  }
+  const leitor = (await fluxoEntrada(arquivo, entrada)).getReader();
+  const partes = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await leitor.read();
+    if (done) break;
+    total += value.length;
+    if (total > limite) throw new ErroPacote([defeito(`tamanho de ${entrada.caminho}`, total, `até ${limite} bytes`)]);
+    partes.push(value);
+  }
+  const junto = new Uint8Array(total);
+  let pos = 0;
+  for (const parte of partes) { junto.set(parte, pos); pos += parte.length; }
+  return junto;
+}
+async function lerJsonEntrada(arquivo, entrada) {
+  const bytes = await lerEntradaBytes(arquivo, entrada);
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch (erro) {
+    throw new ErroPacote([defeito(`leitura de ${entrada.caminho}`, String(erro.message || erro), 'JSON legível em UTF-8')]);
+  }
+}
+
+async function diretorioOpfs(caminho, criar = false) {
+  if (!navigator.storage || !navigator.storage.getDirectory) {
+    throw new ErroPacote([defeito('armazenamento do navegador', 'OPFS indisponível',
+      'armazenamento privado do navegador', 'abrir o aplicativo no Safari atualizado ou renderizar no servidor')]);
+  }
+  let dir = await navigator.storage.getDirectory();
+  for (const parte of caminho.split('/').filter(Boolean)) {
+    dir = await dir.getDirectoryHandle(parte, { create: criar });
+  }
+  return dir;
+}
+async function limparPastaPacote() {
+  const raiz = await navigator.storage.getDirectory();
+  try { await raiz.removeEntry('pacote-atual', { recursive: true }); } catch (e) {
+    if (e && e.name !== 'NotFoundError') throw e;
+  }
+  return raiz.getDirectoryHandle('pacote-atual', { create: true });
+}
+async function handleArquivoOpfs(raizPacote, caminho, criar = false) {
+  const partes = caminho.split('/');
+  let dir = raizPacote;
+  for (const parte of partes.slice(0, -1)) dir = await dir.getDirectoryHandle(parte, { create: criar });
+  return dir.getFileHandle(partes[partes.length - 1], { create: criar });
+}
+
+// Abre, valida e extrai o pacote em fluxo para o OPFS, conferindo
+// inventário, tamanhos e SHA-256 de cada arquivo durante a leitura.
+export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
+  const relatorio = { arquivo: arquivoZip.name, bytesZip: arquivoZip.size, conferencias: [] };
+  const registrar = (id, titulo, detalhe) => {
+    relatorio.conferencias.push({ id, titulo, ok: true, detalhe });
+    aoProgresso({ etapa: 'conferencia', id, titulo, detalhe });
+  };
+  const entradas = (await listarZip(arquivoZip)).filter((e) => !e.diretorio);
+  const porCaminho = new Map();
+  const defeitosEstrutura = [];
+  for (const entrada of entradas) {
+    if (!caminhoSeguro(entrada.caminho)) {
+      defeitosEstrutura.push(defeito('caminho no pacote', entrada.caminho, 'caminho interno seguro'));
+    }
+    if (porCaminho.has(entrada.caminho)) {
+      defeitosEstrutura.push(defeito('arquivo duplicado no pacote', entrada.caminho, 'cada caminho uma vez'));
+    }
+    porCaminho.set(entrada.caminho, entrada);
+  }
+  for (const nome of ['manifesto.json', 'linha-do-tempo.json']) {
+    if (!porCaminho.has(nome)) defeitosEstrutura.push(defeito('arquivo do pacote', `ausente: ${nome}`, 'presente'));
+  }
+  if (defeitosEstrutura.length) throw new ErroPacote(defeitosEstrutura);
+  registrar('estrutura', 'Estrutura do ZIP', `${entradas.length} arquivos, caminhos seguros e sem duplicidade.`);
+
+  const manifesto = await lerJsonEntrada(arquivoZip, porCaminho.get('manifesto.json'));
+  const linha = await lerJsonEntrada(arquivoZip, porCaminho.get('linha-do-tempo.json'));
+  const defeitos = [...validarManifesto(manifesto), ...validarLinhaDoTempo(linha, manifesto)];
+  const inventario = new Map((manifesto.arquivos || []).map((a) => [a.caminho, a]));
+  for (const nome of porCaminho.keys()) {
+    if (nome !== 'manifesto.json' && !inventario.has(nome)) {
+      defeitos.push(defeito('arquivo fora do inventário', nome, 'somente arquivos inventariados'));
+    }
+  }
+  for (const nome of inventario.keys()) {
+    if (!porCaminho.has(nome)) defeitos.push(defeito('arquivo do inventário', `ausente: ${nome}`, 'presente'));
+  }
+  if (defeitos.length) throw new ErroPacote(defeitos);
+  registrar('manifesto', 'Manifesto e linha do tempo',
+    `${manifesto.producao.portal} · ${manifesto.duracao_quadros} quadros · pacote ${manifesto.pacote_id}.`);
+
+  const bytesDescompactados = [...inventario.values()].reduce((s, a) => s + a.bytes, 0) +
+    porCaminho.get('manifesto.json').tamanho;
+  const bytesSaidaEstimados = Math.ceil(manifesto.duracao_segundos *
+    (SAIDA.taxa_video_mbps_alvo * 1000000 / 8 + SAIDA.audio_taxa_kbps * 1000 / 8));
+  relatorio.bytesDescompactados = bytesDescompactados;
+  relatorio.bytesSaidaEstimados = bytesSaidaEstimados;
+  if (navigator.storage && navigator.storage.estimate) {
+    const estimativa = await navigator.storage.estimate();
+    relatorio.armazenamento = estimativa;
+    if (estimativa.quota) {
+      const livre = estimativa.quota - (estimativa.usage || 0);
+      const necessario = bytesDescompactados + bytesSaidaEstimados;
+      if (livre < necessario) {
+        throw new ErroPacote([defeito('espaço no aparelho', `${Math.round(livre / 1048576)} MB livres estimados`,
+          `${Math.ceil(necessario / 1048576)} MB para pacote, vídeo e margem`,
+          'liberar espaço no aparelho e adicionar o pacote de novo')]);
+      }
+      registrar('espaco', 'Espaço no aparelho',
+        `${Math.round(livre / 1048576)} MB livres estimados para ${Math.ceil(necessario / 1048576)} MB de trabalho.`);
+    }
+  }
+
+  const raizPacote = await limparPastaPacote();
+  let lidos = 0;
+  for (const entrada of entradas) {
+    const registro = inventario.get(entrada.caminho);
+    const esperadoBytes = entrada.caminho === 'manifesto.json' ? entrada.tamanho : registro.bytes;
+    if (entrada.tamanho !== esperadoBytes) {
+      throw new ErroPacote([defeito(`tamanho de ${entrada.caminho}`, entrada.tamanho, esperadoBytes)]);
+    }
+    const handle = await handleArquivoOpfs(raizPacote, entrada.caminho, true);
+    const escrita = await handle.createWritable();
+    const resumo = new Sha256();
+    let bytes = 0;
+    try {
+      const leitor = (await fluxoEntrada(arquivoZip, entrada)).getReader();
+      for (;;) {
+        const { done, value } = await leitor.read();
+        if (done) break;
+        resumo.atualizar(value);
+        bytes += value.length;
+        if (bytes > esperadoBytes) {
+          throw new ErroPacote([defeito(`tamanho de ${entrada.caminho}`, bytes, esperadoBytes)]);
+        }
+        await escrita.write(value);
+        lidos += value.length;
+        aoProgresso({ etapa: 'extracao', arquivo: entrada.caminho,
+          bytesLidos: lidos, bytesTotal: bytesDescompactados,
+          fracao: bytesDescompactados ? lidos / bytesDescompactados : 1 });
+      }
+      await escrita.close();
+    } catch (erro) {
+      try { await escrita.abort(); } catch (_) { /* escrita já encerrada */ }
+      throw erro;
+    }
+    if (bytes !== esperadoBytes) {
+      throw new ErroPacote([defeito(`tamanho de ${entrada.caminho}`, bytes, esperadoBytes)]);
+    }
+    if (registro && resumo.hex() !== registro.sha256) {
+      throw new ErroPacote([defeito(`sha256 de ${entrada.caminho}`, resumo.hex(), registro.sha256)]);
+    }
+  }
+  registrar('integridade', 'Integridade dos arquivos',
+    `${entradas.length} arquivos extraídos em fluxo, tamanhos e SHA-256 conferindo com o inventário.`);
+
+  const pacote = { manifesto, linha, relatorio, raiz: raizPacote,
+    async arquivo(caminho) {
+      const handle = await handleArquivoOpfs(raizPacote, caminho, false);
+      return handle.getFile();
+    } };
+  await validarMidiaPacote(pacote, registrar);
+  return pacote;
+}
+
+// Demux MP4 dos segmentos normalizados: lê a tabela de amostras do
+// moov e entrega cada amostra pelo seu deslocamento no arquivo, sem
+// carregar o segmento inteiro na memória.
+function caixasMp4(bytes, inicio = 0, fim = bytes.length) {
+  const vista = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const caixas = [];
+  let pos = inicio;
+  while (pos + 8 <= fim) {
+    let tamanho = vista.getUint32(pos);
+    const tipo = new TextDecoder('latin1').decode(bytes.subarray(pos + 4, pos + 8));
+    let cabecalho = 8;
+    if (tamanho === 1) {
+      tamanho = Number(vista.getBigUint64(pos + 8));
+      cabecalho = 16;
+    } else if (tamanho === 0) tamanho = fim - pos;
+    if (tamanho < cabecalho || pos + tamanho > fim) break;
+    caixas.push({ tipo, inicio: pos, tamanho, dados: pos + cabecalho, fim: pos + tamanho });
+    pos += tamanho;
+  }
+  return caixas;
+}
+function acharCaixa(bytes, caixa, tipo) {
+  return caixasMp4(bytes, caixa.dados, caixa.fim).find((c) => c.tipo === tipo) || null;
+}
+function caminhoCaixas(bytes, caixa, tipos) {
+  let atual = caixa;
+  for (const tipo of tipos) {
+    atual = acharCaixa(bytes, atual, tipo);
+    if (!atual) return null;
+  }
+  return atual;
+}
+export function analisarMoovMp4(bytes) {
+  const vista = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const moov = caixasMp4(bytes).find((c) => c.tipo === 'moov') ||
+    { tipo: 'moov', inicio: 0, tamanho: bytes.length, dados: 0, fim: bytes.length };
+  const trilhas = caixasMp4(bytes, moov.dados, moov.fim).filter((c) => c.tipo === 'trak');
+  for (const trak of trilhas) {
+    const hdlr = caminhoCaixas(bytes, trak, ['mdia', 'hdlr']);
+    if (!hdlr) continue;
+    const manipulador = new TextDecoder('latin1').decode(bytes.subarray(hdlr.dados + 8, hdlr.dados + 12));
+    if (manipulador !== 'vide') continue;
+    const mdhd = caminhoCaixas(bytes, trak, ['mdia', 'mdhd']);
+    const versaoMdhd = vista.getUint8(mdhd.dados);
+    const timescale = vista.getUint32(mdhd.dados + (versaoMdhd === 1 ? 20 : 12));
+    const stbl = caminhoCaixas(bytes, trak, ['mdia', 'minf', 'stbl']);
+    if (!stbl) continue;
+    const stsd = acharCaixa(bytes, stbl, 'stsd');
+    const entradaInicio = stsd.dados + 8;
+    const formato = new TextDecoder('latin1').decode(bytes.subarray(entradaInicio + 4, entradaInicio + 8));
+    const largura = vista.getUint16(entradaInicio + 32);
+    const altura = vista.getUint16(entradaInicio + 34);
+    let avcC = null;
+    const tamanhoEntrada = vista.getUint32(entradaInicio);
+    for (const filha of caixasMp4(bytes, entradaInicio + 86, entradaInicio + tamanhoEntrada)) {
+      if (filha.tipo === 'avcC') avcC = bytes.slice(filha.dados, filha.fim);
+    }
+    const lerTabela = (tipo, campos) => {
+      const caixa = acharCaixa(bytes, stbl, tipo);
+      if (!caixa) return [];
+      const total = vista.getUint32(caixa.dados + 4);
+      const linhas = [];
+      let pos = caixa.dados + 8;
+      for (let i = 0; i < total; i++) {
+        const linha = [];
+        for (let c = 0; c < campos; c++) { linha.push(vista.getUint32(pos)); pos += 4; }
+        linhas.push(linha);
+      }
+      return linhas;
+    };
+    const stts = lerTabela('stts', 2);
+    const stsc = lerTabela('stsc', 3);
+    const stss = lerTabela('stss', 1).map((l) => l[0] - 1);
+    const caixaCtts = acharCaixa(bytes, stbl, 'ctts');
+    const versaoCtts = caixaCtts ? vista.getUint8(caixaCtts.dados) : 0;
+    const ctts = [];
+    if (caixaCtts) {
+      const total = vista.getUint32(caixaCtts.dados + 4);
+      let pos = caixaCtts.dados + 8;
+      for (let i = 0; i < total; i++) {
+        const quantidade = vista.getUint32(pos);
+        const desloc = versaoCtts === 1 ? vista.getInt32(pos + 4) : vista.getUint32(pos + 4);
+        ctts.push([quantidade, desloc]);
+        pos += 8;
+      }
+    }
+    const caixaStsz = acharCaixa(bytes, stbl, 'stsz');
+    const tamanhoFixo = vista.getUint32(caixaStsz.dados + 4);
+    const totalAmostras = vista.getUint32(caixaStsz.dados + 8);
+    const tamanhos = [];
+    for (let i = 0; i < totalAmostras; i++) {
+      tamanhos.push(tamanhoFixo || vista.getUint32(caixaStsz.dados + 12 + i * 4));
+    }
+    const caixaOffsets = acharCaixa(bytes, stbl, 'stco') || acharCaixa(bytes, stbl, 'co64');
+    const offsets64 = caixaOffsets.tipo === 'co64';
+    const totalChunks = vista.getUint32(caixaOffsets.dados + 4);
+    const chunkOffsets = [];
+    for (let i = 0; i < totalChunks; i++) {
+      chunkOffsets.push(offsets64
+        ? Number(vista.getBigUint64(caixaOffsets.dados + 8 + i * 8))
+        : vista.getUint32(caixaOffsets.dados + 8 + i * 4));
+    }
+    const amostrasPorChunk = [];
+    for (let chunk = 1; chunk <= totalChunks; chunk++) {
+      let amostras = 0;
+      for (const [primeiro, porChunk] of stsc) if (primeiro <= chunk) amostras = porChunk;
+      amostrasPorChunk.push(amostras);
+    }
+    const deslocamentos = [];
+    let indice = 0;
+    for (let chunk = 0; chunk < totalChunks && indice < totalAmostras; chunk++) {
+      let pos = chunkOffsets[chunk];
+      for (let i = 0; i < amostrasPorChunk[chunk] && indice < totalAmostras; i++, indice++) {
+        deslocamentos.push(pos);
+        pos += tamanhos[indice];
+      }
+    }
+    const temposDecodificacao = [];
+    let tempo = 0;
+    for (const [quantidade, delta] of stts) {
+      for (let i = 0; i < quantidade; i++) { temposDecodificacao.push(tempo); tempo += delta; }
+    }
+    const deslocamentosApresentacao = new Array(totalAmostras).fill(0);
+    let cursor = 0;
+    for (const [quantidade, desloc] of ctts) {
+      for (let i = 0; i < quantidade && cursor < totalAmostras; i++, cursor++) {
+        deslocamentosApresentacao[cursor] = desloc;
+      }
+    }
+    const apresentacoes = temposDecodificacao.map((t, i) => t + deslocamentosApresentacao[i]);
+    const minima = Math.min(...apresentacoes);
+    const quadros = apresentacoes.map((t) => Math.round((t - minima) * QUADROS_POR_SEGUNDO / timescale));
+    const amostras = tamanhos.map((tamanho, i) => ({
+      indiceDecodificacao: i, quadro: quadros[i], deslocamento: deslocamentos[i],
+      tamanho, chave: stss.length ? stss.includes(i) : true,
+    }));
+    const codec = avcC && avcC.length >= 4
+      ? `avc1.${[avcC[1], avcC[2], avcC[3]].map((b) => b.toString(16).padStart(2, '0')).join('')}`
+      : formato;
+    return { formato, codec, largura, altura, timescale, avcC, amostras,
+      totalQuadros: totalAmostras,
+      quadrosPorSegundo: timescale && temposDecodificacao.length > 1
+        ? timescale / (temposDecodificacao[1] - temposDecodificacao[0] || 1) : null };
+  }
+  throw new ErroPacote([defeito('trilha de vídeo do MP4', 'ausente', 'trilha vide com amostras H.264')]);
+}
+export async function analisarMp4Arquivo(arquivo) {
+  let pos = 0;
+  let moov = null;
+  while (pos + 8 <= arquivo.size) {
+    const cabecalho = await lerFatia(arquivo, pos, Math.min(arquivo.size, pos + 16));
+    const vista = new DataView(cabecalho.buffer, cabecalho.byteOffset, cabecalho.byteLength);
+    let tamanho = vista.getUint32(0);
+    const tipo = new TextDecoder('latin1').decode(cabecalho.subarray(4, 8));
+    if (tamanho === 1) tamanho = Number(vista.getBigUint64(8));
+    else if (tamanho === 0) tamanho = arquivo.size - pos;
+    if (tamanho < 8 || pos + tamanho > arquivo.size) break;
+    if (tipo === 'moov') { moov = await lerFatia(arquivo, pos, pos + tamanho); break; }
+    pos += tamanho;
+  }
+  if (!moov) throw new ErroPacote([defeito('estrutura do MP4', 'moov ausente', 'MP4 com moov e tabela de amostras')]);
+  return analisarMoovMp4(moov);
+}
+
+export function analisarCabecalhoWav(bytes) {
+  const texto = (inicio, fim) => new TextDecoder('latin1').decode(bytes.subarray(inicio, fim));
+  if (bytes.length < 44 || texto(0, 4) !== 'RIFF' || texto(8, 12) !== 'WAVE') {
+    throw new ErroPacote([defeito('áudio master', 'cabeçalho WAV ausente', 'WAV PCM dual-mono a 48 kHz')]);
+  }
+  const vista = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let pos = 12;
+  let formato = null;
+  let dadosBytes = null;
+  while (pos + 8 <= bytes.length) {
+    const tipo = texto(pos, pos + 4);
+    const tamanho = vista.getUint32(pos + 4, true);
+    if (tipo === 'fmt ') {
+      formato = { audioFormat: vista.getUint16(pos + 8, true),
+        canais: vista.getUint16(pos + 10, true),
+        amostragemHz: vista.getUint32(pos + 12, true),
+        bits: vista.getUint16(pos + 22, true) };
+    }
+    if (tipo === 'data') { dadosBytes = tamanho; break; }
+    pos += 8 + tamanho + (tamanho % 2);
+  }
+  if (!formato || dadosBytes == null) {
+    throw new ErroPacote([defeito('áudio master', 'fmt ou data ausente', 'WAV PCM dual-mono a 48 kHz')]);
+  }
+  const bytesPorAmostra = formato.canais * (formato.bits / 8);
+  return { ...formato, dadosBytes, amostras: Math.floor(dadosBytes / bytesPorAmostra) };
+}
+
+async function validarMidiaPacote(pacote, registrar) {
+  const { manifesto, linha } = pacote;
+  const defeitos = [];
+  const videos = new Map();
+  for (const camada of linha.camadas) {
+    if (camada.tipo !== 'segmento-video' && camada.tipo !== 'vinheta') continue;
+    if (!videos.has(camada.arquivo)) {
+      const arquivo = await pacote.arquivo(camada.arquivo);
+      try {
+        videos.set(camada.arquivo, await analisarMp4Arquivo(arquivo));
+      } catch (erro) {
+        if (erro instanceof ErroPacote) defeitos.push(...erro.defeitos.map((d) => ({ ...d, item: `${d.item} em ${camada.arquivo}` })));
+        else throw erro;
+        continue;
+      }
+    }
+    const info = videos.get(camada.arquivo);
+    const esperado = camada.tipo === 'vinheta' ? [1080, 1920] : [720, 934];
+    if (info.formato !== 'avc1' || !info.avcC) {
+      defeitos.push(defeito(`codec de ${camada.arquivo}`, info.formato, 'H.264 avc1 com avcC'));
+    }
+    if (info.largura !== esperado[0] || info.altura !== esperado[1]) {
+      defeitos.push(defeito(`dimensões de ${camada.arquivo}`, `${info.largura} × ${info.altura}`,
+        `${esperado[0]} × ${esperado[1]}`));
+    }
+    if (Math.abs((info.quadrosPorSegundo || 0) - QUADROS_POR_SEGUNDO) > 0.01) {
+      defeitos.push(defeito(`taxa de quadros de ${camada.arquivo}`, info.quadrosPorSegundo, QUADROS_POR_SEGUNDO));
+    }
+    const necessarios = camada.fonte_quadro_inicial + (camada.fim_quadro - camada.inicio_quadro);
+    if (info.totalQuadros < necessarios) {
+      defeitos.push(defeito(`quadros de ${camada.arquivo}`, info.totalQuadros, `pelo menos ${necessarios}`));
+    }
+    const quadros = new Set(info.amostras.map((a) => a.quadro));
+    if (quadros.size !== info.totalQuadros || Math.min(...quadros) !== 0 ||
+        Math.max(...quadros) !== info.totalQuadros - 1) {
+      defeitos.push(defeito(`instantes de apresentação de ${camada.arquivo}`,
+        `${quadros.size} instantes distintos`, `quadros 0 a ${info.totalQuadros - 1}, um por amostra`));
+    }
+  }
+  pacote.videos = videos;
+  if (!defeitos.length) {
+    registrar('segmentos', 'Segmentos de vídeo',
+      `${videos.size} arquivos H.264 conferidos em dimensões, taxa e quadros da janela declarada.`);
+  }
+
+  if (typeof createImageBitmap !== 'undefined') {
+    const imagens = new Map();
+    const conferirImagem = async (caminho, esperado) => {
+      const arquivo = await pacote.arquivo(caminho);
+      const bitmap = await createImageBitmap(arquivo);
+      imagens.set(caminho, bitmap);
+      if (esperado && (bitmap.width !== esperado[0] || bitmap.height !== esperado[1])) {
+        defeitos.push(defeito(`dimensões de ${caminho}`, `${bitmap.width} × ${bitmap.height}`,
+          `${esperado[0]} × ${esperado[1]}`));
+      }
+      return bitmap;
+    };
+    await conferirImagem('midia/foto-inferior.jpg', [1080, 519]);
+    for (const camada of linha.camadas) {
+      if (['fotografia', 'camada-grafica', 'marca-dagua'].includes(camada.tipo) &&
+          !imagens.has(camada.arquivo)) {
+        const esperado = camada.tipo === 'fotografia' ? null
+          : [camada.destino.largura, camada.destino.altura];
+        await conferirImagem(camada.arquivo, esperado);
+      }
+    }
+    for (const nome of ['abertura', 'meio', 'fecho']) {
+      const caminho = `graficos/miniatura-${nome}.jpg`;
+      const bitmap = await conferirImagem(caminho, [360, 640]);
+      bitmap.close();
+      imagens.delete(caminho);
+    }
+    pacote.imagens = imagens;
+    if (!defeitos.length) {
+      registrar('imagens', 'Fotografias e camadas gráficas',
+        'Foto inferior, título e selo, marca d’água e miniaturas nas dimensões declaradas.');
+    }
+  }
+
+  const audioArquivo = await pacote.arquivo(linha.audio.arquivo);
+  const cabecalho = await lerFatia(audioArquivo, 0, Math.min(audioArquivo.size, 1024 * 1024));
+  try {
+    const wav = analisarCabecalhoWav(cabecalho);
+    pacote.audioInfo = wav;
+    if (wav.audioFormat !== 1 || wav.canais !== 2 || wav.amostragemHz !== 48000 || wav.bits !== 16) {
+      defeitos.push(defeito('formato do áudio master',
+        `PCM ${wav.audioFormat}, ${wav.canais} canais, ${wav.amostragemHz} Hz, ${wav.bits} bits`,
+        'PCM 16 bits, 2 canais, 48000 Hz'));
+    }
+    if (wav.amostras !== linha.audio.amostras) {
+      defeitos.push(defeito('amostras do áudio master', wav.amostras, linha.audio.amostras));
+    }
+    if (!defeitos.length) {
+      registrar('audio', 'Áudio master',
+        `WAV dual-mono a 48 kHz com ${wav.amostras.toLocaleString('pt-BR')} amostras por canal.`);
+    }
+  } catch (erro) {
+    if (erro instanceof ErroPacote) defeitos.push(...erro.defeitos);
+    else throw erro;
+  }
+  if (defeitos.length) throw new ErroPacote(defeitos);
+  if (manifesto.producao.encerramento === 'vinheta' && !videos.has('midia/vinheta.mp4')) {
+    throw new ErroPacote([defeito('vinheta do encerramento', 'não conferida', 'presente e conferida')]);
+  }
+}
+
+// Decodificação quadro a quadro de um segmento: alimenta as amostras em
+// ordem de decodificação e entrega o VideoFrame do instante de
+// apresentação pedido, com poucos quadros em voo. Avanço sequencial
+// reaproveita o decodificador; retorno no tempo reinicia no quadro-chave.
+export class FonteVideo {
+  constructor(arquivo, info) {
+    this.arquivo = arquivo;
+    this.info = info;
+    this.decodificador = null;
+    this.proximaAmostra = 0;
+    this.saidas = new Map();
+    this.erro = null;
+    this.quadroGuardado = null;
+    this.indiceGuardado = -1;
+    this.ultimoPedido = -1;
+  }
+  configuracao() {
+    return this.configuracaoEscolhida || { codec: this.info.codec,
+      codedWidth: this.info.largura, codedHeight: this.info.altura,
+      description: this.info.avcC, hardwareAcceleration: 'prefer-hardware' };
+  }
+  async conferirSuporte() {
+    if (typeof VideoDecoder === 'undefined') {
+      throw new ErroPacote([defeito('decodificação de vídeo', 'VideoDecoder indisponível',
+        'WebCodecs no navegador', 'abrir o aplicativo no Safari atualizado ou renderizar no servidor')]);
+    }
+    // Hardware primeiro; aparelho ou navegador sem essa rota declara a
+    // configuração sem preferência, com a mesma descrição avcC.
+    for (const hardwareAcceleration of ['prefer-hardware', 'no-preference']) {
+      const candidata = { codec: this.info.codec, codedWidth: this.info.largura,
+        codedHeight: this.info.altura, description: this.info.avcC, hardwareAcceleration };
+      const resultado = await VideoDecoder.isConfigSupported(candidata);
+      if (resultado.supported) {
+        this.configuracaoEscolhida = candidata;
+        return candidata;
+      }
+    }
+    throw new ErroPacote([defeito('decodificação de vídeo',
+      `${this.info.codec} ${this.info.largura} × ${this.info.altura}`,
+      'configuração H.264 aceita pelo aparelho', ROTA_SERVIDOR)]);
+  }
+  _abrir() {
+    this.fecharDecodificador();
+    this.erro = null;
+    this.saidas.clear();
+    this.decodificador = new VideoDecoder({
+      output: (quadro) => {
+        const indice = Math.round(quadro.timestamp * QUADROS_POR_SEGUNDO / 1000000);
+        if (this.saidas.has(indice)) this.saidas.get(indice).close();
+        this.saidas.set(indice, quadro);
+      },
+      error: (erro) => { this.erro = erro; },
+    });
+    this.decodificador.configure(this.configuracao());
+  }
+  fecharDecodificador() {
+    if (this.decodificador) {
+      try { this.decodificador.close(); } catch (_) { /* já fechado */ }
+      this.decodificador = null;
+    }
+    for (const quadro of this.saidas.values()) quadro.close();
+    this.saidas.clear();
+  }
+  fechar() {
+    this.fecharDecodificador();
+    if (this.quadroGuardado) this.quadroGuardado.close();
+    this.quadroGuardado = null;
+    this.indiceGuardado = -1;
+  }
+  async quadro(indice) {
+    if (!inteiro(indice) || indice < 0 || indice >= this.info.totalQuadros) {
+      throw new ErroPacote([defeito('quadro da fonte', indice, `entre 0 e ${this.info.totalQuadros - 1}`)]);
+    }
+    if (indice === this.indiceGuardado && this.quadroGuardado) return this.quadroGuardado;
+    if (!this.decodificador || indice < this.ultimoPedido) {
+      const chaves = this.info.amostras.filter((a) => a.chave && a.quadro <= indice);
+      const chave = chaves.length ? chaves[chaves.length - 1] : this.info.amostras[0];
+      this._abrir();
+      this.proximaAmostra = chave.indiceDecodificacao;
+    }
+    this.ultimoPedido = indice;
+    const limite = Date.now() + 30000;
+    while (!this.saidas.has(indice)) {
+      if (this.erro) throw this.erro;
+      if (Date.now() > limite) {
+        throw new ErroPacote([defeito('decodificação do segmento', `quadro ${indice} não entregue em 30 s`,
+          'quadro decodificado pelo aparelho', ROTA_SERVIDOR)]);
+      }
+      if (this.proximaAmostra < this.info.amostras.length) {
+        if (this.decodificador.decodeQueueSize > 8) {
+          await new Promise((r) => setTimeout(r, 2));
+          continue;
+        }
+        const amostra = this.info.amostras[this.proximaAmostra++];
+        const dados = await lerFatia(this.arquivo, amostra.deslocamento,
+          amostra.deslocamento + amostra.tamanho);
+        this.decodificador.decode(new EncodedVideoChunk({
+          type: amostra.chave ? 'key' : 'delta',
+          timestamp: Math.round(amostra.quadro * 1000000 / QUADROS_POR_SEGUNDO),
+          duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
+          data: dados,
+        }));
+        // Cede a vez para a saída do decodificador chegar.
+        await new Promise((r) => setTimeout(r, 0));
+      } else {
+        await this.decodificador.flush();
+        if (this.erro) throw this.erro;
+        if (!this.saidas.has(indice)) {
+          throw new ErroPacote([defeito('decodificação do segmento', `quadro ${indice} ausente na saída`,
+            'quadro decodificado pelo aparelho', ROTA_SERVIDOR)]);
+        }
+      }
+      for (const [saidaIndice, quadroSaida] of this.saidas) {
+        if (saidaIndice < indice) { quadroSaida.close(); this.saidas.delete(saidaIndice); }
+      }
+    }
+    const quadro = this.saidas.get(indice);
+    this.saidas.delete(indice);
+    if (this.quadroGuardado) this.quadroGuardado.close();
+    this.quadroGuardado = quadro;
+    this.indiceGuardado = indice;
+    return quadro;
+  }
+}
+
+function corComAlfa(cor, alfa = 1) {
+  const r = parseInt(cor.slice(1, 3), 16);
+  const g = parseInt(cor.slice(3, 5), 16);
+  const b = parseInt(cor.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alfa})`;
+}
+
+// Desenhador da composição: cada quadro nasce das camadas da linha do
+// tempo, na ordem de empilhamento, em Canvas 1080 × 1920.
+export class Renderizador {
+  constructor(pacote) {
+    this.pacote = pacote;
+    this.fontes = new Map();
+    this.imagens = pacote.imagens || new Map();
+  }
+  async preparar() {
+    for (const camada of this.pacote.linha.camadas) {
+      if ((camada.tipo === 'segmento-video' || camada.tipo === 'vinheta') &&
+          !this.fontes.has(camada.arquivo)) {
+        const arquivo = await this.pacote.arquivo(camada.arquivo);
+        const info = this.pacote.videos.get(camada.arquivo) || await analisarMp4Arquivo(arquivo);
+        const fonte = new FonteVideo(arquivo, info);
+        await fonte.conferirSuporte();
+        this.fontes.set(camada.arquivo, fonte);
+      }
+      if (['fotografia', 'foto-inferior', 'camada-grafica', 'marca-dagua'].includes(camada.tipo) &&
+          !this.imagens.has(camada.arquivo)) {
+        this.imagens.set(camada.arquivo, await createImageBitmap(await this.pacote.arquivo(camada.arquivo)));
+      }
+    }
+    return this;
+  }
+  fechar() {
+    for (const fonte of this.fontes.values()) fonte.fechar();
+    this.fontes.clear();
+  }
+  async desenhar(ctx, quadro) {
+    const { linha } = this.pacote;
+    if (!inteiro(quadro) || quadro < 0 || quadro >= linha.duracao_quadros) {
+      throw new ErroPacote([defeito('quadro da peça', quadro, `entre 0 e ${linha.duracao_quadros - 1}`)]);
+    }
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = linha.fundo || '#06132b';
+    ctx.fillRect(0, 0, LARGURA, ALTURA);
+    const desenhadas = [];
+    const camadas = [...linha.camadas].sort((a, b) => a.ordem - b.ordem)
+      .filter((c) => quadro >= c.inicio_quadro && quadro < c.fim_quadro);
+    for (const camada of camadas) {
+      const opacidade = opacidadeCamada(camada, quadro);
+      if (opacidade <= 0) continue;
+      ctx.save();
+      ctx.globalAlpha = opacidade;
+      const destino = camada.destino;
+      if (camada.tipo === 'degrade') {
+        const gradiente = camada.direcao === 'horizontal'
+          ? ctx.createLinearGradient(destino.x, destino.y, destino.x + destino.largura, destino.y)
+          : ctx.createLinearGradient(destino.x, destino.y, destino.x, destino.y + destino.altura);
+        for (const parada of camada.cores) {
+          gradiente.addColorStop(parada.posicao, corComAlfa(parada.cor, parada.alfa == null ? 1 : parada.alfa));
+        }
+        ctx.fillStyle = gradiente;
+        ctx.fillRect(destino.x, destino.y, destino.largura, destino.altura);
+        desenhadas.push({ id: camada.id, tipo: camada.tipo, opacidade });
+      } else {
+        let fonte;
+        let origemLargura;
+        let origemAltura;
+        let quadroFonte = null;
+        if (camada.tipo === 'segmento-video' || camada.tipo === 'vinheta') {
+          const fonteVideo = this.fontes.get(camada.arquivo);
+          if (!fonteVideo) throw new Error(`Fonte de vídeo não preparada: ${camada.arquivo}`);
+          quadroFonte = camada.fonte_quadro_inicial + (quadro - camada.inicio_quadro);
+          fonte = await fonteVideo.quadro(quadroFonte);
+          origemLargura = fonte.displayWidth || fonte.codedWidth;
+          origemAltura = fonte.displayHeight || fonte.codedHeight;
+        } else {
+          fonte = this.imagens.get(camada.arquivo);
+          if (!fonte) throw new Error(`Imagem não preparada: ${camada.arquivo}`);
+          origemLargura = fonte.width;
+          origemAltura = fonte.height;
+        }
+        const movimento = movimentoCamada(camada, quadro);
+        const retangulo = retanguloCover(origemLargura, origemAltura, destino, movimento);
+        ctx.beginPath();
+        ctx.rect(destino.x, destino.y, destino.largura, destino.altura);
+        ctx.clip();
+        ctx.drawImage(fonte, retangulo.x, retangulo.y, retangulo.largura, retangulo.altura);
+        desenhadas.push({ id: camada.id, tipo: camada.tipo, opacidade,
+          quadroFonte, movimento, retangulo });
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+    return { quadro, camadas: desenhadas };
+  }
+}
+
+// Quadros declarados da prévia: abertura, troca de segmento, marca
+// estável do outro lado, meio, último quadro da narração e vinheta.
+export function quadrosDeclarados(linha) {
+  const segmentos = linha.camadas.filter((c) => TIPOS_AREA_SUPERIOR.includes(c.tipo))
+    .sort((a, b) => a.inicio_quadro - b.inicio_quadro);
+  const candidatos = [
+    { rotulo: 'Abertura', quadro: 0 },
+    { rotulo: 'Troca de segmento', quadro: segmentos.length > 1 ? segmentos[1].inicio_quadro : 0 },
+    { rotulo: 'Marca do outro lado', quadro: Math.min(300, linha.fim_narracao_quadro - 1) },
+    { rotulo: 'Meio da narração', quadro: Math.floor(linha.fim_narracao_quadro / 2) },
+    { rotulo: 'Fim da narração', quadro: linha.fim_narracao_quadro - 1 },
+  ];
+  if (linha.duracao_quadros > linha.fim_narracao_quadro) {
+    candidatos.push({ rotulo: 'Vinheta', quadro: Math.floor((linha.fim_narracao_quadro + linha.duracao_quadros - 1) / 2) });
+  }
+  const vistos = new Set();
+  return candidatos.filter((c) => {
+    if (c.quadro < 0 || c.quadro >= linha.duracao_quadros || vistos.has(c.quadro)) return false;
+    vistos.add(c.quadro);
+    return true;
+  }).sort((a, b) => a.quadro - b.quadro);
+}
