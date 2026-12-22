@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.7';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.8';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -654,41 +654,93 @@ async function compartilharRelatorioPrevia() {
     URL.revokeObjectURL(url);
   }
 }
-// Mecanismo de entrada do pacote. O seletor nativo do iOS é acionado
-// por toque direto, em formas independentes: o rótulo ligado ao campo
-// visível, o próprio campo e botões que criam um campo novo a cada
-// toque, um abrindo o Arquivos restrito a ZIP e outro sem restrição.
-// Campo novo a cada toque evita o estado preso de um campo reutilizado
-// depois de uma folha que abriu branca ou foi cancelada. Todas as
-// formas caem na mesma conferência, com leitura local do ZIP.
-let seletorAberto = false;
+// Mecanismo de entrada do pacote: um único botão com múltiplas
+// capacidades. Atrás dele vivem as formas de acionamento do seletor
+// nativo do iOS, que no aplicativo instalado podem se comportar de
+// jeitos diferentes ao abrir a folha de arquivos:
+//   1. campo novo a cada toque, abrindo o Arquivos restrito a ZIP,
+//      com seleção múltipla;
+//   2. campo novo a cada toque, sem restrição de tipo;
+//   3. campo persistente no documento, sem restrição de tipo;
+//   4. campo novo a cada toque, com filtro único ".zip".
+// Cada toque no botão usa uma forma. Se a folha voltar sem escolha —
+// cancelamento, folha branca ou retorno sem cancelamento declarado —
+// a vigia de retorno avisa e o toque seguinte no mesmo botão usa a
+// forma seguinte, automaticamente. A forma que entregar o pacote fica
+// memorizada neste aparelho e passa a ser a primeira nas próximas
+// vezes. Todas as formas caem na mesma conferência, com leitura local
+// do ZIP, sem envio para servidor.
+const FORMAS_ENTRADA = [
+  { id: 'arquivos-zip', abrir: (tentativa) =>
+      abrirSeletorNovo(tentativa, { accept: '.zip,application/zip', multiple: true }) },
+  { id: 'livre-novo', abrir: (tentativa) =>
+      abrirSeletorNovo(tentativa, { multiple: false }) },
+  { id: 'campo-persistente', abrir: (tentativa) => {
+      const campo = $('arquivo-pacote');
+      campo.value = '';
+      tentativa.campo = campo;
+      campo.click();
+    } },
+  { id: 'zip-unico', abrir: (tentativa) =>
+      abrirSeletorNovo(tentativa, { accept: '.zip', multiple: false }) },
+];
+const CHAVE_FORMA_ENTRADA = 'renderizador-forma-entrada';
+let indiceFormaEntrada = (() => {
+  try {
+    const memorizada = localStorage.getItem(CHAVE_FORMA_ENTRADA);
+    const indice = FORMAS_ENTRADA.findIndex((f) => f.id === memorizada);
+    return indice >= 0 ? indice : 0;
+  } catch { return 0; }
+})();
+let tentativaEntrada = null;
 let carregandoPacote = false;
-function tratarEscolha(arquivos) {
-  seletorAberto = false;
+function avancarFormaEntrada() {
+  indiceFormaEntrada = (indiceFormaEntrada + 1) % FORMAS_ENTRADA.length;
+}
+function memorizarFormaEntrada(forma) {
+  indiceFormaEntrada = FORMAS_ENTRADA.indexOf(forma);
+  try { localStorage.setItem(CHAVE_FORMA_ENTRADA, forma.id); } catch { /* sem memória, a rotação segue */ }
+}
+function tratarEscolha(arquivos, tentativa) {
+  // Escolha, cancelamento ou arquivo inválido provam que a folha
+  // abriu: essa forma fica memorizada como primeira. Só o retorno
+  // sem escolha nem cancelamento, pego pela vigia, avança a forma.
+  if (tentativa) {
+    if (tentativa.resolvida) return;
+    tentativa.resolvida = true;
+    if (tentativaEntrada === tentativa) tentativaEntrada = null;
+  }
   const lista = arquivos ? [...arquivos] : [];
   if (!lista.length) {
-    statusPacote('Nenhum arquivo escolhido. O estado segue como estava: toque em Escolher o pacote ZIP e selecione o pacote em Recentes ou Downloads.');
+    if (tentativa) memorizarFormaEntrada(tentativa.forma);
+    statusPacote('Nenhum arquivo escolhido. Nada se perdeu: toque de novo em Escolher o pacote ZIP e selecione o pacote em Recentes ou Downloads.');
     return;
   }
   const arquivo = lista.find((a) => /\.zip$/i.test(a.name)) || lista[0];
   if (!/\.zip$/i.test(arquivo.name)) {
-    statusPacote(`Arquivo inválido: “${arquivo.name}” não é o pacote ZIP da pauta. Nada foi alterado: escolha o arquivo .zip recebido.`);
+    if (tentativa) memorizarFormaEntrada(tentativa.forma);
+    statusPacote(`Arquivo inválido: “${arquivo.name}” não é o pacote ZIP da pauta. Nada foi alterado: toque de novo em Escolher o pacote ZIP e escolha o arquivo .zip recebido.`);
     return;
   }
+  if (tentativa) memorizarFormaEntrada(tentativa.forma);
   if (carregandoPacote) return;
   carregandoPacote = true;
   Promise.resolve(carregarPacote(arquivo))
     .finally(() => { carregandoPacote = false; });
 }
-function vigiarRetornoDoSeletor() {
+function vigiarRetornoDoSeletor(tentativa) {
   // Se a folha fechar sem escolha e sem cancelamento declarado — o
-  // caso da folha branca no aplicativo instalado — a tela avisa e
-  // aponta a outra forma de escolher, sem travar nem perder estado.
+  // caso da folha branca no aplicativo instalado — a tela avisa e o
+  // botão já fica pronto com a forma seguinte, sem travar nem perder
+  // estado. A vigia é da tentativa: escolha ou cancelamento a
+  // resolvem antes, e retorno tardio de tentativa antiga não avisa.
   const aoVoltar = () => {
     setTimeout(() => {
-      if (!seletorAberto) return;
-      seletorAberto = false;
-      statusPacote('A folha de arquivos fechou sem escolha. Use a outra forma de escolher logo acima: Abrir pelo Arquivos, só ZIP, ou Escolher qualquer arquivo. Nada se perdeu.');
+      if (tentativa.resolvida) return;
+      tentativa.resolvida = true;
+      if (tentativaEntrada === tentativa) tentativaEntrada = null;
+      avancarFormaEntrada();
+      statusPacote('A folha de arquivos fechou sem escolha. Nada se perdeu: toque de novo em Escolher o pacote ZIP — o botão tenta outra forma de abrir os arquivos, automaticamente.');
     }, 700);
   };
   window.addEventListener('focus', aoVoltar, { once: true });
@@ -700,7 +752,9 @@ function vigiarRetornoDoSeletor() {
   };
   document.addEventListener('visibilitychange', aoMudarVisibilidade);
 }
-function abrirSeletorNovo({ accept = null, multiple = false } = {}) {
+function abrirSeletorNovo(tentativa, { accept = null, multiple = false } = {}) {
+  // Campo novo a cada toque evita o estado preso de um campo
+  // reutilizado depois de uma folha que abriu branca ou foi cancelada.
   const campo = document.createElement('input');
   campo.type = 'file';
   if (accept) campo.accept = accept;
@@ -708,29 +762,35 @@ function abrirSeletorNovo({ accept = null, multiple = false } = {}) {
   campo.className = 'seletor-temporario';
   campo.setAttribute('aria-label', 'Escolher arquivo ZIP do pacote');
   const limpar = () => setTimeout(() => campo.remove(), 0);
-  campo.addEventListener('change', () => { tratarEscolha(campo.files); limpar(); });
-  campo.addEventListener('cancel', () => { tratarEscolha(null); limpar(); });
+  campo.addEventListener('change', () => { tratarEscolha(campo.files, tentativa); limpar(); });
+  campo.addEventListener('cancel', () => { tratarEscolha(null, tentativa); limpar(); });
   document.body.appendChild(campo);
-  seletorAberto = true;
-  vigiarRetornoDoSeletor();
-  // Acionamento síncrono dentro do toque: é a interação direta do
-  // editor que autoriza o iOS a apresentar o seletor nativo.
+  tentativa.campo = campo;
   campo.click();
 }
-$('arquivo-pacote').addEventListener('click', () => {
-  seletorAberto = true;
-  vigiarRetornoDoSeletor();
-});
 $('arquivo-pacote').addEventListener('change', (evento) => {
   const arquivos = evento.target.files;
   evento.target.value = '';
-  tratarEscolha(arquivos);
+  tratarEscolha(arquivos, tentativaEntrada);
 });
-$('arquivo-pacote').addEventListener('cancel', () => tratarEscolha(null));
-$('btn-escolher-documentos').addEventListener('click', () =>
-  abrirSeletorNovo({ accept: '.zip,application/zip', multiple: true }));
-$('btn-escolher-livre').addEventListener('click', () =>
-  abrirSeletorNovo({ multiple: false }));
+$('arquivo-pacote').addEventListener('cancel', () => tratarEscolha(null, tentativaEntrada));
+$('btn-escolher-pacote').addEventListener('click', () => {
+  // Toque com uma tentativa ainda aberta (folha que não abriu ou não
+  // voltou): ela é dada como sem escolha e a forma seguinte entra já
+  // neste toque, sem travar o botão.
+  if (tentativaEntrada && !tentativaEntrada.resolvida) {
+    tentativaEntrada.resolvida = true;
+    tentativaEntrada = null;
+    avancarFormaEntrada();
+  }
+  const forma = FORMAS_ENTRADA[indiceFormaEntrada];
+  const tentativa = { forma, resolvida: false, campo: null };
+  tentativaEntrada = tentativa;
+  vigiarRetornoDoSeletor(tentativa);
+  // Acionamento síncrono dentro do toque: é a interação direta do
+  // editor que autoriza o iOS a apresentar o seletor nativo.
+  forma.abrir(tentativa);
+});
 // Rotas alternativas de entrada do pacote, para quando a folha de
 // arquivos do iOS abre branca no aplicativo instalado: colar o ZIP
 // copiado no Arquivos e arrastar o arquivo para a tela. As duas caem

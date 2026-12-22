@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#06132B}body{background:#06132B;color:#FFFFFF}</style>
-<link rel="stylesheet" href="styles.css?v=0.5.7">
+<link rel="stylesheet" href="styles.css?v=0.5.8">
 </head>
 <body>
 <a class="pular" href="#passo1">Pular para adicionar o pacote</a>
@@ -21,7 +21,7 @@
       <span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10 9.2v5.6L15 12z" fill="currentColor" stroke="none"/></svg></span>
       <div>
         <h1>Renderizador Editorial</h1>
-        <p class="versao-cabecalho">Versão <span id="versao-app">0.5.7</span></p>
+        <p class="versao-cabecalho">Versão <span id="versao-app">0.5.8</span></p>
       </div>
       <button id="btn-menu" class="btn-menu" type="button" aria-label="Abrir menu: ajuda, configurações e diagnóstico" aria-haspopup="true" aria-expanded="false" aria-controls="menu-painel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
@@ -57,20 +57,16 @@
     <div class="zona-pacote">
       <span class="icone-zip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span>
       <p class="rotulo-arquivo">Escolher arquivo ZIP</p>
-      <!-- Entrada do pacote por toque direto, em formas independentes
-           de acionamento nativo: o rótulo ligado ao campo, o próprio
-           campo visível e os botões abaixo, que criam um campo novo a
-           cada toque. Se uma forma abrir a folha branca no aplicativo
-           instalado, as outras seguem disponíveis na mesma tela, sem
-           perder o estado. A leitura é local, neste aparelho. -->
-      <label class="botao-arquivo" for="arquivo-pacote">Escolher o pacote ZIP</label>
-      <input id="arquivo-pacote" type="file" aria-label="Escolher arquivo ZIP do pacote">
-      <div class="rotas-entrada">
-        <button id="btn-escolher-documentos" class="secondary" type="button">Abrir pelo Arquivos, só ZIP</button>
-        <button id="btn-escolher-livre" class="secondary discreto" type="button">Escolher qualquer arquivo</button>
-      </div>
+      <!-- Um único botão com múltiplas capacidades: atrás dele vivem
+           as formas de acionamento do seletor nativo. Cada toque usa
+           uma forma; se a folha voltar sem escolha, o toque seguinte
+           no mesmo botão usa a forma seguinte, automaticamente, e a
+           forma que entregar o pacote fica memorizada como primeira.
+           A leitura é local, neste aparelho. -->
+      <button id="btn-escolher-pacote" class="botao-arquivo" type="button">Escolher o pacote ZIP</button>
+      <input id="arquivo-pacote" type="file" tabindex="-1" aria-hidden="true">
     </div>
-    <p class="dica-arquivo">O pacote costuma estar em <strong>Recentes</strong> ou <strong>Downloads</strong> — toque no arquivo <strong>.zip</strong> da pauta. Se uma forma de escolher abrir a folha branca, volte e use a outra forma logo acima; nada se perde. A leitura do ZIP acontece neste aparelho, sem envio para servidor.</p>
+    <p class="dica-arquivo">O pacote costuma estar em <strong>Recentes</strong> ou <strong>Downloads</strong> — toque no arquivo <strong>.zip</strong> da pauta. Se a folha abrir branca ou voltar sem escolha, toque de novo no mesmo botão: ele tenta outra forma de abrir os arquivos, automaticamente, sem perder nada. A leitura do ZIP acontece neste aparelho, sem envio para servidor.</p>
     <p class="dica-arquivo" id="rota-safari" hidden>Se a folha de arquivos abrir branca neste aplicativo instalado, <a id="link-abrir-safari" href="./index.html" target="_blank" rel="noopener">abra o Renderizador no Safari</a> e escolha o pacote por lá; a renderização é a mesma.</p>
     <progress id="progresso-pacote" max="1" value="0" hidden aria-label="Progresso da leitura e conferência do pacote"></progress>
     <p id="status-pacote" role="status" aria-live="polite"></p>
@@ -192,7 +188,7 @@
       <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Estado offline: conferindo…</span></span>
       <button id="btn-buscar-atualizacao" class="secondary">Buscar atualização</button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.5.7. Toque em Buscar atualização para conferir se há uma versão nova.</p>  </section>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.5.8. Toque em Buscar atualização para conferir se há uma versão nova.</p>  </section>
   <section class="card" aria-labelledby="titulo-inicio">
     <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/></svg>Fluxo da peça</p>
     <h2 id="titulo-inicio">Como funciona</h2>
@@ -213,7 +209,7 @@
     <h2 id="titulo-ajuda" tabindex="-1">Ajuda</h2>
     <details>
       <summary>Baixar o pacote e encontrá-lo no aparelho</summary>
-      <p>Baixe o ZIP pelo Drive ou salve o arquivo recebido pelo chat nos seus documentos. No passo 1, toque em <strong>Escolher arquivo ZIP</strong>; o pacote costuma aparecer em <strong>Recentes</strong> ou <strong>Downloads</strong>. A folha de arquivos mostra todos os arquivos; escolha o <strong>.zip</strong> da pauta — outro tipo de arquivo é recusado na hora, com o nome dele na tela. Se a folha abrir branca no aplicativo instalado, copie o ZIP no Arquivos (toque e segure, <strong>Copiar</strong>) e cole na tela inicial do Renderizador, ou abra o endereço no Safari e escolha o pacote por lá.</p>
+      <p>Baixe o ZIP pelo Drive ou salve o arquivo recebido pelo chat nos seus documentos. No passo 1, toque em <strong>Escolher o pacote ZIP</strong>; o pacote costuma aparecer em <strong>Recentes</strong> ou <strong>Downloads</strong>. Escolha o <strong>.zip</strong> da pauta — outro tipo de arquivo é recusado na hora, com o nome dele na tela. Se a folha abrir branca ou voltar sem escolha no aplicativo instalado, toque de novo no mesmo botão: ele alterna sozinho a forma de abrir os arquivos a cada tentativa e memoriza a forma que funcionar. Copiar o ZIP no Arquivos (toque e segure, <strong>Copiar</strong>) e colar na tela inicial do Renderizador também entra, assim como abrir o endereço no Safari e escolher o pacote por lá.</p>
     </details>
     <details>
       <summary>Instalar na tela de início e usar sem internet</summary>
@@ -256,7 +252,7 @@
     <p id="espaco-temporarios" role="status" aria-live="polite">Espaço dos temporários: conferindo…</p>
     <button id="btn-limpar-temporarios" class="secondary">Limpar arquivos temporários</button>
     <p id="status-limpeza" role="status" aria-live="polite"></p>
-    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.5.7</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
+    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.5.8</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
   </section>
   <section class="card" id="cartao-sondagem">
     <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg>Diagnóstico</p>
@@ -333,6 +329,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.5.7"></script>
+<script type="module" src="app.js?v=0.5.8"></script>
 </body>
 </html>
