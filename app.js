@@ -306,16 +306,106 @@ $('btn-teste').addEventListener('click', () => testeCurto().catch((e) => { statu
 $('btn-share-video').addEventListener('click', compartilharVideo);
 $('btn-relatorio').addEventListener('click', compartilharRelatorio);
 
-// Atualização fora de render: a versão nova espera; o editor decide
-// atualizar antes de um trabalho, nunca no meio da renderização.
+// Atualização fora de render: o botão visível busca a versão nova no
+// servidor e, havendo uma, instala e aplica automaticamente. Durante uma
+// renderização, a versão nova espera e entra quando ela terminar.
 let trabalhadorEsperando = null;
+let registroTrabalhador = null;
 let recarregandoPorAtualizacao = false;
+let aplicarAtualizacaoAutomaticamente = false;
+let buscandoAtualizacao = false;
+function renderEmAndamento() {
+  try { return typeof sinalRender !== 'undefined' && !!sinalRender; }
+  catch { return false; }
+}
+function statusAtualizacao(texto) { $('status-atualizacao').textContent = texto; }
+function aplicarAtualizacao() {
+  if (!trabalhadorEsperando) return false;
+  if (renderEmAndamento()) {
+    aplicarAtualizacaoAutomaticamente = true;
+    statusAtualizacao('Há uma versão nova. Ela será instalada e aplicada automaticamente quando esta renderização terminar. Versão atual: ' + VERSAO + '.');
+    $('texto-atualizacao').textContent = 'Há uma versão nova do aplicativo. Ela entra depois que esta renderização terminar.';
+    $('cartao-atualizacao').hidden = false;
+    return true;
+  }
+  statusAtualizacao('Versão nova encontrada. Instalando e aplicando a atualização…');
+  $('texto-atualizacao').textContent = 'Instalando e aplicando a versão nova…';
+  $('cartao-atualizacao').hidden = false;
+  trabalhadorEsperando.postMessage({ tipo: 'ativar-versao-nova' });
+  return true;
+}
 function oferecerAtualizacao() {
   if (!trabalhadorEsperando) return;
-  $('texto-atualizacao').textContent = (typeof sinalRender !== 'undefined' && sinalRender)
+  if (aplicarAtualizacaoAutomaticamente) { aplicarAtualizacao(); return; }
+  statusAtualizacao(renderEmAndamento()
+    ? 'Há uma versão nova. Ela entra depois que esta renderização terminar. Versão atual: ' + VERSAO + '.'
+    : 'Há uma versão nova do aplicativo. Toque em Buscar atualização para instalar e aplicar. Versão atual: ' + VERSAO + '.');
+  $('texto-atualizacao').textContent = renderEmAndamento()
     ? 'Há uma versão nova do aplicativo. Ela entra depois que esta renderização terminar.'
     : 'Há uma versão nova do aplicativo. Atualize antes de começar um trabalho.';
   $('cartao-atualizacao').hidden = false;
+}
+function compararVersoes(a, b) {
+  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+async function buscarAtualizacao() {
+  if (buscandoAtualizacao) return;
+  if (!('serviceWorker' in navigator)) {
+    statusAtualizacao('Este navegador não instala atualizações do aplicativo. Abra no Safari atualizado. Versão atual: ' + VERSAO + '.');
+    return;
+  }
+  if (!navigator.onLine) {
+    statusAtualizacao('Sem internet agora, não dá para buscar atualização. Conecte-se e toque de novo. Versão atual: ' + VERSAO + '.');
+    return;
+  }
+  buscandoAtualizacao = true;
+  aplicarAtualizacaoAutomaticamente = true;
+  $('btn-buscar-atualizacao').disabled = true;
+  statusAtualizacao('Buscando atualização no servidor… Versão atual: ' + VERSAO + '.');
+  try {
+    if (!registroTrabalhador) registroTrabalhador = await navigator.serviceWorker.ready;
+    if (registroTrabalhador.waiting && navigator.serviceWorker.controller) {
+      trabalhadorEsperando = registroTrabalhador.waiting;
+      aplicarAtualizacao();
+      return;
+    }
+    let versaoServidor = null;
+    try {
+      const resposta = await fetch('versao.json?t=' + Date.now(), { cache: 'no-store' });
+      if (resposta.ok) versaoServidor = (await resposta.json()).versao || null;
+    } catch { /* a conferência pelo trabalhador abaixo segue valendo */ }
+    await registroTrabalhador.update();
+    // A instalação da versão nova pode levar alguns segundos depois da busca.
+    const limite = Date.now() + 30000;
+    while (Date.now() < limite) {
+      if (registroTrabalhador.waiting && navigator.serviceWorker.controller) {
+        trabalhadorEsperando = registroTrabalhador.waiting;
+        aplicarAtualizacao();
+        return;
+      }
+      if (!registroTrabalhador.installing) break;
+      statusAtualizacao('Versão nova encontrada. Baixando e instalando… Versão atual: ' + VERSAO + '.');
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    if (trabalhadorEsperando) { aplicarAtualizacao(); return; }
+    aplicarAtualizacaoAutomaticamente = false;
+    if (versaoServidor && compararVersoes(versaoServidor, VERSAO) > 0) {
+      statusAtualizacao('Há uma versão nova (' + versaoServidor + ') no servidor, mas ela ainda não chegou a este aparelho. Toque em Buscar atualização de novo em alguns instantes. Versão atual: ' + VERSAO + '.');
+    } else {
+      statusAtualizacao('Você já está na versão mais recente: ' + VERSAO + '.');
+    }
+  } catch (e) {
+    aplicarAtualizacaoAutomaticamente = false;
+    statusAtualizacao('Não foi possível buscar atualização agora (' + (e.message || e) + '). Confira a internet e toque de novo. Versão atual: ' + VERSAO + '.');
+  } finally {
+    buscandoAtualizacao = false;
+    $('btn-buscar-atualizacao').disabled = false;
+  }
 }
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -324,6 +414,7 @@ if ('serviceWorker' in navigator) {
     location.reload();
   });
   navigator.serviceWorker.register('sw.js').then(async (registro) => {
+    registroTrabalhador = registro;
     registro.update().catch(() => {});
     if (registro.waiting && navigator.serviceWorker.controller) {
       trabalhadorEsperando = registro.waiting; oferecerAtualizacao();
@@ -346,12 +437,10 @@ if ('serviceWorker' in navigator) {
 } else {
   $('offline').textContent = 'Este navegador não guarda o aplicativo para uso sem internet. Abra no Safari atualizado.';
 }
+$('btn-buscar-atualizacao').addEventListener('click', buscarAtualizacao);
 $('btn-atualizar').addEventListener('click', () => {
-  if (typeof sinalRender !== 'undefined' && sinalRender) {
-    $('texto-atualizacao').textContent = 'A renderização está em andamento. A atualização entra quando ela terminar.';
-    return;
-  }
-  if (trabalhadorEsperando) trabalhadorEsperando.postMessage({ tipo: 'ativar-versao-nova' });
+  aplicarAtualizacaoAutomaticamente = true;
+  if (!aplicarAtualizacao()) buscarAtualizacao();
 });
 $('btn-atualizar-depois').addEventListener('click', () => { $('cartao-atualizacao').hidden = true; });
 desenhar();
