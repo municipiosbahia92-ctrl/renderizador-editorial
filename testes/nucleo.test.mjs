@@ -623,6 +623,31 @@ test('calibragem pela curva deste conteúdo antes, renderização completa uma �
     assert.ok(resultado.relatorio.renderizacao.desempenho.calibracaoMs >= 0);
     assert.ok(resultado.relatorio.renderizacao.desempenho.codificacaoMs >= 0);
     assert.ok(resultado.relatorio.renderizacao.desempenho.retomadaMs >= 0);
+    assert.ok(resultado.relatorio.renderizacao.desempenho.ajusteTaxaMs >= 0);
+    // Relatório enriquecido: trechos de 120 quadros com taxa
+    // entregue, cena correspondente e tempo de cada fase, cenas
+    // agregadas e amostras do aparelho nomeando o que o navegador
+    // expõe ou não expõe.
+    const trechos = resultado.relatorio.renderizacao.trechos;
+    assert.equal(trechos.length, Math.ceil(totalQuadros / 120));
+    assert.equal(trechos.reduce((s, trecho) => s + trecho.quadros, 0),
+      totalQuadros);
+    assert.ok(trechos.every((trecho) => trecho.taxaEntregueMbps > 0 &&
+      trecho.cenas.length >= 1 && trecho.temposMs &&
+      trecho.temposMs.desenhoEDecodificacaoMs >= 0 &&
+      trecho.temposMs.codificacaoMs >= 0 &&
+      trecho.quadrosPorSegundo > 0));
+    assert.equal(resultado.relatorio.renderizacao.cenas.length, 1);
+    assert.ok(resultado.relatorio.renderizacao.cenas[0].taxaEntregueMbps >= 10);
+    const aparelho = resultado.relatorio.renderizacao.aparelho;
+    assert.ok(aparelho.amostras.length >= 3);
+    assert.equal(aparelho.amostras[0].momento, 'inicio');
+    assert.equal(aparelho.amostras[aparelho.amostras.length - 1].momento, 'fim');
+    for (const ajuste of resultado.relatorio.renderizacao.taxaVideo.ajustes) {
+      assert.ok(ajuste.decorridoMs >= 0);
+      assert.ok(ajuste.tempoAjusteMs >= 0);
+      assert.ok(ajuste.taxaSolicitadaAnteriorBps > 0);
+    }
     assert.ok(resultado.relatorio.renderizacao.configuracaoVideo
       .taxaSolicitadaBps >= 58000000 &&
       resultado.relatorio.renderizacao.configuracaoVideo
@@ -1274,4 +1299,92 @@ test('camadas estáticas são pré-escaladas uma vez e copiadas 1:1', async () =
     if (anterior === undefined) delete globalThis.OffscreenCanvas;
     else globalThis.OffscreenCanvas = anterior;
   }
+});
+
+import { montarTrechosECenasRelatorio, criarMonitorAparelhoRelatorio }
+  from '../nucleo.js';
+
+test('relatório por trecho e por cena mede taxa, cena e fases', () => {
+  const linha = { camadas: [
+    { id: 'cena-a', tipo: 'segmento-video', arquivo: 'midia/a.mp4',
+      inicio_quadro: 0, fim_quadro: 180 },
+    { id: 'cena-b', tipo: 'fotografia', arquivo: 'midia/b.jpg',
+      inicio_quadro: 180, fim_quadro: 300 },
+    { id: 'vinheta', tipo: 'vinheta', arquivo: 'midia/vinheta.mp4',
+      inicio_quadro: 300, fim_quadro: 360 },
+  ] };
+  const amostrasVideo = Array.from({ length: 360 }, (_, quadro) => ({
+    quadro, chave: quadro % 60 === 0,
+    tamanho: quadro < 180 ? 45000 : quadro < 300 ? 62500 : 12500 }));
+  const fases = { desenhoEDecodificacaoMs: 400, codificacaoMs: 100,
+    esperaFilaVideoMs: 200, esperaEscritaMs: 10, ajusteTaxaMs: 30,
+    retomadaMs: 0 };
+  const { trechos, cenas } = montarTrechosECenasRelatorio({
+    linha, totalQuadros: 360, amostrasVideo,
+    trechosMedidos: [{ inicioQuadro: 0, fimQuadro: 120,
+      quadrosRenderizados: 120, paredeMs: 1000,
+      taxaSolicitadaPonderada: 30000000 * 120,
+      taxaSolicitadaInicioBps: 30000000, taxaSolicitadaFimBps: 30000000,
+      fases }],
+    cenasMedidas: [{ indice: 0, quadrosRenderizados: 180, paredeMs: 1500,
+      taxaSolicitadaPonderada: 30000000 * 180, fases }] });
+  assert.equal(trechos.length, 3);
+  assert.equal(trechos[0].taxaEntregueMbps, 10.8);
+  // Trecho do meio atravessa a troca de cena: metade fácil, metade
+  // movimentada, com as duas cenas nomeadas e os quadros de cada uma.
+  assert.deepEqual(trechos[1].cenas.map((c) => [c.id, c.quadrosSobrepostos]),
+    [['cena-a', 60], ['cena-b', 60]]);
+  assert.equal(trechos[1].taxaEntregueMbps, 12.9);
+  assert.deepEqual(trechos[2].cenas.map((c) => c.id), ['cena-b', 'vinheta']);
+  assert.equal(trechos[0].temposMs.desenhoEDecodificacaoMs, 400);
+  assert.equal(trechos[0].temposMs.ajusteTaxaMs, 30);
+  assert.equal(trechos[0].temposMs.outroMs, 260);
+  assert.equal(trechos[0].quadrosPorSegundo, 120);
+  assert.equal(trechos[1].temposMs, null);
+  assert.deepEqual(cenas.map((c) => c.taxaEntregueMbps), [10.8, 15, 3]);
+  assert.equal(cenas[0].temposMs.codificacaoMs, 100);
+  assert.equal(cenas[1].arquivo, 'midia/b.jpg');
+});
+
+test('monitor do aparelho registra térmico e memória quando expostos', async () => {
+  let callbackPressao = null;
+  class PressureObserverFalso {
+    constructor(callback) { callbackPressao = callback; }
+    async observe() {
+      callbackPressao([{ state: 'serious', source: 'cpu', time: 1234 }]);
+    }
+    disconnect() {}
+  }
+  const ambiente = {
+    PressureObserver: PressureObserverFalso,
+    navigator: { hardwareConcurrency: 8, deviceMemory: 8,
+      getBattery: async () => ({ level: 0.5, charging: true }),
+      storage: { estimate: async () => ({ usage: 1000, quota: 2000 }) } },
+    performance: { memory: { usedJSHeapSize: 111, totalJSHeapSize: 222,
+        jsHeapSizeLimit: 333 },
+      measureUserAgentSpecificMemory: async () => ({ bytes: 444 }) },
+  };
+  const monitor = criarMonitorAparelhoRelatorio(ambiente);
+  monitor.amostrar('inicio', 0, 0);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const resumo = await monitor.finalizar(120, 1000);
+  assert.equal(resumo.termicoExposto, true);
+  assert.deepEqual(resumo.estadosTermicosObservados, ['serious']);
+  assert.equal(resumo.memoriaExposta, true);
+  assert.equal(resumo.maiorHeapUsadoBytes, 111);
+  assert.equal(resumo.nucleosLogicos, 8);
+  const fim = resumo.amostras[resumo.amostras.length - 1];
+  assert.equal(fim.momento, 'fim');
+  assert.equal(fim.memoria.memoriaPaginaBytes, 444);
+  assert.equal(fim.armazenamento.cotaBytes, 2000);
+  assert.equal(fim.bateria.nivel, 0.5);
+  // Sem nenhuma API exposta, a ausência é nomeada, não silenciosa.
+  const vazio = criarMonitorAparelhoRelatorio({ navigator: {}, performance: {} });
+  vazio.amostrar('inicio', 0, 0);
+  const resumoVazio = vazio.encerrar();
+  assert.equal(resumoVazio.termicoExposto, false);
+  assert.equal(resumoVazio.amostras[0].termico.motivo,
+    'nao-exposto-pelo-navegador');
+  assert.equal(resumoVazio.amostras[0].memoria.motivo,
+    'nao-exposto-pelo-navegador');
 });

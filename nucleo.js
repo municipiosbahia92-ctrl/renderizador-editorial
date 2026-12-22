@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.7.2';
+export const VERSAO_APLICATIVO = '0.7.3';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -3232,6 +3232,309 @@ export async function abrirPacoteGuardado() {
   } catch (_) { return null; }
 }
 
+// Relatório enriquecido por trecho e por cena: os trechos têm o
+// mesmo tamanho do controle de orçamento (120 quadros, 4 segundos),
+// para a taxa entregue, as cenas sobrepostas e o tempo de cada fase
+// serem lidos junto com os ajustes que aquele trecho provocou. As
+// cenas são os segmentos da área superior e a vinheta da linha do
+// tempo; sem camadas declaradas, a peça inteira é uma cena só. Os
+// bytes vêm das amostras codificadas, pelo quadro de apresentação,
+// então a taxa de cada trecho e de cada cena é a entregue de fato,
+// não estimativa da fila. Numa retomada, trechos e cenas anteriores
+// ao quadro guardado mantêm bytes e taxa das amostras guardadas e
+// nomeiam a sessão anterior nos tempos, que não foram medidos nesta.
+export const QUADROS_POR_TRECHO_RELATORIO = QUADROS_POR_AJUSTE_TAXA_VIDEO;
+const FASES_TRECHO_RELATORIO = ['desenhoEDecodificacaoMs', 'codificacaoMs',
+  'esperaFilaVideoMs', 'esperaEscritaMs', 'ajusteTaxaMs', 'retomadaMs'];
+function fasesRelatorioZeradas() {
+  return Object.fromEntries(FASES_TRECHO_RELATORIO.map((fase) => [fase, 0]));
+}
+function fasesRelatorioArredondadas(fases, paredeMs) {
+  if (!fases) return null;
+  const tempos = {};
+  let soma = 0;
+  for (const fase of FASES_TRECHO_RELATORIO) {
+    tempos[fase] = Math.round(fases[fase] || 0);
+    soma += tempos[fase];
+  }
+  // O restante do relógio do trecho é progresso, prévia e o laço em
+  // si: nomeado como outro, para as fases somarem o trecho inteiro.
+  tempos.outroMs = Math.max(0, Math.round((paredeMs || 0) - soma));
+  return tempos;
+}
+export function cenasRelatorio(linha, totalQuadros) {
+  const camadas = linha && Array.isArray(linha.camadas) ? linha.camadas : [];
+  const cenas = camadas
+    .filter((camada) => TIPOS_AREA_SUPERIOR.includes(camada.tipo) ||
+      camada.tipo === 'vinheta')
+    .filter((camada) => inteiro(camada.inicio_quadro) &&
+      inteiro(camada.fim_quadro) && camada.inicio_quadro < camada.fim_quadro)
+    .sort((a, b) => a.inicio_quadro - b.inicio_quadro)
+    .map((camada) => ({ id: camada.id || null, tipo: camada.tipo,
+      arquivo: camada.arquivo || null,
+      inicioQuadro: Math.max(0, camada.inicio_quadro),
+      fimQuadro: Math.min(totalQuadros, camada.fim_quadro) }))
+    .filter((cena) => cena.inicioQuadro < cena.fimQuadro);
+  if (!cenas.length) {
+    return [{ indice: 0, id: 'peca-inteira', tipo: 'peca', arquivo: null,
+      inicioQuadro: 0, fimQuadro: totalQuadros }];
+  }
+  // Qualquer buraco entre cenas vira cena nomeada, para todo quadro
+  // da peça pertencer a exatamente uma cena no relatório.
+  const completas = [];
+  let cursor = 0;
+  for (const cena of cenas) {
+    if (cena.inicioQuadro > cursor) {
+      completas.push({ id: 'trecho-sem-cena-superior', tipo: 'sem-cena',
+        arquivo: null, inicioQuadro: cursor, fimQuadro: cena.inicioQuadro });
+    }
+    if (cena.fimQuadro > cursor) {
+      completas.push({ ...cena,
+        inicioQuadro: Math.max(cursor, cena.inicioQuadro) });
+      cursor = cena.fimQuadro;
+    }
+  }
+  if (cursor < totalQuadros) {
+    completas.push({ id: 'trecho-sem-cena-superior', tipo: 'sem-cena',
+      arquivo: null, inicioQuadro: cursor, fimQuadro: totalQuadros });
+  }
+  return completas.map((cena, indice) => ({ indice, ...cena }));
+}
+export function montarTrechosECenasRelatorio({ linha = null, totalQuadros,
+    quadroInicial = 0, amostrasVideo = [], trechosMedidos = [],
+    cenasMedidas = [] } = {}) {
+  const cenasBase = cenasRelatorio(linha, totalQuadros);
+  const bytesPorQuadro = new Map();
+  for (const amostra of amostrasVideo) {
+    if (!inteiro(amostra.quadro)) continue;
+    const atual = bytesPorQuadro.get(amostra.quadro) || { bytes: 0, chaves: 0 };
+    atual.bytes += amostra.tamanho || 0;
+    if (amostra.chave) atual.chaves++;
+    bytesPorQuadro.set(amostra.quadro, atual);
+  }
+  const somarQuadros = (inicio, fim) => {
+    let bytes = 0; let quadrosChave = 0; let quadrosComAmostra = 0;
+    for (let quadro = inicio; quadro < fim; quadro++) {
+      const amostra = bytesPorQuadro.get(quadro);
+      if (!amostra) continue;
+      bytes += amostra.bytes; quadrosChave += amostra.chaves;
+      quadrosComAmostra++;
+    }
+    return { bytes, quadrosChave, quadrosComAmostra };
+  };
+  const taxaMbps = (bytes, quadros) => quadros > 0
+    ? Number((bytes * 8 / (quadros / QUADROS_POR_SEGUNDO) / 1000000)
+      .toFixed(3)) : null;
+  const medidoPorInicio = new Map(trechosMedidos.map((t) => [t.inicioQuadro, t]));
+  const trechos = [];
+  for (let inicio = 0; inicio < totalQuadros;
+      inicio += QUADROS_POR_TRECHO_RELATORIO) {
+    const fim = Math.min(totalQuadros, inicio + QUADROS_POR_TRECHO_RELATORIO);
+    const medido = medidoPorInicio.get(inicio) || null;
+    const soma = somarQuadros(inicio, fim);
+    trechos.push({
+      indice: trechos.length, inicioQuadro: inicio, fimQuadro: fim,
+      inicioSegundos: Number((inicio / QUADROS_POR_SEGUNDO).toFixed(3)),
+      fimSegundos: Number((fim / QUADROS_POR_SEGUNDO).toFixed(3)),
+      quadros: fim - inicio, bytesVideo: soma.bytes,
+      quadrosComAmostra: soma.quadrosComAmostra,
+      quadrosChave: soma.quadrosChave,
+      taxaEntregueMbps: taxaMbps(soma.bytes, fim - inicio),
+      taxaSolicitadaInicioBps: medido
+        ? medido.taxaSolicitadaInicioBps : null,
+      taxaSolicitadaMediaBps: medido && medido.quadrosRenderizados > 0
+        ? Math.round(medido.taxaSolicitadaPonderada /
+          medido.quadrosRenderizados) : null,
+      taxaSolicitadaFimBps: medido ? medido.taxaSolicitadaFimBps : null,
+      cenas: cenasBase
+        .filter((cena) => cena.inicioQuadro < fim && cena.fimQuadro > inicio)
+        .map((cena) => ({ indice: cena.indice, id: cena.id,
+          tipo: cena.tipo, arquivo: cena.arquivo,
+          cenaInicioQuadro: cena.inicioQuadro, cenaFimQuadro: cena.fimQuadro,
+          quadrosSobrepostos: Math.min(fim, cena.fimQuadro) -
+            Math.max(inicio, cena.inicioQuadro) })),
+      sessao: medido ? 'nesta-renderizacao'
+        : (fim <= quadroInicial ? 'sessao-anterior-retomada' : 'sem-medicao'),
+      paredeMs: medido ? Math.round(medido.paredeMs) : null,
+      quadrosPorSegundo: medido && medido.paredeMs > 0
+        ? Number((medido.quadrosRenderizados / (medido.paredeMs / 1000))
+          .toFixed(2)) : null,
+      temposMs: medido
+        ? fasesRelatorioArredondadas(medido.fases, medido.paredeMs) : null,
+    });
+  }
+  const cenas = cenasBase.map((cena) => {
+    const medida = cenasMedidas[cena.indice] || null;
+    const soma = somarQuadros(cena.inicioQuadro, cena.fimQuadro);
+    const quadros = cena.fimQuadro - cena.inicioQuadro;
+    return {
+      indice: cena.indice, id: cena.id, tipo: cena.tipo,
+      arquivo: cena.arquivo, inicioQuadro: cena.inicioQuadro,
+      fimQuadro: cena.fimQuadro,
+      inicioSegundos: Number((cena.inicioQuadro / QUADROS_POR_SEGUNDO)
+        .toFixed(3)),
+      fimSegundos: Number((cena.fimQuadro / QUADROS_POR_SEGUNDO).toFixed(3)),
+      quadros, bytesVideo: soma.bytes,
+      quadrosComAmostra: soma.quadrosComAmostra,
+      quadrosChave: soma.quadrosChave,
+      taxaEntregueMbps: taxaMbps(soma.bytes, quadros),
+      quadrosRenderizadosNestaSessao: medida
+        ? medida.quadrosRenderizados : 0,
+      taxaSolicitadaMediaBps: medida && medida.quadrosRenderizados > 0
+        ? Math.round(medida.taxaSolicitadaPonderada /
+          medida.quadrosRenderizados) : null,
+      paredeMs: medida && medida.quadrosRenderizados > 0
+        ? Math.round(medida.paredeMs) : null,
+      quadrosPorSegundo: medida && medida.paredeMs > 0
+        ? Number((medida.quadrosRenderizados / (medida.paredeMs / 1000))
+          .toFixed(2)) : null,
+      temposMs: medida && medida.quadrosRenderizados > 0
+        ? fasesRelatorioArredondadas(medida.fases, medida.paredeMs) : null,
+    };
+  });
+  return { trechos, cenas };
+}
+
+// Aparelho durante a renderização, só com o que o navegador expõe:
+// memória do heap e memória do aparelho quando declaradas, pressão
+// de CPU/estado térmico quando o navegador oferece observador ou
+// propriedade, bateria quando exposta e estimativa de armazenamento
+// no fecho. No Safari do iPhone a maior parte disso não é exposta a
+// aplicativo web; o relatório nomeia a ausência como não exposto
+// pelo navegador, para a análise saber que o dado não existe na
+// plataforma, em vez de parecer medição esquecida. Amostrar é
+// leitura síncrona barata a cada trecho; nada aqui entra no caminho
+// de desenho ou codificação.
+export function criarMonitorAparelhoRelatorio(ambiente = globalThis) {
+  const navegador = (ambiente && ambiente.navigator) || {};
+  const desempenhoNav = (ambiente && ambiente.performance) || {};
+  const amostras = [];
+  let pressaoCpu = null;
+  let observadorPressao = null;
+  let bateria = null;
+  try {
+    if (typeof ambiente.PressureObserver === 'function') {
+      observadorPressao = new ambiente.PressureObserver((registros) => {
+        const ultimo = registros && registros[registros.length - 1];
+        if (ultimo) {
+          pressaoCpu = { estado: ultimo.state || null,
+            fonte: ultimo.source || 'cpu',
+            tempoMs: Number.isFinite(ultimo.time)
+              ? Math.round(ultimo.time) : null };
+        }
+      });
+      const promessa = observadorPressao.observe('cpu');
+      if (promessa && promessa.catch) promessa.catch(() => {});
+    }
+  } catch (_) { observadorPressao = null; }
+  try {
+    if (typeof navegador.getBattery === 'function') {
+      const promessa = navegador.getBattery();
+      if (promessa && promessa.then) {
+        promessa.then((valor) => { bateria = valor; }).catch(() => {});
+      }
+    }
+  } catch (_) { /* bateria não exposta */ }
+  const estadoTermico = () => {
+    if (pressaoCpu) return { exposto: true, via: 'pressao-cpu', ...pressaoCpu };
+    const direto = navegador.thermalState || navegador.cpuThermalState ||
+      (navegador.thermal && navegador.thermal.state) || null;
+    if (direto) return { exposto: true, via: 'propriedade-do-navegador',
+      estado: String(direto) };
+    if (observadorPressao) {
+      return { exposto: true, via: 'pressao-cpu', estado: null,
+        aguardandoPrimeiroRegistro: true };
+    }
+    return { exposto: false, estado: null,
+      motivo: 'nao-exposto-pelo-navegador' };
+  };
+  const memoria = () => {
+    const heap = desempenhoNav.memory || null;
+    const resultado = {
+      memoriaAparelhoGb: Number.isFinite(navegador.deviceMemory)
+        ? navegador.deviceMemory : null,
+      heapUsadoBytes: heap && Number.isFinite(heap.usedJSHeapSize)
+        ? heap.usedJSHeapSize : null,
+      heapTotalBytes: heap && Number.isFinite(heap.totalJSHeapSize)
+        ? heap.totalJSHeapSize : null,
+      heapLimiteBytes: heap && Number.isFinite(heap.jsHeapSizeLimit)
+        ? heap.jsHeapSizeLimit : null,
+    };
+    resultado.exposto = resultado.memoriaAparelhoGb !== null ||
+      resultado.heapUsadoBytes !== null;
+    if (!resultado.exposto) resultado.motivo = 'nao-exposto-pelo-navegador';
+    return resultado;
+  };
+  const amostrar = (momento, quadro, decorridoMs) => {
+    const amostra = { momento, quadro,
+      decorridoMs: Math.round(decorridoMs || 0),
+      termico: estadoTermico(), memoria: memoria(),
+      bateria: bateria ? { nivel: Number.isFinite(bateria.level)
+          ? Number(bateria.level.toFixed(3)) : null,
+        carregando: typeof bateria.charging === 'boolean'
+          ? bateria.charging : null }
+        : { exposto: false, motivo: 'nao-exposto-pelo-navegador' } };
+    amostras.push(amostra);
+    return amostra;
+  };
+  const resumo = () => {
+    const heaps = amostras.map((a) => a.memoria.heapUsadoBytes)
+      .filter((valor) => Number.isFinite(valor));
+    const estados = [...new Set(amostras.map((a) => a.termico.estado)
+      .filter(Boolean))];
+    return {
+      nucleosLogicos: Number.isFinite(navegador.hardwareConcurrency)
+        ? navegador.hardwareConcurrency : null,
+      memoriaAparelhoGb: Number.isFinite(navegador.deviceMemory)
+        ? navegador.deviceMemory : null,
+      termicoExposto: amostras.some((a) => a.termico.exposto),
+      estadosTermicosObservados: estados,
+      memoriaExposta: amostras.some((a) => a.memoria.exposto),
+      maiorHeapUsadoBytes: heaps.length ? Math.max(...heaps) : null,
+      amostras,
+    };
+  };
+  const encerrar = () => {
+    try { if (observadorPressao) observadorPressao.disconnect(); }
+    catch (_) { /* já encerrado */ }
+    observadorPressao = null;
+    return resumo();
+  };
+  const finalizar = async (quadro, decorridoMs) => {
+    const amostra = amostrar('fim', quadro, decorridoMs);
+    // Medidas assíncronas só no fecho, fora do tempo de
+    // renderização já registrado, e só quando o navegador expõe.
+    try {
+      if (typeof desempenhoNav.measureUserAgentSpecificMemory === 'function') {
+        const medida = await Promise.race([
+          desempenhoNav.measureUserAgentSpecificMemory(),
+          esperarMs(1000).then(() => null)]);
+        if (medida && Number.isFinite(medida.bytes)) {
+          amostra.memoria.memoriaPaginaBytes = medida.bytes;
+          amostra.memoria.exposto = true;
+          delete amostra.memoria.motivo;
+        }
+      }
+    } catch (_) { /* memória detalhada não exposta */ }
+    try {
+      if (navegador.storage && navegador.storage.estimate) {
+        const estimativa = await Promise.race([
+          navegador.storage.estimate(),
+          esperarMs(1000).then(() => null)]);
+        if (estimativa) {
+          amostra.armazenamento = {
+            usoBytes: Number.isFinite(estimativa.usage)
+              ? estimativa.usage : null,
+            cotaBytes: Number.isFinite(estimativa.quota)
+              ? estimativa.quota : null };
+        }
+      }
+    } catch (_) { /* estimativa não exposta */ }
+    return encerrar();
+  };
+  return { amostrar, finalizar, encerrar };
+}
+
 // Renderização da peça do pacote, começando ao tocar: primeiro a
 // pré-renderização de calibragem mede a curva de resposta deste
 // conteúdo em resolução cheia, com progresso próprio; depois a
@@ -3292,9 +3595,24 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   // Medidas por fase para o relatório: onde o tempo da renderização
   // foi gasto neste aparelho, sem custo por quadro além de relógio.
   const desempenho = { calibracaoMs: 0, desenhoEDecodificacaoMs: 0,
-    codificacaoMs: 0, retomadaMs: 0,
+    codificacaoMs: 0, retomadaMs: 0, ajusteTaxaMs: 0,
     alimentacaoAudioMs: 0, esperaFilaVideoMs: 0, esperaEscritaMs: 0,
     pontosRetomada: 0, montagemArquivoMs: 0 };
+  // Medidas por trecho e por cena para o relatório enriquecido e
+  // amostras do aparelho a cada trecho, sem custo no caminho quente
+  // além de somas por quadro com os relógios já lidos para as fases.
+  const monitorAparelho = criarMonitorAparelhoRelatorio();
+  monitorAparelho.amostrar('inicio', quadroInicial, 0);
+  const cenasBaseRelatorio = cenasRelatorio(pacote.linha, totalQuadros);
+  const cenasMedidasRelatorio = cenasBaseRelatorio.map((cena) => ({
+    indice: cena.indice, id: cena.id, quadrosRenderizados: 0,
+    paredeMs: 0, taxaSolicitadaPonderada: 0,
+    fases: fasesRelatorioZeradas() }));
+  const trechosMedidosRelatorio = [];
+  let trechoMedidoAtual = null;
+  let indiceCenaRelatorio = Math.max(0, cenasBaseRelatorio.findIndex(
+    (cena) => quadroInicial >= cena.inicioQuadro &&
+      quadroInicial < cena.fimQuadro));
   // Progresso honesto desde o início: zero enquanto prepara o
   // essencial e, daí em diante, a fração de quadros já renderizados.
   // Retomando, o progresso nasce no quadro guardado.
@@ -3343,6 +3661,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       if (calibracaoTaxaVideo && !calibracaoTaxaVideo.falha) {
         calibracaoTaxaVideo.tempoMs = desempenho.calibracaoMs;
       }
+      monitorAparelho.amostrar('apos-calibragem', quadroInicial,
+        performance.now() - inicio);
     }
   }
   const expoenteResposta = calibracaoTaxaVideo &&
@@ -3529,6 +3849,9 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   const ajustarTaxaVideo = async (proximoQuadro,
       taxaEsperadaRestanteMbps = null, projecaoMbps = null,
       decisao = null) => {
+    const inicioAjuste = performance.now();
+    const taxaSolicitadaAnteriorBps = taxaVideoSolicitada;
+    const quadroAjusteAnterior = quadroUltimoAjusteReal;
     await codificadorVideo.flush();
     if (erroCodificacao) throw erroCodificacao;
     const bytesFeitos = montador.video.amostras
@@ -3573,7 +3896,14 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     taxaVideoSolicitada = novaTaxa;
     forcarQuadroChave = true;
     ajustesTaxaVideo.push({ quadro: proximoQuadro,
+      decorridoMs: Math.round(performance.now() - inicio),
+      tempoAjusteMs: Math.round(performance.now() - inicioAjuste),
+      quadrosDesdeAjusteAnterior: quadroAjusteAnterior === null
+        ? null : proximoQuadro - quadroAjusteAnterior,
+      taxaSolicitadaAnteriorBps,
       taxaSolicitadaBps: novaTaxa,
+      direcao: novaTaxa > taxaSolicitadaAnteriorBps ? 'subiu' : 'desceu',
+      bytesTrecho,
       taxaEntregueTrechoMbps: Number((bytesTrecho * 8 /
         (quadrosTrecho / QUADROS_POR_SEGUNDO) / 1000000).toFixed(3)),
       ...(Number.isFinite(projecaoMbps)
@@ -3686,6 +4016,16 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     }
   };
 
+  const anexarTrechosECenasRelatorio = () => {
+    const { trechos, cenas } = montarTrechosECenasRelatorio({
+      linha: pacote.linha, totalQuadros, quadroInicial,
+      amostrasVideo: montador.video.amostras,
+      trechosMedidos: trechosMedidosRelatorio,
+      cenasMedidas: cenasMedidasRelatorio });
+    relatorio.renderizacao.trechos = trechos;
+    relatorio.renderizacao.cenas = cenas;
+  };
+
   let handleFinal = null;
   let escritaFinal = null;
   try {
@@ -3696,9 +4036,40 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     for (let quadro = quadroInicial; quadro < totalQuadros; quadro++) {
       if (sinal.cancelado) throw new ErroCancelamento();
       if (erroCodificacao) throw erroCodificacao;
+      const inicioQuadroParede = performance.now();
+      while (indiceCenaRelatorio < cenasBaseRelatorio.length - 1 &&
+          quadro >= cenasBaseRelatorio[indiceCenaRelatorio].fimQuadro) {
+        indiceCenaRelatorio++;
+      }
+      if (!trechoMedidoAtual || quadro >= trechoMedidoAtual.fimQuadro) {
+        const inicioTrecho = Math.floor(quadro /
+          QUADROS_POR_TRECHO_RELATORIO) * QUADROS_POR_TRECHO_RELATORIO;
+        trechoMedidoAtual = { inicioQuadro: inicioTrecho,
+          fimQuadro: Math.min(totalQuadros,
+            inicioTrecho + QUADROS_POR_TRECHO_RELATORIO),
+          quadrosRenderizados: 0, paredeMs: 0,
+          taxaSolicitadaPonderada: 0, taxaSolicitadaInicioBps: null,
+          taxaSolicitadaFimBps: null, fases: fasesRelatorioZeradas() };
+        trechosMedidosRelatorio.push(trechoMedidoAtual);
+      }
+      const cenaMedidaAtual = cenasMedidasRelatorio[indiceCenaRelatorio];
+      for (const medido of [trechoMedidoAtual, cenaMedidaAtual]) {
+        medido.quadrosRenderizados++;
+        medido.taxaSolicitadaPonderada += taxaVideoSolicitada;
+      }
+      if (trechoMedidoAtual.taxaSolicitadaInicioBps === null) {
+        trechoMedidoAtual.taxaSolicitadaInicioBps = taxaVideoSolicitada;
+      }
+      trechoMedidoAtual.taxaSolicitadaFimBps = taxaVideoSolicitada;
+      const registrarFaseRelatorio = (fase, ms) => {
+        trechoMedidoAtual.fases[fase] += ms;
+        cenaMedidaAtual.fases[fase] += ms;
+      };
       const inicioDesenho = performance.now();
       await renderizador.desenhar(ctx, quadro);
-      desempenho.desenhoEDecodificacaoMs += performance.now() - inicioDesenho;
+      const msDesenho = performance.now() - inicioDesenho;
+      desempenho.desenhoEDecodificacaoMs += msDesenho;
+      registrarFaseRelatorio('desenhoEDecodificacaoMs', msDesenho);
       if (opcoes.aoQuadro && (quadro % 30 === 0 || quadro === totalQuadros - 1)) {
         opcoes.aoQuadro(canvas, quadro);
       }
@@ -3723,7 +4094,9 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       } finally {
         quadroVideo.close();
       }
-      desempenho.codificacaoMs += performance.now() - inicioCodificacao;
+      const msCodificacao = performance.now() - inicioCodificacao;
+      desempenho.codificacaoMs += msCodificacao;
+      registrarFaseRelatorio('codificacaoMs', msCodificacao);
       const inicioEsperaFila = performance.now();
       // Fila mais profunda: o desenho dos próximos quadros anda
       // enquanto o codificador de hardware trabalha nos
@@ -3731,11 +4104,15 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       // quatro quadros. O contrafluxo continua: fila cheia espera
       // o evento de saída, com a sondagem curta de reserva.
       await aguardarFila(codificadorVideo, 8, sinal);
-      desempenho.esperaFilaVideoMs += performance.now() - inicioEsperaFila;
+      const msEsperaFila = performance.now() - inicioEsperaFila;
+      desempenho.esperaFilaVideoMs += msEsperaFila;
+      registrarFaseRelatorio('esperaFilaVideoMs', msEsperaFila);
       if (montador.bytesPendentes + montador.blocoBytes > 8 * 1024 * 1024) {
         const inicioEsperaEscrita = performance.now();
         await montador.aguardarLimite(8 * 1024 * 1024, sinal);
-        desempenho.esperaEscritaMs += performance.now() - inicioEsperaEscrita;
+        const msEsperaEscrita = performance.now() - inicioEsperaEscrita;
+        desempenho.esperaEscritaMs += msEsperaEscrita;
+        registrarFaseRelatorio('esperaEscritaMs', msEsperaEscrita);
       }
       if (quadro % 5 === 0 || quadro === totalQuadros - 1) {
         progresso('renderizando', quadro + 1,
@@ -3799,14 +4176,29 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
               ? Infinity : quadro + 1 - quadroUltimoAjusteReal,
             direcaoUltimoAjuste: direcaoUltimoAjusteTaxa });
           if (decisao.ajustar) {
+            const inicioAjusteTrecho = performance.now();
             await ajustarTaxaVideo(quadro + 1,
               projecao.taxaEsperadaRestanteMbps, projecaoMbps, decisao);
+            const msAjuste = performance.now() - inicioAjusteTrecho;
+            desempenho.ajusteTaxaMs += msAjuste;
+            registrarFaseRelatorio('ajusteTaxaMs', msAjuste);
           }
         }
       }
       if ((quadro + 1) % QUADROS_POR_PONTO_RETOMADA === 0 &&
           quadro + 1 < totalQuadros) {
+        const inicioRetomadaTrecho = performance.now();
         await guardarPontoRetomada(quadro + 1);
+        registrarFaseRelatorio('retomadaMs',
+          performance.now() - inicioRetomadaTrecho);
+      }
+      const msQuadroParede = performance.now() - inicioQuadroParede;
+      trechoMedidoAtual.paredeMs += msQuadroParede;
+      cenaMedidaAtual.paredeMs += msQuadroParede;
+      if ((quadro + 1) % QUADROS_POR_TRECHO_RELATORIO === 0 ||
+          quadro === totalQuadros - 1) {
+        monitorAparelho.amostrar('trecho', quadro + 1,
+          performance.now() - inicio);
       }
     }
     // Vídeo inteiro codificado e guardado antes do áudio: parar
@@ -3878,6 +4270,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       desenhoEDecodificacaoMs: Math.round(desempenho.desenhoEDecodificacaoMs),
       codificacaoMs: Math.round(desempenho.codificacaoMs),
       retomadaMs: Math.round(desempenho.retomadaMs),
+      ajusteTaxaMs: Math.round(desempenho.ajusteTaxaMs),
       alimentacaoAudioMs: Math.round(desempenho.alimentacaoAudioMs),
       esperaFilaVideoMs: Math.round(desempenho.esperaFilaVideoMs),
       esperaEscritaMs: Math.round(desempenho.esperaEscritaMs),
@@ -3886,6 +4279,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       escritasArquivo: montagem.escritas,
       bytesPendentesEscritaMaximo: montagem.bytesPendentesMaximo };
     relatorio.arquivo = { nome: nomeArquivo, bytes: montagem.bytesArquivo };
+    anexarTrechosECenasRelatorio();
 
     progresso('conferindo', totalQuadros, 0.99);
     const arquivo = await handleFinal.getFile();
@@ -3899,6 +4293,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     // salvar em Fotos ou renderizar de novo pela rota nomeada.
     relatorio.defeitos = conferencia.defeitos;
     relatorio.conferenciaAprovada = conferencia.defeitos.length === 0;
+    relatorio.renderizacao.aparelho = await monitorAparelho.finalizar(
+      totalQuadros, relatorio.renderizacao.tempoMs);
     // Peça entregue: o ponto guardado cumpriu o papel e sai, com
     // as partes, para não pesar no contêiner do aplicativo.
     await descartarRetomada();
@@ -3907,6 +4303,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   } catch (erro) {
     try { codificadorVideo.close(); } catch (_) { /* já fechado */ }
     try { codificadorAudio.close(); } catch (_) { /* já fechado */ }
+    monitorAparelho.encerrar();
     if (parteAtual) {
       try { await parteAtual.escrita.abort(); } catch (_) { /* já encerrada */ }
       parteAtual = null;
@@ -3935,6 +4332,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
             amostrasAac: 0, taxaKbps: 0, primingAmostras: 0 } };
         relatorio.arquivo = { nome: nomeArquivo,
           bytes: montagemFinal ? montagemFinal.bytesArquivo : arquivo.size };
+        anexarTrechosECenasRelatorio();
+        relatorio.renderizacao.aparelho = monitorAparelho.encerrar();
         await descartarRetomada();
         progresso('concluido', totalQuadros, 1);
         return { arquivo, nomeArquivo, relatorio, defeitos: erro.defeitos };
