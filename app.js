@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip } from './nucleo.js?v=0.6.6';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.6.7';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -251,6 +251,37 @@ function enfileirarDesenho(quadro, rotulo = '') {
   });
   return filaDesenho;
 }
+// Ponto de retomada guardado no aparelho: ao reabrir, ao adicionar
+// o mesmo pacote ou ao parar com defeito nomeado, a tela oferece
+// Retomar do quadro guardado, sem recodificar o que já foi feito.
+let estadoRetomadaAtual = null;
+function mostrarRetomada(estado) {
+  estadoRetomadaAtual = estado;
+  const cartao = $('cartao-retomada');
+  if (!cartao) return;
+  if (!estado) { cartao.hidden = true; return; }
+  const pct = estado.totalQuadros
+    ? Math.floor(100 * estado.proximoQuadro / estado.totalQuadros) : 0;
+  const mesmoPacote = pacoteAtual &&
+    pacoteAtual.manifesto.hash_pacote === estado.hashPacote;
+  $('texto-retomada').textContent = mesmoPacote
+    ? `${estado.manchete || 'Pauta'} · parou no quadro ` +
+      `${estado.proximoQuadro.toLocaleString('pt-BR')} de ` +
+      `${estado.totalQuadros.toLocaleString('pt-BR')} (${pct}%). ` +
+      'O progresso está guardado neste aparelho.'
+    : `${estado.manchete || 'Pauta'} · parou no quadro ` +
+      `${estado.proximoQuadro.toLocaleString('pt-BR')} de ` +
+      `${estado.totalQuadros.toLocaleString('pt-BR')} (${pct}%). ` +
+      'Adicione o pacote desta pauta para retomar.';
+  $('btn-retomar-render').hidden = !mesmoPacote;
+  cartao.hidden = false;
+}
+async function verificarRetomadaDoPacote() {
+  const estado = await lerEstadoRetomada().catch(() => null);
+  mostrarRetomada(estado);
+  return estado;
+}
+
 async function carregarPacote(arquivo) {
   if (!arquivo) return;
   if (renderizadorAtual) renderizadorAtual.fechar();
@@ -307,6 +338,7 @@ async function carregarPacote(arquivo) {
     // especificações medidas. Falha do histórico nunca trava o fluxo.
     await registrarLeituraHistorico(arquivo).catch(() => {});
     mostrarEtapa(2);
+    await verificarRetomadaDoPacote().catch(() => {});
     $('progresso-pacote').value = 1;
     statusPacote('');
     // O botão de renderizar aparece logo no cartão da pauta e a tela
@@ -714,7 +746,34 @@ $('btn-limpar-diagnostico-entrada').addEventListener('click', () => {
 // Vídeos de sessões anteriores saem do armazenamento ao abrir, antes
 // de qualquer trabalho: o contêiner instalado não acumula centenas de
 // megabytes parados entre uma pauta e outra.
-limparSaidasAnteriores().catch(() => {});
+// Ao abrir: havendo ponto de retomada guardado, o pacote já
+// extraído volta do armazenamento e a tela oferece Retomar, sem
+// adicionar o ZIP de novo. Sem ponto guardado, as saídas de
+// sessões anteriores saem como sempre.
+(async () => {
+  const estado = await lerEstadoRetomada().catch(() => null);
+  if (!estado) { limparSaidasAnteriores().catch(() => {}); return; }
+  const pacoteGuardado = await abrirPacoteGuardado().catch(() => null);
+  if (pacoteGuardado && !pacoteAtual &&
+      pacoteGuardado.manifesto.hash_pacote === estado.hashPacote) {
+    pacoteAtual = pacoteGuardado;
+    try {
+      renderizadorAtual = await new Renderizador(pacoteAtual).preparar();
+      if (miniaturaUrl) URL.revokeObjectURL(miniaturaUrl);
+      miniaturaUrl = URL.createObjectURL(
+        await pacoteAtual.arquivo('graficos/miniatura-abertura.jpg'));
+      $('miniatura-pauta').src = miniaturaUrl;
+      $('portal-pauta').textContent = pacoteAtual.manifesto.producao.portal;
+      $('manchete-pauta').textContent = pacoteAtual.manifesto.producao.manchete;
+      $('resumo-pauta').textContent =
+        `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s · ` +
+        `${pacoteAtual.manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros · 1080 × 1920 · 30 fps`;
+      $('quadro-controle').max = pacoteAtual.linha.duracao_quadros - 1;
+      mostrarEtapa(2);
+    } catch (_) { /* pacote guardado ilegível: o cartão nomeia a rota */ }
+  }
+  mostrarRetomada(estado);
+})().catch(() => {});
 if (window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true) {
   const rota = $('rota-safari');
   if (rota) rota.hidden = false;
@@ -995,6 +1054,7 @@ $('btn-historico-apagar')?.addEventListener('click', async () => {
 // Passo 3 e 4: renderização completa, progresso, cancelamento,
 // conferência do arquivo gerado e salvamento em Fotos.
 let sinalRender = null;
+let travaTelaRender = null;
 let resultadoRender = null;
 let urlVideoPronto = null;
 function formatarTempo(ms) {
@@ -1027,15 +1087,16 @@ async function renderizar(opcoes = {}) {
   $('quadro-render').hidden = false;
   $('medidas-render').hidden = false;
   $('quadro-render').textContent = 'Preparando…';
-  let travaTela = null;
   try {
-    if (navigator.wakeLock) travaTela = await navigator.wakeLock.request('screen').catch(() => null);
+    if (navigator.wakeLock) travaTelaRender = await navigator.wakeLock.request('screen').catch(() => null);
     const etapas = { preparando: 'Preparando…',
       renderizando: 'Renderizando vídeo…', finalizando: 'Finalizando…',
       conferindo: 'Conferindo…', concluido: 'Concluído' };
     let ultimoStatus = 0;
+    if ($('cartao-retomada')) $('cartao-retomada').hidden = true;
     resultadoRender = await renderizarPacote(pacoteAtual, renderizadorAtual, {
       sinal: sinalRender,
+      retomada: opcoes.retomada || null,
       limiteQuadros: opcoes.limiteQuadros,
       aoQuadro: (canvas) => {
         // A prévia vive na tela da pauta, recolhida durante a
@@ -1099,6 +1160,7 @@ async function renderizar(opcoes = {}) {
     if ($('texto-legenda')) $('texto-legenda').value = pacoteAtual.textos?.legenda || '';
     if ($('status-copiar-materia')) $('status-copiar-materia').textContent = '';
     if ($('status-copiar-legenda')) $('status-copiar-legenda').textContent = '';
+    estadoRetomadaAtual = null;
     await registrarRenderizacaoHistorico(relatorio, arquivo).catch(() => {});
     mostrarEtapa(4);
     $('passo4').focus({ preventScroll: true });
@@ -1110,9 +1172,12 @@ async function renderizar(opcoes = {}) {
   } catch (erro) {
     $('btn-renderizar').hidden = false;
     $('btn-voltar-pauta').hidden = false;
+    if (erro && erro.retomada) mostrarRetomada(erro.retomada);
     if (erro instanceof ErroCancelamento || (erro && erro.cancelado)) {
       registrarTentativaHistorico('cancelada').catch(() => {});
-      statusRender('Cancelada. Parcial apagado.');
+      estadoRetomadaAtual = null;
+      if ($('cartao-retomada')) $('cartao-retomada').hidden = true;
+      statusRender('Cancelada. Progresso guardado apagado.');
     } else if (erro instanceof ErroPacote) {
       registrarTentativaHistorico('interrompida-na-conferencia').catch(() => {});
       statusRender('Parou na conferência: ' +
@@ -1124,7 +1189,8 @@ async function renderizar(opcoes = {}) {
     return null;
   } finally {
     document.body.classList.remove('renderizando');
-    if (travaTela) travaTela.release().catch(() => {});
+    if (travaTelaRender) travaTelaRender.release().catch(() => {});
+    travaTelaRender = null;
     sinalRender = null;
     oferecerAtualizacao();
     $('btn-renderizar').disabled = false;
@@ -1151,8 +1217,33 @@ async function compartilharRelatorioRender() {
 }
 $('btn-renderizar').addEventListener('click', () => renderizar());
 $('btn-renderizar-topo').addEventListener('click', () => renderizar());
+$('btn-retomar-render')?.addEventListener('click', () => {
+  if (estadoRetomadaAtual) renderizar({ retomada: estadoRetomadaAtual });
+});
+$('btn-descartar-retomada')?.addEventListener('click', async () => {
+  if (!confirm('Descartar o progresso guardado? A próxima renderização começa do zero.')) return;
+  await descartarRetomada().catch(() => {});
+  mostrarRetomada(null);
+  statusRender('Progresso guardado descartado.');
+});
+// Segundo plano no iPhone suspende o JavaScript: a renderização
+// pausa com o aplicativo e continua ao voltar, com o progresso
+// guardado nos pontos de retomada. Ao voltar, a tela acesa é
+// pedida de novo e o estado aparece na hora.
+document.addEventListener('visibilitychange', async () => {
+  if (!sinalRender) return;
+  if (document.visibilityState === 'hidden') {
+    statusRender('Em segundo plano o iPhone suspende a renderização. ' +
+      'O progresso fica guardado; ao voltar, continua de onde parou.');
+  } else {
+    statusRender('Voltou: renderização continuando de onde parou…');
+    if (navigator.wakeLock && !travaTelaRender) {
+      travaTelaRender = await navigator.wakeLock.request('screen').catch(() => null);
+    }
+  }
+});
 $('btn-cancelar-render').addEventListener('click', () => {
-  if (sinalRender && confirm('Cancelar a renderização? O arquivo parcial será apagado.')) {
+  if (sinalRender && confirm('Cancelar a renderização? O progresso guardado será apagado.')) {
     sinalRender.cancelado = true;
     statusRender('Cancelando…');
   }

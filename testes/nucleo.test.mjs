@@ -337,15 +337,18 @@ test('renderização única começa ao tocar, sem calibragem prévia', async () 
     static async isConfigSupported(config) { return { supported: true, config }; }
     constructor({ output }) {
       this.output = output; this.encodeQueueSize = 0; this.quadros = [];
-      quadrosPorCodificador.push(this.quadros);
+      this.totalQuadros = 0; quadrosPorCodificador.push(this);
     }
     configure(config) { this.config = config; }
     encode(quadro, { keyFrame }) {
-      this.quadros.push({ timestamp: quadro.timestamp, keyFrame });
+      this.totalQuadros++; this.quadros.push({ timestamp: quadro.timestamp, keyFrame });
     }
     async flush() {
       const bytes = Math.round(this.config.bitrate * 0.37 / 30 / 8);
-      for (const quadro of this.quadros) {
+      // Flush entrega só o pendente, como o codificador do aparelho:
+      // pontos de retomada drenam sem duplicar amostra.
+      const pendentes = this.quadros.splice(0);
+      for (const quadro of pendentes) {
         const dados = new Uint8Array(bytes);
         this.output({ byteLength: bytes, timestamp: quadro.timestamp,
           type: quadro.keyFrame ? 'key' : 'delta',
@@ -405,7 +408,7 @@ test('renderização única começa ao tocar, sem calibragem prévia', async () 
       { aoProgresso: (p) => progressos.push(p) });
     // Um único codificador, com os 1.800 quadros da peça inteira:
     // nenhum quadro codificado só para medir antes de começar.
-    assert.deepEqual(quadrosPorCodificador.map((q) => q.length),
+    assert.deepEqual(quadrosPorCodificador.map((q) => q.totalQuadros),
       [totalQuadros]);
     assert.ok(progressos.every((p) => !('passada' in p)));
     assert.equal(resultado.relatorio.renderizacao.passadasTaxaVideo, undefined);
@@ -752,6 +755,118 @@ test('fila do codificador drena sem depender do evento de saída', async () => {
     const decorrido = Date.now() - inicio;
     assert.equal(resultado.relatorio.conferenciaAprovada, true);
     assert.ok(decorrido < 2000, `decorrido=${decorrido} ms`);
+  } finally {
+    for (const [nome, valor] of Object.entries(anteriores)) {
+      if (valor === undefined) delete globalThis[nome];
+      else globalThis[nome] = valor;
+    }
+  }
+});
+
+import { agoraAtivo, registrarMudancaVisibilidade, lerEstadoRetomada,
+  QUADROS_POR_PONTO_RETOMADA } from '../nucleo.js';
+
+test('tempo em segundo plano não conta para a vigia de parada', () => {
+  const base = agoraAtivo(100000);
+  registrarMudancaVisibilidade(true, 100000);
+  // Um minuto suspenso pelo sistema: o relógio ativo não anda.
+  assert.equal(agoraAtivo(160000), base);
+  registrarMudancaVisibilidade(false, 160000);
+  assert.equal(agoraAtivo(161000), base + 1000);
+});
+
+test('interrupção retoma do ponto guardado, sem recodificar o feito', async () => {
+  class VideoEncoderSimulado {
+    static async isConfigSupported(config) { return { supported: true, config }; }
+    constructor({ output }) {
+      this.output = output; this.encodeQueueSize = 0; this.pendentes = [];
+    }
+    configure() {}
+    encode(quadro, { keyFrame }) {
+      this.pendentes.push({ timestamp: quadro.timestamp, keyFrame });
+    }
+    async flush() {
+      for (const quadro of this.pendentes.splice(0)) {
+        const dados = new Uint8Array(20000);
+        this.output({ byteLength: dados.length, timestamp: quadro.timestamp,
+          type: quadro.keyFrame ? 'key' : 'delta',
+          copyTo: (destino) => destino.set(dados) },
+        { decoderConfig: { description: new Uint8Array(
+          [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
+      }
+    }
+    close() {}
+  }
+  class AudioEncoderSimulado {
+    static async isConfigSupported(config) { return { supported: true, config }; }
+    constructor({ output }) {
+      this.output = output; this.encodeQueueSize = 0; this.amostras = 0;
+    }
+    configure() {}
+    encode(dados) { this.amostras += dados.numberOfFrames; }
+    async flush() {
+      const bytes = Math.round(this.amostras / 48000 * 16000);
+      const dados = new Uint8Array(bytes);
+      this.output({ byteLength: bytes, timestamp: 0,
+        duration: this.amostras / 48000 * 1000000,
+        copyTo: (destino) => destino.set(dados) },
+      { decoderConfig: { description: new Uint8Array([0x11, 0x90]) } });
+    }
+    close() {}
+  }
+  const anteriores = {};
+  for (const nome of ['VideoEncoder', 'AudioEncoder', 'AudioData',
+    'VideoFrame', 'OffscreenCanvas']) anteriores[nome] = globalThis[nome];
+  globalThis.VideoEncoder = VideoEncoderSimulado;
+  globalThis.AudioEncoder = AudioEncoderSimulado;
+  globalThis.AudioData = class { constructor(opcoes) { Object.assign(this, opcoes); } close() {} };
+  globalThis.VideoFrame = class { constructor(_canvas, opcoes) { Object.assign(this, opcoes); } close() {} };
+  globalThis.OffscreenCanvas = class {
+    constructor(largura, altura) { this.width = largura; this.height = altura; }
+    getContext() { return {}; }
+  };
+  try {
+    const totalQuadros = 700;
+    const amostras = totalQuadros * 1600;
+    const wav = new Uint8Array(44 + amostras * 4);
+    const vista = new DataView(wav.buffer);
+    const texto = (pos, valor) => wav.set(new TextEncoder().encode(valor), pos);
+    texto(0, 'RIFF'); texto(8, 'WAVE'); texto(12, 'fmt '); texto(36, 'data');
+    vista.setUint32(16, 16, true); vista.setUint16(20, 1, true);
+    vista.setUint16(22, 2, true); vista.setUint32(24, 48000, true);
+    vista.setUint16(34, 16, true); vista.setUint32(40, amostras * 4, true);
+    const pacote = {
+      manifesto: { pacote_id: 'teste-retomada', hash_pacote: 'c'.repeat(64),
+        producao: { portal: 'municipios-bahia', manchete: 'Teste retomada',
+          slug: 'teste-retomada', hash_montagem: 'd'.repeat(64) } },
+      linha: { duracao_quadros: totalQuadros,
+        audio: { arquivo: 'audio/audio-master.wav' } },
+      arquivo: async () => new Blob([wav]),
+    };
+    // Primeira tentativa interrompida depois do primeiro ponto.
+    let erro = null;
+    try {
+      await renderizarPacote(pacote, { desenhar: async (_ctx, quadro) => {
+        if (quadro === 400) throw new Error('interrupção simulada');
+      } });
+    } catch (e) { erro = e; }
+    assert.ok(erro);
+    assert.equal(erro.retomada.proximoQuadro, QUADROS_POR_PONTO_RETOMADA);
+    const estado = await lerEstadoRetomada();
+    assert.equal(estado.proximoQuadro, QUADROS_POR_PONTO_RETOMADA);
+    assert.equal(estado.videoAmostras.length, QUADROS_POR_PONTO_RETOMADA);
+    // Retomada desenha só do ponto guardado em diante e fecha a
+    // peça inteira, com o ponto apagado ao entregar.
+    const desenhados = [];
+    const resultado = await renderizarPacote(pacote,
+      { desenhar: async (_ctx, quadro) => { desenhados.push(quadro); } },
+      { retomada: estado });
+    assert.equal(desenhados[0], QUADROS_POR_PONTO_RETOMADA);
+    assert.equal(desenhados.length, totalQuadros - QUADROS_POR_PONTO_RETOMADA);
+    assert.equal(resultado.relatorio.renderizacao.retomada.retomouDoQuadro,
+      QUADROS_POR_PONTO_RETOMADA);
+    assert.equal(resultado.relatorio.especificacoes.video.quadros, totalQuadros);
+    assert.equal(await lerEstadoRetomada(), null);
   } finally {
     for (const [nome, valor] of Object.entries(anteriores)) {
       if (valor === undefined) delete globalThis[nome];

@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#06132B}body{background:#06132B;color:#FFFFFF}</style>
-<link rel="stylesheet" href="styles.css?v=0.6.6">
-<link rel="modulepreload" href="nucleo.js?v=0.6.6">
+<link rel="stylesheet" href="styles.css?v=0.6.7">
+<link rel="modulepreload" href="nucleo.js?v=0.6.7">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -22,7 +22,7 @@
       <span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10 9.2v5.6L15 12z" fill="currentColor" stroke="none"/></svg></span>
       <div>
         <h1>Renderizador Editorial</h1>
-        <p class="versao-cabecalho">Versão <span id="versao-app">0.6.6</span></p>
+        <p class="versao-cabecalho">Versão <span id="versao-app">0.6.7</span></p>
       </div>
       <button id="btn-menu" class="btn-menu" type="button" aria-label="Abrir menu" aria-haspopup="true" aria-expanded="false" aria-controls="menu-painel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
@@ -92,7 +92,7 @@
         <p id="resumo-pauta"></p>
       </div>
     </div>
-    <p class="aviso-preparo">Na tomada, aplicativo aberto, tela acesa.</p>
+    <p class="aviso-preparo">Na tomada e com a tela acesa rende mais. Se sair do aplicativo, o progresso fica guardado para retomar.</p>
     <div class="acoes-duplas">
       <button id="btn-renderizar-topo" class="primary">Renderizar</button>
       <button id="btn-trocar-pacote" class="secondary discreto">Trocar pacote</button>
@@ -104,6 +104,13 @@
     <p id="status-quadro" role="status" aria-live="polite"></p>
     <input id="quadro-controle" type="range" min="0" max="0" step="1" value="0" aria-label="Escolher quadro da prévia">
     </details>
+  </section>
+
+  <section class="card" id="cartao-retomada" hidden aria-labelledby="titulo-retomada">
+    <h2 id="titulo-retomada">Renderização interrompida</h2>
+    <p id="texto-retomada" role="status" aria-live="polite"></p>
+    <button id="btn-retomar-render" class="primary" type="button">Retomar de onde parou</button>
+    <button id="btn-descartar-retomada" class="secondary discreto" type="button">Descartar progresso</button>
   </section>
 
   <section class="card" id="cartao-render" hidden aria-labelledby="passo3">
@@ -174,7 +181,7 @@
       <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span>
       <button id="btn-buscar-atualizacao" class="secondary">Buscar atualização</button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.6.6</p>  </section>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.6.7</p>  </section>
   <section class="card" id="cartao-historico" aria-labelledby="titulo-historico">
     <h2 id="titulo-historico" tabindex="-1">Histórico</h2>
     <label class="campo-link" for="busca-historico">Buscar</label>
@@ -227,7 +234,7 @@
     </details>
     <details>
       <summary>Renderização interrompida</summary>
-      <p>Tela bloqueada ou troca de aplicativo pode pausar o processo. Volte e veja o estado; se perdeu, renderize de novo, na tomada e com a tela acesa.</p>
+      <p>Em segundo plano, o iPhone suspende a renderização — nenhum aplicativo web continua renderizando fora da tela. O progresso fica guardado a cada trecho: ao voltar, a renderização continua; se o aplicativo tiver sido encerrado, toque em <strong>Retomar de onde parou</strong>. Na tomada e com a tela acesa, rende mais rápido.</p>
     </details>
     <details>
       <summary>Salvar e copiar textos</summary>
@@ -306,6 +313,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.6.6"></script>
+<script type="module" src="app.js?v=0.6.7"></script>
 </body>
 </html>

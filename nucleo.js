@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.6.6';
+export const VERSAO_APLICATIVO = '0.6.7';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -85,6 +85,31 @@ export async function comNovasTentativas(operacao, tentativas = 4) {
     }
   }
   throw ultimo;
+}
+// Relógio ativo: o tempo com o aplicativo em segundo plano não
+// conta para as vigias de parada. No iPhone, sair do aplicativo
+// suspende o JavaScript; ao voltar, o relógio de parede saltou, mas
+// nenhum trabalho estava parado por defeito — estava suspenso pelo
+// sistema. As vigias medem só o tempo em primeiro plano, então a
+// renderização continua de onde parou ao voltar, em vez de morrer
+// nomeando uma parada que foi a suspensão do aparelho.
+let ocultoDesde = null;
+let tempoOcultoAcumulado = 0;
+export function registrarMudancaVisibilidade(oculto, agora = Date.now()) {
+  if (oculto && ocultoDesde === null) ocultoDesde = agora;
+  if (!oculto && ocultoDesde !== null) {
+    tempoOcultoAcumulado += Math.max(0, agora - ocultoDesde);
+    ocultoDesde = null;
+  }
+}
+export function agoraAtivo(agora = Date.now()) {
+  return agora - tempoOcultoAcumulado -
+    (ocultoDesde !== null ? Math.max(0, agora - ocultoDesde) : 0);
+}
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', () => {
+    registrarMudancaVisibilidade(document.visibilityState === 'hidden');
+  });
 }
 function erroNomeado(nome, mensagem) {
   const erro = new Error(mensagem); erro.name = nome; return erro;
@@ -853,10 +878,10 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
     relatorio.armazenamento = estimativa;
     if (estimativa.quota) {
       const livre = estimativa.quota - (estimativa.usage || 0);
-      const necessario = bytesDescompactados + bytesSaidaEstimados;
+      const necessario = bytesDescompactados + bytesSaidaEstimados * 2;
       if (livre < necessario) {
         throw new ErroPacote([defeito('espaço no aparelho', `${Math.round(livre / 1048576)} MB livres estimados`,
-          `${Math.ceil(necessario / 1048576)} MB para pacote, vídeo e margem`,
+          `${Math.ceil(necessario / 1048576)} MB para pacote, partes guardadas, vídeo e margem`,
           'liberar espaço no aparelho e adicionar o pacote de novo')]);
       }
       registrar('espaco', 'Espaço',
@@ -1417,7 +1442,7 @@ export class FonteVideo {
       this.proximaAmostra = chave.indiceDecodificacao;
     }
     this.ultimoPedido = indice;
-    const limite = Date.now() + 30000;
+    const limite = agoraAtivo() + 30000;
     // Alimentação serial, uma amostra por vez, cedendo a vez para a
     // saída do decodificador chegar: é o ritmo que o aparelho
     // sustenta em velocidade plena. Alimentar em rajada à frente do
@@ -1428,7 +1453,7 @@ export class FonteVideo {
     // os quadros finais reordenados pelos quadros B.
     while (!this.saidas.has(indice)) {
       if (this.erro) throw this.erro;
-      if (Date.now() > limite) {
+      if (agoraAtivo() > limite) {
         throw new ErroPacote([defeito('decodificação do segmento', `quadro ${indice} não entregue em 30 s`,
           'quadro decodificado pelo aparelho', ROTA_SERVIDOR)]);
       }
@@ -2255,15 +2280,15 @@ export class MontadorMp4 {
   // memória não acumular o arquivo em formação se a escrita atrasar.
   async aguardarLimite(limiteBytes, sinal = null) {
     let pendentesAnterior = this.bytesPendentes + this.blocoBytes;
-    let ultimoAvanco = Date.now();
+    let ultimoAvanco = agoraAtivo();
     while (this.bytesPendentes + this.blocoBytes > limiteBytes) {
       if (sinal && sinal.cancelado) throw new ErroCancelamento();
       if (this.erro) throw this.erro;
       const pendentes = this.bytesPendentes + this.blocoBytes;
       if (pendentes < pendentesAnterior) {
         pendentesAnterior = pendentes;
-        ultimoAvanco = Date.now();
-      } else if (Date.now() - ultimoAvanco > 20000) {
+        ultimoAvanco = agoraAtivo();
+      } else if (agoraAtivo() - ultimoAvanco > 20000) {
         throw new Error('escrita do vídeo parada por 20 s no armazenamento do aparelho');
       }
       this._fecharBloco();
@@ -2272,6 +2297,13 @@ export class MontadorMp4 {
         this.avisosDrenagem.push(() => { clearTimeout(limite); resolver(); });
       });
     }
+    if (this.erro) throw this.erro;
+  }
+  // Fecha o bloco em formação e espera a escrita drenar: é o que
+  // torna um ponto de retomada durável antes de guardar o estado.
+  async drenar() {
+    this._fecharBloco();
+    await this.fila;
     if (this.erro) throw this.erro;
   }
   async finalizar(duracaoQuadros) {
@@ -2305,13 +2337,13 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 // parada além do limite vira defeito nomeado, sem espera sem fim.
 async function aguardarFila(codificador, limite, sinal) {
   let tamanhoAnterior = codificador.encodeQueueSize;
-  let ultimoAvanco = Date.now();
+  let ultimoAvanco = agoraAtivo();
   while (codificador.encodeQueueSize > limite) {
     if (sinal && sinal.cancelado) throw new ErroCancelamento();
     if (codificador.encodeQueueSize < tamanhoAnterior) {
       tamanhoAnterior = codificador.encodeQueueSize;
-      ultimoAvanco = Date.now();
-    } else if (Date.now() - ultimoAvanco > 20000) {
+      ultimoAvanco = agoraAtivo();
+    } else if (agoraAtivo() - ultimoAvanco > 20000) {
       throw new ErroPacote([defeito('codificação no aparelho',
         `fila parada em ${codificador.encodeQueueSize} por 20 s`,
         'fila do codificador drenando', ROTA_SERVIDOR)]);
@@ -2458,6 +2490,95 @@ async function medirIdentidadeCanais(arquivo, audio) {
     diferencaRmsRelativa: rmsSinal > 0 ? rmsDiferenca / rmsSinal : 0 };
 }
 
+// ---------------------------------------------------------------------
+// Ponto de retomada: a renderização guarda o progresso no aparelho a
+// cada 320 quadros, em partes fechadas do arquivo em formação mais o
+// estado da montagem. No iPhone, aplicativo em segundo plano tem o
+// JavaScript suspenso pelo sistema — nenhum aplicativo web renderiza
+// em segundo plano — e pode ser encerrado sob pressão de memória.
+// Com o ponto guardado, voltar ao aplicativo retoma do quadro
+// guardado: botão Retomar na tela, sem renderizar de novo o que já
+// foi codificado. O áudio é codificado no fecho, depois do vídeo,
+// para a retomada nunca duplicar priming nem desalinhar o AAC.
+// ---------------------------------------------------------------------
+export const QUADROS_POR_PONTO_RETOMADA = 320;
+const NOME_ESTADO_RETOMADA = 'retomada.json';
+async function pastaSaidaArmazenamento(criar = false) {
+  const raiz = await obterRaizArmazenamento();
+  return comNovasTentativas(
+    () => raiz.getDirectoryHandle('saida', { create: criar }));
+}
+async function gravarEstadoRetomada(estado) {
+  const pasta = await pastaSaidaArmazenamento(true);
+  const handle = await comNovasTentativas(
+    () => pasta.getFileHandle(NOME_ESTADO_RETOMADA, { create: true }));
+  const escrita = await comNovasTentativas(() => handle.createWritable());
+  try {
+    await escrita.write(JSON.stringify(estado));
+    await escrita.close();
+  } catch (erro) {
+    try { await escrita.abort(); } catch (_) { /* já encerrada */ }
+    throw erro;
+  }
+}
+export async function lerEstadoRetomada() {
+  try {
+    const pasta = await pastaSaidaArmazenamento(false);
+    const handle = await pasta.getFileHandle(NOME_ESTADO_RETOMADA);
+    const estado = JSON.parse(await (await handle.getFile()).text());
+    if (!estado || estado.versao !== 1 || !estado.hashPacote ||
+        !Number.isInteger(estado.proximoQuadro) ||
+        !Number.isInteger(estado.totalQuadros) ||
+        !Array.isArray(estado.partes) || !Array.isArray(estado.videoAmostras)) {
+      return null;
+    }
+    return estado;
+  } catch (_) { return null; }
+}
+export async function descartarRetomada() {
+  try {
+    const pasta = await pastaSaidaArmazenamento(false);
+    try { await pasta.removeEntry(NOME_ESTADO_RETOMADA); } catch (_) { /* sem estado */ }
+    try {
+      await pasta.removeEntry('partes', { recursive: true });
+    } catch (_) { /* sem partes */ }
+    return true;
+  } catch (_) { return false; }
+}
+// Pacote já extraído e conferido numa sessão anterior, relido do
+// armazenamento privado: é o que permite retomar ao reabrir o
+// aplicativo sem adicionar o ZIP de novo. A integridade foi
+// conferida na extração; aqui manifesto, linha do tempo e textos
+// são relidos e validados na forma.
+export async function abrirPacoteGuardado() {
+  try {
+    const raiz = await obterRaizArmazenamento();
+    const raizPacote = await comNovasTentativas(
+      () => raiz.getDirectoryHandle('pacote-atual'));
+    const lerJson = async (caminho) => {
+      const handle = await handleArquivoArmazenamento(raizPacote, caminho, false);
+      return JSON.parse(await (await handle.getFile()).text());
+    };
+    const manifesto = await lerJson('manifesto.json');
+    const linha = await lerJson('linha-do-tempo.json');
+    const defeitos = [...validarManifesto(manifesto),
+      ...validarLinhaDoTempo(linha, manifesto)];
+    if (defeitos.length) return null;
+    const pacote = { manifesto, linha, relatorio: { guardado: true },
+      raiz: raizPacote, textos: {},
+      async arquivo(caminho) {
+        const handle = await handleArquivoArmazenamento(raizPacote, caminho, false);
+        return handle.getFile();
+      } };
+    for (const [campo, caminho] of Object.entries(TEXTOS_PACOTE)) {
+      const texto = await (await pacote.arquivo(caminho)).text();
+      if (!texto.trim()) return null;
+      pacote.textos[campo] = texto;
+    }
+    return pacote;
+  } catch (_) { return null; }
+}
+
 // Renderização única da peça do pacote, começando ao tocar: taxa de
 // vídeo solicitada já calibrada das medições reais do aparelho,
 // desenho quadro a quadro, codificação H.264 e AAC com contrafluxo,
@@ -2470,6 +2591,16 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   const totalQuadros = Math.min(pacote.linha.duracao_quadros,
     opcoes.limiteQuadros || pacote.linha.duracao_quadros);
   const totalAmostrasAudio = totalQuadros * AMOSTRAS_POR_QUADRO;
+  const retomada = opcoes.retomada || null;
+  if (retomada && (retomada.hashPacote !== pacote.manifesto.hash_pacote ||
+      retomada.totalQuadros !== totalQuadros ||
+      retomada.proximoQuadro < 0 || retomada.proximoQuadro > totalQuadros)) {
+    throw new ErroPacote([defeito('ponto de retomada',
+      `quadro ${retomada.proximoQuadro} de ${retomada.totalQuadros}`,
+      `mesmo pacote, ${totalQuadros} quadros`,
+      'descartar o ponto guardado e renderizar de novo')]);
+  }
+  const quadroInicial = retomada ? retomada.proximoQuadro : 0;
   const inicio = performance.now();
   const relatorio = {
     aplicativo: 'Renderizador Editorial', versao: VERSAO_APLICATIVO,
@@ -2482,14 +2613,17 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       hashMontagem: pacote.manifesto.producao.hash_montagem,
       duracaoQuadros: pacote.linha.duracao_quadros },
     renderizacao: { quadros: totalQuadros,
-      parcial: totalQuadros < pacote.linha.duracao_quadros },
+      parcial: totalQuadros < pacote.linha.duracao_quadros,
+      retomada: retomada
+        ? { retomouDoQuadro: quadroInicial, totalQuadros } : null },
   };
   let montador = null;
   let arquivoFinalizado = false;
   let montagemFinal = null;
   const progresso = (etapa, quadro, fracao) => {
     const decorridoMs = performance.now() - inicio;
-    const velocidade = quadro > 0 ? quadro / (decorridoMs / 1000) : 0;
+    const feitos = Math.max(0, quadro - quadroInicial);
+    const velocidade = feitos > 0 ? feitos / (decorridoMs / 1000) : 0;
     aoProgresso({ etapa, quadro, totalQuadros, fracao,
       decorridoMs: Math.round(decorridoMs),
       restanteMs: velocidade > 0 && quadro < totalQuadros
@@ -2501,13 +2635,20 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   // Medidas por fase para o relatório: onde o tempo da renderização
   // foi gasto neste aparelho, sem custo por quadro além de relógio.
   const desempenho = { desenhoEDecodificacaoMs: 0, alimentacaoAudioMs: 0,
-    esperaFilaVideoMs: 0, esperaEscritaMs: 0 };
+    esperaFilaVideoMs: 0, esperaEscritaMs: 0, pontosRetomada: 0,
+    montagemArquivoMs: 0 };
   // Progresso honesto desde o início: zero enquanto prepara o
   // essencial e, daí em diante, a fração de quadros já renderizados.
-  progresso('preparando', 0, 0);
+  // Retomando, o progresso nasce no quadro guardado.
+  progresso('preparando', quadroInicial,
+    totalQuadros ? 0.97 * quadroInicial / totalQuadros : 0);
   const medicaoAnterior = opcoes.medicaoTaxaVideo !== undefined
     ? opcoes.medicaoTaxaVideo : lerMedicaoTaxaVideo();
-  const taxaVideoSolicitada = taxaVideoSolicitadaCalibrada(medicaoAnterior);
+  // Retomada usa a mesma solicitação da parte já codificada, para a
+  // peça inteira nascer sob o mesmo alvo de taxa.
+  const taxaVideoSolicitada = retomada && retomada.taxaSolicitadaBps
+    ? retomada.taxaSolicitadaBps
+    : taxaVideoSolicitadaCalibrada(medicaoAnterior);
   const [configVideo, configAudio] = await Promise.all([
     sondarConfiguracao(
       typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined,
@@ -2541,24 +2682,71 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   const nomeInterno = nomeArquivo;
   const raiz = await obterRaizArmazenamento();
   relatorio.renderizacao.armazenamento = infoArmazenamento();
-  const pastaSaida = await comNovasTentativas(
-    () => raiz.getDirectoryHandle('saida', { create: true }));
-  try { await pastaSaida.removeEntry(nomeInterno); } catch (_) { /* primeira renderização */ }
-  const handle = await comNovasTentativas(
-    () => pastaSaida.getFileHandle(nomeInterno, { create: true }));
-  const escrita = await comNovasTentativas(() => handle.createWritable());
-  montador = new MontadorMp4(async (posicao, bytes) => {
+  const pastaSaida = await pastaSaidaArmazenamento(true);
+  if (!retomada) {
+    // Renderização nova começa limpa: ponto guardado de outra
+    // tentativa sai antes do primeiro quadro. A pasta de partes é
+    // aberta depois da limpeza, para o identificador valer para a
+    // pasta vigente, não para a removida.
+    await descartarRetomada();
+    try { await pastaSaida.removeEntry(nomeInterno); } catch (_) { /* primeira renderização */ }
+  }
+  const pastaPartes = await comNovasTentativas(
+    () => pastaSaida.getDirectoryHandle('partes', { create: true }));
+
+  // Partes do arquivo em formação: cada ponto de retomada fecha a
+  // parte atual no armazenamento privado e guarda o estado. Parte
+  // fechada é durável mesmo se o sistema encerrar o aplicativo;
+  // a parte em formação, não — por isso o estado só avança em
+  // partes fechadas, e a retomada recomeça do último ponto.
+  let partes = retomada ? retomada.partes.map((parte) => ({ ...parte })) : [];
+  let parteAtual = null;
+  const abrirParte = async (inicioLogico) => {
+    const nome = `parte-${String(partes.length).padStart(4, '0')}.bin`;
+    try { await pastaPartes.removeEntry(nome); } catch (_) { /* parte nova */ }
+    const handleParte = await comNovasTentativas(
+      () => pastaPartes.getFileHandle(nome, { create: true }));
+    const escritaParte = await comNovasTentativas(
+      () => handleParte.createWritable());
+    parteAtual = { nome, inicio: inicioLogico, escrita: escritaParte };
+  };
+  const escreverNaParte = async (posicao, bytes) => {
+    if (!parteAtual) throw new Error('parte do arquivo em formação não aberta');
     // Escrita posicionada é idempotente: repetir o mesmo trecho na
     // mesma posição reproduz o arquivo, então erro transitório do
     // armazenamento ganha nova tentativa sem corromper a montagem.
-    await comNovasTentativas(
-      () => escrita.write({ type: 'write', position: posicao, data: bytes }));
-  });
-
+    await comNovasTentativas(() => parteAtual.escrita.write(
+      { type: 'write', position: posicao - parteAtual.inicio, data: bytes }));
+  };
+  montador = new MontadorMp4(escreverNaParte);
   let erroCodificacao = null;
-  let descricaoAvcC = null;
+  let descricaoAvcC = retomada && retomada.avcC && retomada.avcC.length
+    ? Uint8Array.from(retomada.avcC) : null;
   let descricaoAac = null;
   let primeiroTimestampAudio = null;
+  if (retomada) {
+    montador.posicao = retomada.posicao;
+    montador.inicioMdat = retomada.inicioMdat;
+    montador.blocoPosicao = retomada.posicao;
+    montador.video.amostras = retomada.videoAmostras.map(
+      (amostra) => ({ ...amostra }));
+    // Partes guardadas conferidas antes de codificar qualquer
+    // quadro novo: parte ausente ou curta nomeia o defeito e o
+    // ponto guardado não é usado.
+    for (const parte of partes) {
+      let arquivoParte = null;
+      try {
+        arquivoParte = await (await pastaPartes.getFileHandle(parte.nome)).getFile();
+      } catch (_) { /* nomeado abaixo */ }
+      if (!arquivoParte || arquivoParte.size !== parte.bytes) {
+        throw new ErroPacote([defeito('parte guardada da renderização',
+          arquivoParte ? `${parte.nome} com ${arquivoParte.size} bytes`
+            : `${parte.nome} ausente`,
+          `${parte.nome} com ${parte.bytes} bytes`,
+          'descartar o ponto guardado e renderizar de novo')]);
+      }
+    }
+  }
   const codificadorVideo = new VideoEncoder({
     output: (chunk, metadata) => {
       try {
@@ -2604,8 +2792,10 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
 
   // Áudio alimentado de uma janela deslizante de dois segundos do
   // WAV: uma leitura serve sessenta quadros de vídeo, em vez de uma
-  // leitura de 6,4 KB por quadro antes de cada desenho. O PCM
-  // entregue ao codificador é o mesmo, amostra a amostra.
+  // leitura de 6,4 KB por quadro. O PCM entregue ao codificador é o
+  // mesmo, amostra a amostra. A codificação do áudio acontece no
+  // fecho, depois do vídeo: a retomada guarda só vídeo, e o AAC
+  // nasce inteiro numa única codificação, sem priming duplicado.
   let amostrasAlimentadas = 0;
   let janelaAudio = null;
   const alimentarAudioAte = async (amostrasAlvo) => {
@@ -2641,14 +2831,50 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     }
   };
 
+  // Ponto de retomada durável: drena o codificador para todas as
+  // amostras até o quadro guardado chegarem, fecha a parte no
+  // armazenamento e guarda o estado da montagem. Daí em diante,
+  // sair do aplicativo, o sistema encerrar o processo ou uma
+  // falha nomeada retomam deste quadro, não do zero.
+  const guardarPontoRetomada = async (proximoQuadro) => {
+    await codificadorVideo.flush();
+    if (erroCodificacao) throw erroCodificacao;
+    await montador.drenar();
+    const parte = { nome: parteAtual.nome, inicio: parteAtual.inicio,
+      bytes: montador.posicao - parteAtual.inicio };
+    await parteAtual.escrita.close();
+    parteAtual = null;
+    partes.push(parte);
+    const estado = {
+      versao: 1,
+      hashPacote: pacote.manifesto.hash_pacote,
+      slug: pacote.manifesto.producao.slug,
+      manchete: pacote.manifesto.producao.manchete,
+      portal: pacote.manifesto.producao.portal,
+      totalQuadros, proximoQuadro,
+      posicao: montador.posicao, inicioMdat: montador.inicioMdat,
+      videoAmostras: montador.video.amostras,
+      avcC: descricaoAvcC ? [...descricaoAvcC] : [],
+      taxaSolicitadaBps: taxaVideoSolicitada,
+      partes, atualizadoEm: new Date().toISOString(),
+    };
+    await gravarEstadoRetomada(estado);
+    desempenho.pontosRetomada++;
+    if (opcoes.aoPontoRetomada) opcoes.aoPontoRetomada(estado);
+    if (proximoQuadro < totalQuadros) await abrirParte(montador.posicao);
+    return estado;
+  };
+
+  let handleFinal = null;
+  let escritaFinal = null;
   try {
     codificadorVideo.configure(configVideo);
     codificadorAudio.configure(configAudio);
-    await montador.iniciar();
-    for (let quadro = 0; quadro < totalQuadros; quadro++) {
+    await abrirParte(montador.posicao);
+    if (!retomada) await montador.iniciar();
+    for (let quadro = quadroInicial; quadro < totalQuadros; quadro++) {
       if (sinal.cancelado) throw new ErroCancelamento();
       if (erroCodificacao) throw erroCodificacao;
-      await alimentarAudioAte((quadro + 1) * AMOSTRAS_POR_QUADRO);
       const inicioDesenho = performance.now();
       await renderizador.desenhar(ctx, quadro);
       desempenho.desenhoEDecodificacaoMs += performance.now() - inicioDesenho;
@@ -2660,7 +2886,12 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
       });
       try {
-        codificadorVideo.encode(quadroVideo, { keyFrame: quadro % 60 === 0 });
+        // Quadro-chave na retomada e em cada ponto guardado: o
+        // trecho seguinte decodifica sozinho, sem depender do
+        // trecho anterior.
+        codificadorVideo.encode(quadroVideo, {
+          keyFrame: quadro % 60 === 0 ||
+            quadro % QUADROS_POR_PONTO_RETOMADA === 0 });
       } finally {
         quadroVideo.close();
       }
@@ -2676,12 +2907,19 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         progresso('renderizando', quadro + 1,
           0.97 * (quadro + 1) / totalQuadros);
       }
+      if ((quadro + 1) % QUADROS_POR_PONTO_RETOMADA === 0 &&
+          quadro + 1 < totalQuadros) {
+        await guardarPontoRetomada(quadro + 1);
+      }
     }
-    progresso('finalizando', totalQuadros, 0.96);
-    await alimentarAudioAte(totalAmostrasAudio);
-    await codificadorVideo.flush();
-    await codificadorAudio.flush();
+    // Vídeo inteiro codificado e guardado antes do áudio: parar
+    // daqui em diante retoma direto no fecho.
+    await guardarPontoRetomada(totalQuadros);
     codificadorVideo.close();
+    progresso('finalizando', totalQuadros, 0.96);
+    await abrirParte(montador.posicao);
+    await alimentarAudioAte(totalAmostrasAudio);
+    await codificadorAudio.flush();
     codificadorAudio.close();
     if (sinal.cancelado) throw new ErroCancelamento();
     if (erroCodificacao) throw erroCodificacao;
@@ -2696,13 +2934,46 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       throw new ErroPacote([defeito('quadros codificados', montador.video.amostras.length,
         totalQuadros, ROTA_SERVIDOR)]);
     }
+    await montador.drenar();
+    const parteAudio = { nome: parteAtual.nome, inicio: parteAtual.inicio,
+      bytes: montador.posicao - parteAtual.inicio };
+    await parteAtual.escrita.close();
+    parteAtual = null;
+    partes.push(parteAudio);
+
+    // Montagem do arquivo final a partir das partes fechadas, em
+    // fluxo, e fecho do MP4 com tamanho do mdat e moov medidos.
+    const inicioMontagemArquivo = performance.now();
+    try { await pastaSaida.removeEntry(nomeInterno); } catch (_) { /* arquivo novo */ }
+    handleFinal = await comNovasTentativas(
+      () => pastaSaida.getFileHandle(nomeInterno, { create: true }));
+    escritaFinal = await comNovasTentativas(() => handleFinal.createWritable());
+    let posicaoFinal = 0;
+    for (const parte of partes) {
+      const arquivoParte = await (await pastaPartes.getFileHandle(parte.nome)).getFile();
+      for (let desloc = 0; desloc < arquivoParte.size; desloc += 1024 * 1024) {
+        const trecho = await lerFatia(arquivoParte, desloc,
+          Math.min(arquivoParte.size, desloc + 1024 * 1024));
+        await comNovasTentativas(() => escritaFinal.write(
+          { type: 'write', position: posicaoFinal, data: trecho }));
+        posicaoFinal += trecho.length;
+      }
+    }
+    montador.escrever = async (posicao, bytes) => {
+      await comNovasTentativas(() => escritaFinal.write(
+        { type: 'write', position: posicao, data: bytes }));
+    };
     const montagem = await montador.finalizar(totalQuadros);
     montagemFinal = montagem;
-    await escrita.close();
+    await escritaFinal.close();
+    escritaFinal = null;
     arquivoFinalizado = true;
+    desempenho.montagemArquivoMs = Math.round(
+      performance.now() - inicioMontagemArquivo);
     relatorio.renderizacao.tempoMs = Math.round(performance.now() - inicio);
     relatorio.renderizacao.quadrosPorSegundo = Number(
-      (totalQuadros / (relatorio.renderizacao.tempoMs / 1000)).toFixed(2));
+      ((totalQuadros - quadroInicial) /
+        (relatorio.renderizacao.tempoMs / 1000)).toFixed(2));
     relatorio.renderizacao.descricaoAacDoCodificador = descricaoAac;
     relatorio.renderizacao.primingAmostras = montador.audio.primingAmostras;
     relatorio.renderizacao.desempenho = {
@@ -2710,12 +2981,14 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       alimentacaoAudioMs: Math.round(desempenho.alimentacaoAudioMs),
       esperaFilaVideoMs: Math.round(desempenho.esperaFilaVideoMs),
       esperaEscritaMs: Math.round(desempenho.esperaEscritaMs),
+      pontosRetomada: desempenho.pontosRetomada,
+      montagemArquivoMs: desempenho.montagemArquivoMs,
       escritasArquivo: montagem.escritas,
       bytesPendentesEscritaMaximo: montagem.bytesPendentesMaximo };
     relatorio.arquivo = { nome: nomeArquivo, bytes: montagem.bytesArquivo };
 
     progresso('conferindo', totalQuadros, 0.99);
-    const arquivo = await handle.getFile();
+    const arquivo = await handleFinal.getFile();
     const conferencia = await conferirArquivoGerado(arquivo,
       { duracaoQuadros: totalQuadros });
     relatorio.conferencias = conferencia.conferencias;
@@ -2732,16 +3005,27 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       guardarMedicaoTaxaVideo(taxaVideoSolicitada,
         conferencia.especificacoes.video.taxaMbps);
     }
+    // Peça entregue: o ponto guardado cumpriu o papel e sai, com
+    // as partes, para não pesar no contêiner do aplicativo.
+    await descartarRetomada();
     progresso('concluido', totalQuadros, 1);
     return { arquivo, nomeArquivo, relatorio, defeitos: conferencia.defeitos };
   } catch (erro) {
     try { codificadorVideo.close(); } catch (_) { /* já fechado */ }
     try { codificadorAudio.close(); } catch (_) { /* já fechado */ }
+    if (parteAtual) {
+      try { await parteAtual.escrita.abort(); } catch (_) { /* já encerrada */ }
+      parteAtual = null;
+    }
+    if (escritaFinal) {
+      try { await escritaFinal.abort(); } catch (_) { /* já encerrada */ }
+      escritaFinal = null;
+    }
     if (arquivoFinalizado && !sinal.cancelado && erro instanceof ErroPacote) {
       // A conferência final nomeou defeito sem devolver as medidas:
       // o MP4 já fechado é preservado e devolvido com o aviso.
       try {
-        const arquivo = await handle.getFile();
+        const arquivo = await handleFinal.getFile();
         relatorio.defeitos = erro.defeitos;
         relatorio.conferenciaAprovada = false;
         relatorio.conferencias = erro.defeitos.map((d) => ({
@@ -2757,12 +3041,24 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
             amostrasAac: 0, taxaKbps: 0, primingAmostras: 0 } };
         relatorio.arquivo = { nome: nomeArquivo,
           bytes: montagemFinal ? montagemFinal.bytesArquivo : arquivo.size };
+        await descartarRetomada();
         progresso('concluido', totalQuadros, 1);
         return { arquivo, nomeArquivo, relatorio, defeitos: erro.defeitos };
       } catch (_) { /* sem leitura do arquivo, o erro original segue */ }
     }
-    try { await escrita.abort(); } catch (_) { /* escrita já encerrada */ }
     try { await pastaSaida.removeEntry(nomeInterno); } catch (_) { /* arquivo parcial já removido */ }
+    if (sinal.cancelado) {
+      // Cancelamento confirmado pelo editor apaga o progresso
+      // guardado junto com o parcial.
+      await descartarRetomada();
+    } else {
+      // Falha ou interrupção preserva o último ponto guardado: a
+      // tela oferece Retomar do quadro guardado.
+      const estado = await lerEstadoRetomada().catch(() => null);
+      if (estado && estado.hashPacote === pacote.manifesto.hash_pacote) {
+        erro.retomada = estado;
+      }
+    }
     throw erro;
   }
 }
@@ -2770,11 +3066,14 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
 // Ao abrir, vídeos de renderizações anteriores guardados na saída
 // saem do armazenamento privado: depois de fechar e reabrir, eles não
 // têm mais caminho na tela, e centenas de megabytes parados pesam no
-// contêiner do aplicativo instalado. O pacote em uso e o vídeo da
-// sessão atual não são tocados; isto roda só na abertura, antes de
-// qualquer trabalho começar.
+// contêiner do aplicativo instalado. Havendo ponto de retomada
+// guardado, a saída fica: partes e estado são o caminho do botão
+// Retomar. Isto roda só na abertura, antes de qualquer trabalho.
 export async function limparSaidasAnteriores() {
   try {
+    // Ponto de retomada guardado preserva a saída inteira: é dele
+    // que o botão Retomar continua ao reabrir o aplicativo.
+    if (await lerEstadoRetomada()) return false;
     const raiz = await obterRaizArmazenamento();
     await comNovasTentativas(
       () => raiz.removeEntry('saida', { recursive: true }), 2);
