@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.6.4';
+export const VERSAO_APLICATIVO = '0.6.5';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -1441,7 +1441,19 @@ export class FonteVideo {
     // próximo quadro já estar decodificado quando o desenho pedir.
     const tetoAlimentacao = Math.min(this.info.totalQuadros - 1,
       indice + this.antecipacao);
-    const indiceTeto = this.indiceDecodificacaoPorQuadro.get(tetoAlimentacao);
+    // O teto de alimentação é um índice de decodificação, e a ordem
+    // de decodificação não acompanha a de apresentação no fim do
+    // segmento: com quadros B reordenados, o último quadro de
+    // apresentação pode ser decodificado antes dos quadros pedidos
+    // logo antes dele. O teto nunca fica abaixo da amostra do
+    // próprio quadro pedido, e alcançando o fim do segmento a
+    // alimentação vai até a última amostra, para o flush que
+    // entrega os quadros finais reordenados ser alcançado.
+    const indiceTeto = Math.max(
+      this.indiceDecodificacaoPorQuadro.get(tetoAlimentacao) ?? -1,
+      alvoDecodificacao ?? -1,
+      tetoAlimentacao >= this.info.totalQuadros - 1
+        ? this.info.amostras.length - 1 : -1);
     while (!this.saidas.has(indice)) {
       if (this.erro) throw this.erro;
       if (Date.now() > limite) {
@@ -1471,7 +1483,16 @@ export class FonteVideo {
       }
       if (this.saidas.has(indice)) break;
       if (this.proximaAmostra >= this.info.amostras.length) {
-        await this.decodificador.flush();
+        // Flush com prazo: decodificador que não entrega nem no
+        // flush vira defeito nomeado, nunca espera sem fim.
+        await Promise.race([this.decodificador.flush(),
+          esperarMs(15000).then(() => {
+            if (!this.saidas.has(indice)) {
+              throw new ErroPacote([defeito('decodificação do segmento',
+                `quadro ${indice} não entregue no flush em 15 s`,
+                'quadro decodificado pelo aparelho', ROTA_SERVIDOR)]);
+            }
+          })]);
         if (this.erro) throw this.erro;
         if (!this.saidas.has(indice)) {
           throw new ErroPacote([defeito('decodificação do segmento', `quadro ${indice} ausente na saída`,
@@ -2304,9 +2325,18 @@ export class MontadorMp4 {
   // blocos aguardando o armazenamento passam do limite, para a
   // memória não acumular o arquivo em formação se a escrita atrasar.
   async aguardarLimite(limiteBytes, sinal = null) {
+    let pendentesAnterior = this.bytesPendentes + this.blocoBytes;
+    let ultimoAvanco = Date.now();
     while (this.bytesPendentes + this.blocoBytes > limiteBytes) {
       if (sinal && sinal.cancelado) throw new ErroCancelamento();
       if (this.erro) throw this.erro;
+      const pendentes = this.bytesPendentes + this.blocoBytes;
+      if (pendentes < pendentesAnterior) {
+        pendentesAnterior = pendentes;
+        ultimoAvanco = Date.now();
+      } else if (Date.now() - ultimoAvanco > 20000) {
+        throw new Error('escrita do vídeo parada por 20 s no armazenamento do aparelho');
+      }
       this._fecharBloco();
       await new Promise((resolver) => {
         const limite = setTimeout(resolver, 250);
@@ -2342,8 +2372,18 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 // quando o aparelho o oferece, sem sondagem por temporizador; a
 // sondagem curta fica como rota para quem não declara o evento.
 async function aguardarFila(codificador, limite, sinal) {
+  let tamanhoAnterior = codificador.encodeQueueSize;
+  let ultimoAvanco = Date.now();
   while (codificador.encodeQueueSize > limite) {
     if (sinal && sinal.cancelado) throw new ErroCancelamento();
+    if (codificador.encodeQueueSize < tamanhoAnterior) {
+      tamanhoAnterior = codificador.encodeQueueSize;
+      ultimoAvanco = Date.now();
+    } else if (Date.now() - ultimoAvanco > 20000) {
+      throw new ErroPacote([defeito('codificação no aparelho',
+        `fila parada em ${codificador.encodeQueueSize} por 20 s`,
+        'fila do codificador drenando', ROTA_SERVIDOR)]);
+    }
     if ('ondequeue' in codificador) {
       await new Promise((resolver) => {
         const limiteTempo = setTimeout(resolver, 250);

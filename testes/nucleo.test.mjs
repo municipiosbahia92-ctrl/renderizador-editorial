@@ -613,3 +613,59 @@ test('fonte de vídeo antecipa quadros, lê em janela e salta pelo custo', async
     globalThis.EncodedVideoChunk = trechoAnterior;
   }
 });
+
+test('fim de segmento com quadros B reordenados entrega os quadros finais', async () => {
+  // Ordem de decodificação real de um segmento de 68 quadros: o
+  // último quadro de apresentação (67) é decodificado antes dos
+  // quadros 65 e 66. O teto de alimentação da antecipação nunca
+  // pode ficar abaixo da amostra do quadro pedido, senão os
+  // quadros finais nunca são alimentados e a decodificação vence
+  // o prazo sem entregar.
+  const ordemDecodificacao = [0, 4, 2, 1, 3, 8, 6, 5, 7, 12, 10, 9, 11,
+    16, 14, 13, 15, 20, 18, 17, 19, 24, 22, 21, 23, 28, 26, 25, 27,
+    32, 30, 29, 31, 36, 34, 33, 35, 40, 38, 37, 39, 44, 42, 41, 43,
+    48, 46, 45, 47, 52, 50, 49, 51, 56, 54, 53, 55, 60, 58, 57, 59,
+    64, 62, 61, 63, 67, 65, 66];
+  const total = ordemDecodificacao.length;
+  const amostras = ordemDecodificacao.map((quadro, i) => ({
+    indiceDecodificacao: i, quadro, deslocamento: i * 100,
+    tamanho: 100, chave: quadro === 0 }));
+  const info = { codec: 'avc1.640034', largura: 720, altura: 934,
+    avcC: new Uint8Array([1, 0x64, 0, 0x34]), amostras, totalQuadros: total };
+  const conteudo = new Uint8Array(total * 100);
+  const arquivo = { size: conteudo.length,
+    slice: (inicio, fim) => new Blob([conteudo.subarray(inicio, fim)]) };
+  class DecodificadorFalso {
+    constructor({ output }) { this.output = output; this.decodeQueueSize = 0; }
+    static async isConfigSupported(config) { return { supported: true, config }; }
+    configure() {}
+    decode(chunk) {
+      queueMicrotask(() => this.output({
+        timestamp: chunk.timestamp, displayWidth: 720, displayHeight: 934,
+        close: () => {} }));
+    }
+    async flush() {}
+    close() {}
+  }
+  class TrechoFalso {
+    constructor({ type, timestamp, data }) {
+      this.type = type; this.timestamp = timestamp; this.data = data;
+    }
+  }
+  const decodificadorAnterior = globalThis.VideoDecoder;
+  const trechoAnterior = globalThis.EncodedVideoChunk;
+  globalThis.VideoDecoder = DecodificadorFalso;
+  globalThis.EncodedVideoChunk = TrechoFalso;
+  try {
+    const fonte = new FonteVideo(arquivo, info);
+    await fonte.conferirSuporte();
+    for (let quadro = 0; quadro < total; quadro++) {
+      const imagem = await fonte.quadro(quadro);
+      assert.equal(Math.round(imagem.timestamp * 30 / 1000000), quadro);
+    }
+    fonte.fechar();
+  } finally {
+    globalThis.VideoDecoder = decodificadorAnterior;
+    globalThis.EncodedVideoChunk = trechoAnterior;
+  }
+});
