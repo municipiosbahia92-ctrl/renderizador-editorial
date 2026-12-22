@@ -56,11 +56,11 @@ async function sondarVideo() {
 }
 async function sondarAudio() {
   if (!('AudioEncoder' in window)) { registrar('audio-encoder', 'Codificação de áudio AAC dual-mono', false, 'AudioEncoder não está disponível neste navegador.'); return; }
-  const config = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 };
+  const config = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000, bitrateMode: 'constant' };
   try {
     const r = await AudioEncoder.isConfigSupported(config);
     registrar('audio-encoder', 'Codificação de áudio AAC dual-mono, 48 kHz, 128 kbps', !!r.supported,
-      r.supported ? 'Configuração aceita: AAC, 2 canais, 48 kHz, 128 kbps.' : 'Configuração AAC da peça não aceita.');
+      r.supported ? 'Configuração aceita: AAC, 2 canais, 48 kHz, 128 kbps em taxa constante.' : 'Configuração AAC da peça não aceita.');
   } catch (e) { registrar('audio-encoder', 'Codificação de áudio AAC dual-mono', false, String(e)); }
 }
 async function sondarArmazenamento() {
@@ -186,7 +186,7 @@ async function testeCurto() {
       },
       error: (e) => { erroAudio = String(e); },
     });
-    audioEncoder.configure({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 });
+    audioEncoder.configure({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000, bitrateMode: 'constant' });
     const amostras = 48000;
     const dados = new Float32Array(amostras * 2);
     for (let i = 0; i < amostras; i++) {
@@ -652,6 +652,7 @@ async function renderizar(opcoes = {}) {
   sinalRender = { cancelado: false };
   resultadoRender = null;
   $('cartao-pronto').hidden = true;
+  $('aviso-pronto').hidden = true;
   $('btn-renderizar').disabled = true;
   $('btn-renderizar-topo').disabled = true;
   $('btn-cancelar-render').hidden = false;
@@ -717,9 +718,22 @@ async function renderizar(opcoes = {}) {
       `(${String(relatorio.renderizacao.quadrosPorSegundo).replace('.', ',')} quadros/s).`;
     $('conferencias-pronto').innerHTML = relatorio.conferencias.map((x) =>
       `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
+    const defeitos = relatorio.defeitos || resultadoRender.defeitos || [];
+    if (defeitos.length) {
+      $('aviso-pronto').textContent =
+        'A conferência final nomeou defeito: ' +
+        defeitos.map((d) => `${d.item} — medido ${JSON.stringify(d.medido)}, vigente ${JSON.stringify(d.vigente)}. Rota: ${d.rota}.`).join(' ') +
+        ' O vídeo renderizado foi preservado: assista, salve em Fotos abaixo se quiser guardar esta cópia, baixe o relatório e decida renderizar de novo.';
+      $('aviso-pronto').hidden = false;
+    } else {
+      $('aviso-pronto').textContent = '';
+      $('aviso-pronto').hidden = true;
+    }
     $('cartao-pronto').hidden = false;
     $('passo4').focus({ preventScroll: true });
-    statusRender('Renderização concluída e arquivo conferido. Salve o vídeo em Fotos abaixo.');
+    statusRender(defeitos.length
+      ? 'Renderização concluída com defeito nomeado na conferência. O vídeo foi preservado abaixo, com Salvar em Fotos e o relatório disponíveis.'
+      : 'Renderização concluída e arquivo conferido. Salve o vídeo em Fotos abaixo.');
     $('cartao-pronto').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
     return resultadoRender;
   } catch (erro) {

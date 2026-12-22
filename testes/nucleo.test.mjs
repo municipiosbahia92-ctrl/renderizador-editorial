@@ -160,7 +160,57 @@ test('configurações candidatas declaram a calibragem vigente', () => {
   assert.equal(video.colorSpace.fullRange, false);
   const audio = configuracoesAudioCandidatas()[0];
   assert.deepEqual(audio, { codec: 'mp4a.40.2', sampleRate: 48000,
-    numberOfChannels: 2, bitrate: 128000 });
+    numberOfChannels: 2, bitrate: 128000, bitrateMode: 'constant' });
+});
+
+import { calibrarConfiguracaoAudio, escolherTentativaCalibracaoAudio,
+  proximaTaxaAudioSolicitada, selecionarTrechosCalibracaoAudio } from '../nucleo.js';
+
+test('calibração corrige a taxa solicitada na proporção do medido', () => {
+  // O caso do aparelho: 128 kbps solicitados entregaram 79,0 kbps.
+  assert.equal(proximaTaxaAudioSolicitada(128000, 79.0), 207000);
+  assert.equal(proximaTaxaAudioSolicitada(128000, 180), 91000);
+  assert.equal(proximaTaxaAudioSolicitada(320000, 79.0), 320000);
+  const escolhida = escolherTentativaCalibracaoAudio([
+    { taxaMedidaKbps: 79.0 }, { taxaMedidaKbps: 131.5 }, { taxaMedidaKbps: 160 }]);
+  assert.equal(escolhida.taxaMedidaKbps, 131.5);
+  const trechos = selecionarTrechosCalibracaoAudio(48000 * 100);
+  assert.equal(trechos.length, 4);
+  assert.ok(trechos.every((t) => t.quantidade === 96000));
+  assert.deepEqual(selecionarTrechosCalibracaoAudio(48000),
+    [{ inicioAmostras: 0, quantidade: 48000 }]);
+});
+
+test('calibração mede trechos reais e entra na faixa vigente', async () => {
+  // Codificador simulado com o comportamento do Safari no caso
+  // medido: entrega cerca de 62% da taxa solicitada.
+  class CodificadorSimulado {
+    constructor({ output }) { this.output = output; this.encodeQueueSize = 0; }
+    configure(config) { this.config = config; }
+    encode(dados) { this.amostras = (this.amostras || 0) + dados.numberOfFrames; }
+    async flush() {
+      const bytes = Math.round(this.config.bitrate * 0.617 *
+        (this.amostras / 48000) / 8);
+      this.output({ byteLength: bytes });
+    }
+    close() {}
+  }
+  const trecho = new Uint8Array(48000 * 4); // 1 s de s16 dual-mono
+  const resultado = await calibrarConfiguracaoAudio({
+    configInicial: configuracoesAudioCandidatas()[0],
+    trechos: [trecho, trecho],
+    ClasseAudioEncoder: CodificadorSimulado,
+    criarAudioData: (opcoes) => ({ ...opcoes, close() {} }),
+    sondarConfig: async (taxa) => configuracoesAudioCandidatas(taxa)[0],
+  });
+  assert.equal(resultado.tentativas.length, 2);
+  assert.ok(resultado.tentativas[0].taxaMedidaKbps < 110);
+  assert.equal(resultado.tentativas[1].taxaSolicitadaBps, 207000);
+  assert.equal(resultado.tentativas[1].bitrateMode, 'constant');
+  assert.equal(resultado.dentroDaFaixa, true);
+  assert.ok(resultado.taxaMedidaKbps >= 110 && resultado.taxaMedidaKbps <= 145);
+  assert.equal(resultado.config.bitrate, 207000);
+  assert.equal(resultado.config.bitrateMode, 'constant');
 });
 
 import { ArquivoMemoria, DiretorioMemoria, comNovasTentativas,
@@ -220,4 +270,86 @@ test('sondagem de armazenamento aprova na rota disponível', async () => {
   assert.equal(r.ok, true);
   assert.equal(r.bytes, 1024 * 1024);
   assert.ok(['armazenamento-privado', 'memoria'].includes(r.modo));
+});
+
+import { renderizarPacote } from '../nucleo.js';
+
+test('defeito na conferência final preserva e devolve o arquivo', async () => {
+  let instanciasAudio = 0;
+  class VideoEncoderSimulado {
+    static async isConfigSupported(config) { return { supported: true, config }; }
+    constructor({ output }) { this.output = output; this.encodeQueueSize = 0; }
+    configure() {}
+    encode(quadro, { keyFrame }) {
+      const dados = new Uint8Array(50000);
+      this.output({ byteLength: dados.length, timestamp: quadro.timestamp,
+        type: keyFrame ? 'key' : 'delta', copyTo: (destino) => destino.set(dados) },
+      { decoderConfig: { description: new Uint8Array(
+        [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
+    }
+    async flush() {}
+    close() {}
+  }
+  class AudioEncoderSimulado {
+    static async isConfigSupported(config) { return { supported: true, config }; }
+    constructor({ output }) {
+      this.output = output; this.encodeQueueSize = 0;
+      this.instancia = ++instanciasAudio; this.amostras = 0;
+    }
+    configure(config) { this.config = config; }
+    encode(dados) { this.amostras += dados.numberOfFrames; }
+    async flush() {
+      // Calibração (2ª instância) na faixa; renderização (1ª, criada antes) entrega
+      // taxa baixa, como no aparelho, para a conferência reprovar.
+      const bytes = this.instancia === 2
+        ? Math.round(this.amostras / 48000 * 16000) : 1000;
+      const dados = new Uint8Array(bytes);
+      this.output({ byteLength: bytes, timestamp: 0, duration: 1000000,
+        copyTo: (destino) => destino.set(dados) },
+      { decoderConfig: { description: new Uint8Array([0x11, 0x90]) } });
+    }
+    close() {}
+  }
+  const anteriores = {};
+  for (const nome of ['VideoEncoder', 'AudioEncoder', 'AudioData',
+    'VideoFrame', 'OffscreenCanvas']) anteriores[nome] = globalThis[nome];
+  globalThis.VideoEncoder = VideoEncoderSimulado;
+  globalThis.AudioEncoder = AudioEncoderSimulado;
+  globalThis.AudioData = class { constructor(opcoes) { Object.assign(this, opcoes); } close() {} };
+  globalThis.VideoFrame = class { constructor(_canvas, opcoes) { Object.assign(this, opcoes); } close() {} };
+  globalThis.OffscreenCanvas = class {
+    constructor(largura, altura) { this.width = largura; this.height = altura; }
+    getContext() { return {}; }
+  };
+  try {
+    const wav = new Uint8Array(44 + 48000 * 4);
+    const vista = new DataView(wav.buffer);
+    const texto = (pos, valor) => wav.set(new TextEncoder().encode(valor), pos);
+    texto(0, 'RIFF'); texto(8, 'WAVE'); texto(12, 'fmt '); texto(36, 'data');
+    vista.setUint32(16, 16, true); vista.setUint16(20, 1, true);
+    vista.setUint16(22, 2, true); vista.setUint32(24, 48000, true);
+    vista.setUint16(34, 16, true); vista.setUint32(40, 48000 * 4, true);
+    const pacote = {
+      manifesto: { pacote_id: 'teste', hash_pacote: 'a'.repeat(64),
+        producao: { portal: 'municipios-bahia', manchete: 'Teste',
+          slug: 'teste-preservado', hash_montagem: 'b'.repeat(64) } },
+      linha: { duracao_quadros: 30, audio: { arquivo: 'audio/audio-master.wav' } },
+      arquivo: async () => new Blob([wav]),
+    };
+    const resultado = await renderizarPacote(pacote, { desenhar: async () => {} });
+    assert.ok(resultado.arquivo.size > 1000000);
+    assert.equal(resultado.nomeArquivo, 'video-teste-preservado.mp4');
+    assert.equal(resultado.relatorio.conferenciaAprovada, false);
+    assert.ok(resultado.defeitos.some((d) => d.item === 'Taxa de áudio'));
+    assert.ok(resultado.relatorio.conferencias.some(
+      (c) => c.id === 'taxa-audio' && !c.ok));
+    assert.equal(resultado.relatorio.renderizacao.configuracaoAudio.bitrateMode,
+      'constant');
+    assert.equal(resultado.relatorio.renderizacao.calibracaoAudio.dentroDaFaixa, true);
+  } finally {
+    for (const [nome, valor] of Object.entries(anteriores)) {
+      if (valor === undefined) delete globalThis[nome];
+      else globalThis[nome] = valor;
+    }
+  }
 });

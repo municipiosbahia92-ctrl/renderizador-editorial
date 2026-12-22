@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.4.3';
+export const VERSAO_APLICATIVO = '0.4.4';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.0';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -1470,6 +1470,8 @@ export class ErroCancelamento extends Error {
 
 const TAXA_VIDEO_BPS = 12000000;
 const TAXA_AUDIO_BPS = 128000;
+const TAXA_AUDIO_MINIMA_KBPS = 110;
+const TAXA_AUDIO_MAXIMA_KBPS = 145;
 const AMOSTRAGEM_AUDIO = 48000;
 const AMOSTRAS_POR_QUADRO = AMOSTRAGEM_AUDIO / QUADROS_POR_SEGUNDO; // 1600
 
@@ -1488,12 +1490,154 @@ export function configuracoesVideoCandidatas() {
   }
   return candidatas;
 }
-export function configuracoesAudioCandidatas() {
+export function configuracoesAudioCandidatas(taxaSolicitadaBps = TAXA_AUDIO_BPS) {
+  // Taxa constante declarada: sem ela, o Safari pode tratar os
+  // 128 kbps como alvo variável e entregar bem abaixo no dual-mono,
+  // cujos canais idênticos são especialmente fáceis de comprimir.
+  // A segunda candidata mantém a taxa pedida para aparelhos que
+  // recusam a declaração do modo, e a calibração abaixo mede o
+  // resultado real nos dois casos.
   return [
-    { codec: 'mp4a.40.2', sampleRate: AMOSTRAGEM_AUDIO, numberOfChannels: 2, bitrate: TAXA_AUDIO_BPS },
-    { codec: 'mp4a.40.2', sampleRate: AMOSTRAGEM_AUDIO, numberOfChannels: 2 },
+    { codec: 'mp4a.40.2', sampleRate: AMOSTRAGEM_AUDIO, numberOfChannels: 2,
+      bitrate: taxaSolicitadaBps, bitrateMode: 'constant' },
+    { codec: 'mp4a.40.2', sampleRate: AMOSTRAGEM_AUDIO, numberOfChannels: 2,
+      bitrate: taxaSolicitadaBps },
   ];
 }
+
+// Próxima taxa a solicitar quando a medida sai da faixa vigente:
+// corrige na proporção entre o alvo de 128 kbps e o medido, com
+// limites sãos para AAC estéreo e passo mínimo para sempre avançar.
+export function proximaTaxaAudioSolicitada(taxaAtualBps, taxaMedidaKbps) {
+  if (!Number.isFinite(taxaAtualBps) || taxaAtualBps <= 0 ||
+      !Number.isFinite(taxaMedidaKbps) || taxaMedidaKbps <= 0) return taxaAtualBps;
+  const alvoKbps = TAXA_AUDIO_BPS / 1000;
+  const calculada = taxaAtualBps * alvoKbps / taxaMedidaKbps;
+  const limitada = Math.min(320000, Math.max(64000, calculada));
+  let proxima = Math.round(limitada / 1000) * 1000;
+  if (proxima === taxaAtualBps) {
+    proxima += taxaMedidaKbps < TAXA_AUDIO_MINIMA_KBPS ? 8000 : -8000;
+    proxima = Math.min(320000, Math.max(64000, proxima));
+  }
+  return proxima;
+}
+export function escolherTentativaCalibracaoAudio(tentativas) {
+  const alvoKbps = TAXA_AUDIO_BPS / 1000;
+  const distancia = (t) => {
+    if (t.taxaMedidaKbps >= TAXA_AUDIO_MINIMA_KBPS &&
+        t.taxaMedidaKbps <= TAXA_AUDIO_MAXIMA_KBPS) {
+      return Math.abs(t.taxaMedidaKbps - alvoKbps);
+    }
+    return 1000 + (t.taxaMedidaKbps < TAXA_AUDIO_MINIMA_KBPS
+      ? TAXA_AUDIO_MINIMA_KBPS - t.taxaMedidaKbps
+      : t.taxaMedidaKbps - TAXA_AUDIO_MAXIMA_KBPS);
+  };
+  return [...tentativas].sort((a, b) => distancia(a) - distancia(b))[0] || null;
+}
+
+async function sondarConfiguracaoAudio(Classe, taxaSolicitadaBps) {
+  for (const candidata of configuracoesAudioCandidatas(taxaSolicitadaBps)) {
+    try {
+      const resultado = await Classe.isConfigSupported(candidata);
+      // A candidata entra por baixo da resposta para a declaração de
+      // taxa constante não se perder se o aparelho a omitir ao
+      // normalizar a configuração aceita.
+      if (resultado.supported) return { ...candidata, ...(resultado.config || {}) };
+    } catch (_) { /* configuração recusada na sondagem; tenta a seguinte */ }
+  }
+  return null;
+}
+
+// Calibração da taxa AAC com trechos reais do áudio da peça, antes
+// da renderização: codifica os trechos, mede a taxa entregue e, se
+// ela sair da faixa vigente, solicita outra taxa na proporção do
+// desvio e mede de novo, até entrar na faixa ou esgotar as
+// tentativas. Devolve a configuração da melhor tentativa medida.
+export async function calibrarConfiguracaoAudio({
+  configInicial, trechos, ClasseAudioEncoder, criarAudioData = null,
+  sondarConfig = null, maximoTentativas = 4,
+}) {
+  const criarDados = criarAudioData || ((opcoes) => new AudioData(opcoes));
+  const sondar = sondarConfig ||
+    ((taxa) => sondarConfiguracaoAudio(ClasseAudioEncoder, taxa));
+  const totalAmostras = trechos.reduce((s, t) => s + Math.floor(t.length / 4), 0);
+  const tentativas = [];
+  let config = configInicial;
+  for (let tentativa = 0; tentativa < maximoTentativas && config; tentativa++) {
+    let bytes = 0;
+    let erro = null;
+    const codificador = new ClasseAudioEncoder({
+      output: (chunk) => { bytes += chunk.byteLength; },
+      error: (e) => { erro = erro || e; },
+    });
+    try {
+      codificador.configure(config);
+      let amostrasAlimentadas = 0;
+      for (const trecho of trechos) {
+        let pos = 0;
+        while (pos + 4 <= trecho.length) {
+          const quantidade = Math.min(AMOSTRAS_POR_QUADRO,
+            Math.floor((trecho.length - pos) / 4));
+          const dados = criarDados({
+            format: 's16', sampleRate: AMOSTRAGEM_AUDIO,
+            numberOfFrames: quantidade, numberOfChannels: 2,
+            timestamp: Math.round(amostrasAlimentadas * 1000000 / AMOSTRAGEM_AUDIO),
+            data: trecho.subarray(pos, pos + quantidade * 4),
+          });
+          codificador.encode(dados);
+          if (dados.close) dados.close();
+          amostrasAlimentadas += quantidade;
+          pos += quantidade * 4;
+          if (codificador.encodeQueueSize > 16) await esperar(2);
+        }
+      }
+      await codificador.flush();
+    } finally {
+      try { codificador.close(); } catch (_) { /* já fechado */ }
+    }
+    if (erro) throw erro;
+    const duracaoSegundos = totalAmostras / AMOSTRAGEM_AUDIO;
+    const taxaMedidaKbps = duracaoSegundos > 0
+      ? bytes * 8 / duracaoSegundos / 1000 : 0;
+    const registro = { config,
+      taxaSolicitadaBps: config.bitrate || TAXA_AUDIO_BPS,
+      bitrateMode: config.bitrateMode || null,
+      bytes, duracaoSegundos: Number(duracaoSegundos.toFixed(3)),
+      taxaMedidaKbps: Number(taxaMedidaKbps.toFixed(2)) };
+    tentativas.push(registro);
+    if (taxaMedidaKbps >= TAXA_AUDIO_MINIMA_KBPS &&
+        taxaMedidaKbps <= TAXA_AUDIO_MAXIMA_KBPS) break;
+    const proximaTaxa = proximaTaxaAudioSolicitada(
+      registro.taxaSolicitadaBps, taxaMedidaKbps);
+    if (proximaTaxa === registro.taxaSolicitadaBps) break;
+    config = await sondar(proximaTaxa);
+  }
+  const escolhida = escolherTentativaCalibracaoAudio(tentativas);
+  return { config: escolhida ? escolhida.config : configInicial,
+    tentativas: tentativas.map(({ config: _config, ...resto }) => resto),
+    taxaMedidaKbps: escolhida ? escolhida.taxaMedidaKbps : null,
+    dentroDaFaixa: !!escolhida &&
+      escolhida.taxaMedidaKbps >= TAXA_AUDIO_MINIMA_KBPS &&
+      escolhida.taxaMedidaKbps <= TAXA_AUDIO_MAXIMA_KBPS };
+}
+// Trechos reais para a calibração: janelas de dois segundos
+// espaçadas pela peça, para a medida representar a narração, as
+// pausas e o encerramento, e não um instante isolado.
+export function selecionarTrechosCalibracaoAudio(totalAmostras) {
+  const janela = Math.min(AMOSTRAGEM_AUDIO * 2, totalAmostras);
+  if (janela <= 0) return [];
+  if (totalAmostras <= janela * 2) return [{ inicioAmostras: 0, quantidade: totalAmostras }];
+  const trechos = [];
+  for (const fracao of [0.05, 0.35, 0.65, 0.9]) {
+    const inicioAmostras = Math.min(totalAmostras - janela,
+      Math.max(0, Math.floor(totalAmostras * fracao)));
+    if (!trechos.some((t) => t.inicioAmostras === inicioAmostras)) {
+      trechos.push({ inicioAmostras, quantidade: janela });
+    }
+  }
+  return trechos;
+}
+
 async function sondarConfiguracao(Classe, candidatas, item, vigente) {
   if (typeof Classe === 'undefined') {
     throw new ErroPacote([defeito(item, 'WebCodecs indisponível', vigente,
@@ -1502,7 +1646,7 @@ async function sondarConfiguracao(Classe, candidatas, item, vigente) {
   for (const candidata of candidatas) {
     try {
       const resultado = await Classe.isConfigSupported(candidata);
-      if (resultado.supported) return resultado.config || candidata;
+      if (resultado.supported) return { ...candidata, ...(resultado.config || {}) };
     } catch (_) { /* configuração recusada na sondagem; tenta a seguinte */ }
   }
   // Sem os campos opcionais, para aparelhos que recusam a declaração
@@ -1513,7 +1657,7 @@ async function sondarConfiguracao(Classe, candidatas, item, vigente) {
     delete essencial.latencyMode;
     try {
       const resultado = await Classe.isConfigSupported(essencial);
-      if (resultado.supported) return resultado.config || essencial;
+      if (resultado.supported) return { ...essencial, ...(resultado.config || {}) };
     } catch (_) { /* segue para a seguinte */ }
   }
   throw new ErroPacote([defeito(item, 'nenhuma configuração aceita pelo aparelho', vigente, ROTA_SERVIDOR)]);
@@ -2072,6 +2216,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       parcial: totalQuadros < pacote.linha.duracao_quadros },
   };
   let montador = null;
+  let arquivoFinalizado = false;
+  let montagemFinal = null;
   const progresso = (etapa, quadro, fracao) => {
     const decorridoMs = performance.now() - inicio;
     const velocidade = quadro > 0 ? quadro / (decorridoMs / 1000) : 0;
@@ -2088,16 +2234,18 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined,
     configuracoesVideoCandidatas(), 'codificação de vídeo',
     `H.264 ${LARGURA} × ${ALTURA}, ${QUADROS_POR_SEGUNDO} fps, cerca de 12 Mbps`);
-  const configAudio = await sondarConfiguracao(
+  let configAudio = await sondarConfiguracao(
     typeof AudioEncoder !== 'undefined' ? AudioEncoder : undefined,
     configuracoesAudioCandidatas(), 'codificação de áudio',
-    'AAC dual-mono, 48 kHz, 128 kbps');
+    'AAC dual-mono, 48 kHz, 128 kbps em taxa constante');
   relatorio.renderizacao.configuracaoVideo = {
     codec: configVideo.codec, bitrateMode: configVideo.bitrateMode || null,
     hardwareAcceleration: configVideo.hardwareAcceleration || null,
     taxaAlvoBps: configVideo.bitrate || TAXA_VIDEO_BPS };
   relatorio.renderizacao.configuracaoAudio = {
-    codec: configAudio.codec, taxaAlvoBps: configAudio.bitrate || null };
+    codec: configAudio.codec, bitrateMode: configAudio.bitrateMode || null,
+    taxaAlvoBps: TAXA_AUDIO_BPS,
+    taxaSolicitadaBps: configAudio.bitrate || null };
 
   const nomeArquivo = `video-${pacote.manifesto.producao.slug}.mp4`;
   const raiz = await obterRaizArmazenamento();
@@ -2160,6 +2308,39 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   const audioArquivo = await pacote.arquivo(pacote.linha.audio.arquivo);
   const cabecalhoAudio = analisarCabecalhoWav(
     await lerFatia(audioArquivo, 0, Math.min(audioArquivo.size, 1024 * 1024)));
+
+  // Calibração com trechos reais antes de renderizar: a taxa
+  // constante de 128 kbps é a primeira solicitação, e a medida nos
+  // trechos decide se outra taxa solicitada é necessária para a
+  // taxa entregue ficar entre 110 e 145 kbps.
+  progresso('preparando', 0, 0.015);
+  try {
+    const trechos = [];
+    for (const trecho of selecionarTrechosCalibracaoAudio(totalAmostrasAudio)) {
+      const inicioBytes = cabecalhoAudio.inicioDados + trecho.inicioAmostras * 4;
+      trechos.push(await lerFatia(audioArquivo, inicioBytes,
+        inicioBytes + trecho.quantidade * 4));
+    }
+    const calibracao = await calibrarConfiguracaoAudio({
+      configInicial: configAudio, trechos, ClasseAudioEncoder: AudioEncoder });
+    configAudio = calibracao.config;
+    relatorio.renderizacao.calibracaoAudio = {
+      tentativas: calibracao.tentativas,
+      taxaMedidaKbps: calibracao.taxaMedidaKbps,
+      dentroDaFaixa: calibracao.dentroDaFaixa,
+      faixaVigenteKbps: [TAXA_AUDIO_MINIMA_KBPS, TAXA_AUDIO_MAXIMA_KBPS] };
+    relatorio.renderizacao.configuracaoAudio = {
+      codec: configAudio.codec, bitrateMode: configAudio.bitrateMode || null,
+      taxaAlvoBps: TAXA_AUDIO_BPS,
+      taxaSolicitadaBps: configAudio.bitrate || null };
+  } catch (erroCalibracao) {
+    if (sinal.cancelado) throw new ErroCancelamento();
+    // Sem medida de calibração, a renderização segue com a taxa
+    // constante solicitada e a conferência final nomeia o resultado.
+    relatorio.renderizacao.calibracaoAudio = {
+      erro: String(erroCalibracao.message || erroCalibracao),
+      faixaVigenteKbps: [TAXA_AUDIO_MINIMA_KBPS, TAXA_AUDIO_MAXIMA_KBPS] };
+  }
   let amostrasAlimentadas = 0;
   const alimentarAudioAte = async (amostrasAlvo) => {
     while (amostrasAlimentadas < Math.min(amostrasAlvo, totalAmostrasAudio)) {
@@ -2225,7 +2406,9 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         totalQuadros, ROTA_SERVIDOR)]);
     }
     const montagem = await montador.finalizar(totalQuadros);
+    montagemFinal = montagem;
     await escrita.close();
+    arquivoFinalizado = true;
     relatorio.renderizacao.tempoMs = Math.round(performance.now() - inicio);
     relatorio.renderizacao.quadrosPorSegundo = Number(
       (totalQuadros / (relatorio.renderizacao.tempoMs / 1000)).toFixed(2));
@@ -2240,12 +2423,40 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     relatorio.conferencias = conferencia.conferencias;
     relatorio.especificacoes = conferencia.especificacoes;
     relatorio.identidadeCanais = conferencia.identidade;
-    if (conferencia.defeitos.length) throw new ErroPacote(conferencia.defeitos);
+    // Defeito nomeado na conferência não apaga a peça renderizada:
+    // o arquivo volta com o relatório e o aviso, e o editor decide
+    // salvar em Fotos ou renderizar de novo pela rota nomeada.
+    relatorio.defeitos = conferencia.defeitos;
+    relatorio.conferenciaAprovada = conferencia.defeitos.length === 0;
     progresso('concluido', totalQuadros, 1);
-    return { arquivo, nomeArquivo, relatorio };
+    return { arquivo, nomeArquivo, relatorio, defeitos: conferencia.defeitos };
   } catch (erro) {
     try { codificadorVideo.close(); } catch (_) { /* já fechado */ }
     try { codificadorAudio.close(); } catch (_) { /* já fechado */ }
+    if (arquivoFinalizado && !sinal.cancelado && erro instanceof ErroPacote) {
+      // A conferência final nomeou defeito sem devolver as medidas:
+      // o MP4 já fechado é preservado e devolvido com o aviso.
+      try {
+        const arquivo = await handle.getFile();
+        relatorio.defeitos = erro.defeitos;
+        relatorio.conferenciaAprovada = false;
+        relatorio.conferencias = erro.defeitos.map((d) => ({
+          id: 'conferencia', titulo: d.item, ok: false,
+          detalhe: `Medido ${JSON.stringify(d.medido)}, vigente ` +
+            `${JSON.stringify(d.vigente)}. Rota: ${d.rota}.` }));
+        relatorio.especificacoes = relatorio.especificacoes || {
+          bytesArquivo: arquivo.size,
+          duracaoSegundos: totalQuadros / QUADROS_POR_SEGUNDO,
+          video: { formato: 'avc1', largura: LARGURA, altura: ALTURA,
+            quadros: totalQuadros, quadrosChave: 0, taxaMbps: 0 },
+          audio: { formato: 'mp4a', canais: 2, amostragemHz: AMOSTRAGEM_AUDIO,
+            amostrasAac: 0, taxaKbps: 0, primingAmostras: 0 } };
+        relatorio.arquivo = { nome: nomeArquivo,
+          bytes: montagemFinal ? montagemFinal.bytesArquivo : arquivo.size };
+        progresso('concluido', totalQuadros, 1);
+        return { arquivo, nomeArquivo, relatorio, defeitos: erro.defeitos };
+      } catch (_) { /* sem leitura do arquivo, o erro original segue */ }
+    }
     try { await escrita.abort(); } catch (_) { /* escrita já encerrada */ }
     try { await pastaSaida.removeEntry(nomeArquivo); } catch (_) { /* arquivo parcial já removido */ }
     throw erro;
