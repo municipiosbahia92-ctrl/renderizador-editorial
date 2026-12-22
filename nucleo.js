@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.6.0';
+export const VERSAO_APLICATIVO = '0.6.1';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -291,37 +291,56 @@ export class Sha256 {
       const j = desloc + i * 4;
       w[i] = (bloco[j] << 24) | (bloco[j + 1] << 16) | (bloco[j + 2] << 8) | bloco[j + 3];
     }
-    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
     for (let i = 16; i < 64; i++) {
-      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
-      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      const x = w[i - 15]; const y = w[i - 2];
+      const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+      const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
       w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
     }
     let [a, b, c, d, e, f, g, h] = this.estado;
     for (let i = 0; i < 64; i++) {
-      const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const s1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^
+        ((e >>> 25) | (e << 7));
       const ch = (e & f) ^ (~e & g);
       const t1 = (h + s1 + ch + K_SHA256[i] + w[i]) | 0;
-      const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const s0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^
+        ((a >>> 22) | (a << 10));
       const maj = (a & b) ^ (a & c) ^ (b & c);
       const t2 = (s0 + maj) | 0;
       h = g; g = f; f = e; e = (d + t1) | 0;
       d = c; c = b; b = a; a = (t1 + t2) | 0;
     }
-    const novos = [a, b, c, d, e, f, g, h];
-    for (let i = 0; i < 8; i++) this.estado[i] = (this.estado[i] + novos[i]) | 0;
+    const estado = this.estado;
+    estado[0] = (estado[0] + a) | 0; estado[1] = (estado[1] + b) | 0;
+    estado[2] = (estado[2] + c) | 0; estado[3] = (estado[3] + d) | 0;
+    estado[4] = (estado[4] + e) | 0; estado[5] = (estado[5] + f) | 0;
+    estado[6] = (estado[6] + g) | 0; estado[7] = (estado[7] + h) | 0;
   }
   atualizar(dados) {
     const bytes = dados instanceof Uint8Array ? dados : new Uint8Array(dados);
     this.total += bytes.length;
-    let junto = bytes;
+    let pos = 0;
+    // O resto guardado tem menos de 64 bytes: completa só esse bloco
+    // e processa o corpo direto nos bytes recebidos, sem copiar o
+    // trecho inteiro a cada atualização durante a extração do pacote.
     if (this.resto.length) {
-      junto = new Uint8Array(this.resto.length + bytes.length);
-      junto.set(this.resto); junto.set(bytes, this.resto.length);
+      const falta = 64 - this.resto.length;
+      if (bytes.length < falta) {
+        const resto = new Uint8Array(this.resto.length + bytes.length);
+        resto.set(this.resto); resto.set(bytes, this.resto.length);
+        this.resto = resto;
+        return this;
+      }
+      const bloco = new Uint8Array(64);
+      bloco.set(this.resto);
+      bloco.set(bytes.subarray(0, falta), this.resto.length);
+      this._bloco(bloco, 0);
+      pos = falta;
+      this.resto = new Uint8Array(0);
     }
-    const cheios = junto.length - (junto.length % 64);
-    for (let i = 0; i < cheios; i += 64) this._bloco(junto, i);
-    this.resto = junto.slice(cheios);
+    const cheios = bytes.length - ((bytes.length - pos) % 64);
+    for (let i = pos; i < cheios; i += 64) this._bloco(bytes, i);
+    this.resto = bytes.slice(cheios);
     return this;
   }
   hex() {
@@ -858,8 +877,24 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
   }
 
   const raizPacote = await limparPastaPacote();
+  const inicioExtracao = performance.now();
   let lidos = 0;
-  for (const entrada of entradas) {
+  let ultimoProgressoExtracao = 0;
+  const avisarExtracao = (caminho, forcar = false) => {
+    const agora = performance.now();
+    if (!forcar && agora - ultimoProgressoExtracao < 100) return;
+    ultimoProgressoExtracao = agora;
+    aoProgresso({ etapa: 'extracao', arquivo: caminho,
+      bytesLidos: lidos, bytesTotal: bytesDescompactados,
+      fracao: bytesDescompactados ? Math.min(1, lidos / bytesDescompactados) : 1 });
+  };
+  // Três arquivos por vez: a descompressão e a escrita de um arquivo
+  // aproveitam a espera dos outros, sem multiplicar a memória — cada
+  // fluxo trabalha com trechos de até 1 MB. Tamanhos e SHA-256 de
+  // cada arquivo seguem conferidos durante a própria leitura.
+  let proximaEntrada = 0;
+  let erroExtracao = null;
+  const extrairUma = async (entrada) => {
     const registro = inventario.get(entrada.caminho);
     const esperadoBytes = entrada.caminho === 'manifesto.json' ? entrada.tamanho : registro.bytes;
     if (entrada.tamanho !== esperadoBytes) {
@@ -868,11 +903,12 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
     const handle = await handleArquivoArmazenamento(raizPacote, entrada.caminho, true);
     const resumo = new Sha256();
     let bytes = 0;
-    const lidosAntes = lidos;
+    let contribuicao = 0;
     const extrair = async () => {
       resumo.reiniciar();
+      lidos -= contribuicao;
       bytes = 0;
-      lidos = lidosAntes;
+      contribuicao = 0;
       const escrita = await comNovasTentativas(() => handle.createWritable());
       try {
         const leitor = (await fluxoEntrada(arquivoZip, entrada)).getReader();
@@ -885,10 +921,9 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
             throw new ErroPacote([defeito(`tamanho de ${entrada.caminho}`, bytes, esperadoBytes)]);
           }
           await escrita.write(value);
+          contribuicao += value.length;
           lidos += value.length;
-          aoProgresso({ etapa: 'extracao', arquivo: entrada.caminho,
-            bytesLidos: lidos, bytesTotal: bytesDescompactados,
-            fracao: bytesDescompactados ? lidos / bytesDescompactados : 1 });
+          avisarExtracao(entrada.caminho);
         }
         await escrita.close();
       } catch (erro) {
@@ -903,7 +938,19 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
     if (registro && resumo.hex() !== registro.sha256) {
       throw new ErroPacote([defeito(`sha256 de ${entrada.caminho}`, resumo.hex(), registro.sha256)]);
     }
-  }
+  };
+  const trabalhadorExtracao = async () => {
+    while (!erroExtracao && proximaEntrada < entradas.length) {
+      const entrada = entradas[proximaEntrada++];
+      try { await extrairUma(entrada); }
+      catch (erro) { erroExtracao = erroExtracao || erro; }
+    }
+  };
+  await Promise.all([trabalhadorExtracao(), trabalhadorExtracao(),
+    trabalhadorExtracao()]);
+  if (erroExtracao) throw erroExtracao;
+  avisarExtracao(entradas.length ? entradas[entradas.length - 1].caminho : '', true);
+  relatorio.temposMs = { extracaoEConferencia: Math.round(performance.now() - inicioExtracao) };
   registrar('integridade', 'Integridade dos arquivos',
     `${entradas.length} arquivos extraídos em fluxo, tamanhos e SHA-256 conferindo com o inventário.`);
 
@@ -1118,21 +1165,43 @@ export function analisarCabecalhoWav(bytes) {
   return { ...formato, dadosBytes, inicioDados, amostras: Math.floor(dadosBytes / bytesPorAmostra) };
 }
 
+// Executa tarefas independentes com teto de concorrência, na ordem
+// de chegada dos resultados para quem chama conferir depois.
+async function emParalelo(itens, limite, tarefa) {
+  let proximo = 0;
+  const trabalhador = async () => {
+    while (proximo < itens.length) {
+      const item = itens[proximo++];
+      await tarefa(item);
+    }
+  };
+  await Promise.all(Array.from(
+    { length: Math.min(limite, itens.length) }, trabalhador));
+}
+
 async function validarMidiaPacote(pacote, registrar) {
+  const inicioValidacao = performance.now();
   const { manifesto, linha } = pacote;
   const defeitos = [];
   const videos = new Map();
+  const arquivosVideo = [...new Set(linha.camadas
+    .filter((c) => c.tipo === 'segmento-video' || c.tipo === 'vinheta')
+    .map((c) => c.arquivo))];
+  const errosVideo = new Map();
+  await emParalelo(arquivosVideo, 8, async (caminho) => {
+    try {
+      videos.set(caminho, await analisarMp4Arquivo(await pacote.arquivo(caminho)));
+    } catch (erro) {
+      if (erro instanceof ErroPacote) errosVideo.set(caminho, erro);
+      else throw erro;
+    }
+  });
   for (const camada of linha.camadas) {
     if (camada.tipo !== 'segmento-video' && camada.tipo !== 'vinheta') continue;
-    if (!videos.has(camada.arquivo)) {
-      const arquivo = await pacote.arquivo(camada.arquivo);
-      try {
-        videos.set(camada.arquivo, await analisarMp4Arquivo(arquivo));
-      } catch (erro) {
-        if (erro instanceof ErroPacote) defeitos.push(...erro.defeitos.map((d) => ({ ...d, item: `${d.item} em ${camada.arquivo}` })));
-        else throw erro;
-        continue;
-      }
+    if (errosVideo.has(camada.arquivo)) {
+      defeitos.push(...errosVideo.get(camada.arquivo).defeitos
+        .map((d) => ({ ...d, item: `${d.item} em ${camada.arquivo}` })));
+      continue;
     }
     const info = videos.get(camada.arquivo);
     const esperado = camada.tipo === 'vinheta' ? [1080, 1920] : [720, 934];
@@ -1165,31 +1234,36 @@ async function validarMidiaPacote(pacote, registrar) {
 
   if (typeof createImageBitmap !== 'undefined') {
     const imagens = new Map();
-    const conferirImagem = async (caminho, esperado) => {
-      const arquivo = await pacote.arquivo(caminho);
-      const bitmap = await createImageBitmap(arquivo);
-      imagens.set(caminho, bitmap);
+    // Fotografias e miniaturas são conferidas e liberadas: decodificar
+    // todas e guardar os bitmaps pela sessão inteira pesaria na
+    // memória do aparelho. O desenhador decodifica a fotografia da
+    // janela em uso e libera ao sair dela. Ficam guardadas só as
+    // imagens fixas da composição: foto inferior, título e marca.
+    const tarefasImagem = [{ caminho: 'midia/foto-inferior.jpg',
+      esperado: [1080, 519], guardar: true }];
+    const vistos = new Set(['midia/foto-inferior.jpg']);
+    for (const camada of linha.camadas) {
+      if (!['fotografia', 'camada-grafica', 'marca-dagua'].includes(camada.tipo) ||
+          vistos.has(camada.arquivo)) continue;
+      vistos.add(camada.arquivo);
+      tarefasImagem.push({ caminho: camada.arquivo,
+        esperado: camada.tipo === 'fotografia' ? null
+          : [camada.destino.largura, camada.destino.altura],
+        guardar: camada.tipo !== 'fotografia' });
+    }
+    for (const nome of ['abertura', 'meio', 'fecho']) {
+      tarefasImagem.push({ caminho: `graficos/miniatura-${nome}.jpg`,
+        esperado: [360, 640], guardar: false });
+    }
+    await emParalelo(tarefasImagem, 4, async ({ caminho, esperado, guardar }) => {
+      const bitmap = await createImageBitmap(await pacote.arquivo(caminho));
       if (esperado && (bitmap.width !== esperado[0] || bitmap.height !== esperado[1])) {
         defeitos.push(defeito(`dimensões de ${caminho}`, `${bitmap.width} × ${bitmap.height}`,
           `${esperado[0]} × ${esperado[1]}`));
       }
-      return bitmap;
-    };
-    await conferirImagem('midia/foto-inferior.jpg', [1080, 519]);
-    for (const camada of linha.camadas) {
-      if (['fotografia', 'camada-grafica', 'marca-dagua'].includes(camada.tipo) &&
-          !imagens.has(camada.arquivo)) {
-        const esperado = camada.tipo === 'fotografia' ? null
-          : [camada.destino.largura, camada.destino.altura];
-        await conferirImagem(camada.arquivo, esperado);
-      }
-    }
-    for (const nome of ['abertura', 'meio', 'fecho']) {
-      const caminho = `graficos/miniatura-${nome}.jpg`;
-      const bitmap = await conferirImagem(caminho, [360, 640]);
-      bitmap.close();
-      imagens.delete(caminho);
-    }
+      if (guardar) imagens.set(caminho, bitmap);
+      else bitmap.close();
+    });
     pacote.imagens = imagens;
     if (!defeitos.length) {
       registrar('imagens', 'Fotografias e camadas gráficas',
@@ -1222,6 +1296,8 @@ async function validarMidiaPacote(pacote, registrar) {
   if (manifesto.producao.encerramento === 'vinheta' && !videos.has('midia/vinheta.mp4')) {
     throw new ErroPacote([defeito('vinheta do encerramento', 'não conferida', 'presente e conferida')]);
   }
+  pacote.relatorio.temposMs = { ...(pacote.relatorio.temposMs || {}),
+    validacaoMidia: Math.round(performance.now() - inicioValidacao) };
 }
 
 // Decodificação quadro a quadro de um segmento: alimenta as amostras em
@@ -1239,6 +1315,26 @@ export class FonteVideo {
     this.quadroGuardado = null;
     this.indiceGuardado = -1;
     this.ultimoPedido = -1;
+    // Índices resolvidos uma vez: quadro de apresentação para a
+    // amostra em ordem de decodificação, e a lista de quadros-chave
+    // para o retorno no tempo sem varrer as amostras a cada salto.
+    this.indiceDecodificacaoPorQuadro = new Map(
+      info.amostras.map((a) => [a.quadro, a.indiceDecodificacao]));
+    this.chaves = info.amostras.filter((a) => a.chave)
+      .sort((a, b) => a.quadro - b.quadro);
+    if (!this.chaves.length && info.amostras.length) {
+      this.chaves = [info.amostras[0]];
+    }
+    // Janela de leitura do arquivo: as amostras de um segmento são
+    // contíguas no mdat, então uma leitura de até 1 MB serve dezenas
+    // de amostras, em vez de uma leitura por amostra no armazenamento.
+    this.janela = null;
+    this.avisosSaida = [];
+    // Quadros decodificados à frente do pedido: o decodificador
+    // trabalha enquanto o desenho e a codificação acontecem, com
+    // teto pequeno para a memória — vinheta em 1080 × 1920 guarda
+    // menos quadros que o segmento em 720 × 934.
+    this.antecipacao = info.largura * info.altura > 720 * 934 ? 4 : 8;
   }
   configuracao() {
     return this.configuracaoEscolhida || { codec: this.info.codec,
@@ -1265,17 +1361,31 @@ export class FonteVideo {
       `${this.info.codec} ${this.info.largura} × ${this.info.altura}`,
       'configuração H.264 aceita pelo aparelho', ROTA_SERVIDOR)]);
   }
+  _avisarSaida() {
+    const avisos = this.avisosSaida;
+    this.avisosSaida = [];
+    for (const resolver of avisos) resolver();
+  }
+  _esperarSaida() {
+    return new Promise((resolver) => {
+      const limite = setTimeout(resolver, 250);
+      this.avisosSaida.push(() => { clearTimeout(limite); resolver(); });
+    });
+  }
   _abrir() {
     this.fecharDecodificador();
+    if (this.quadroGuardado) this.quadroGuardado.close();
+    this.quadroGuardado = null;
+    this.indiceGuardado = -1;
     this.erro = null;
-    this.saidas.clear();
     this.decodificador = new VideoDecoder({
       output: (quadro) => {
         const indice = Math.round(quadro.timestamp * QUADROS_POR_SEGUNDO / 1000000);
         if (this.saidas.has(indice)) this.saidas.get(indice).close();
         this.saidas.set(indice, quadro);
+        this._avisarSaida();
       },
-      error: (erro) => { this.erro = erro; },
+      error: (erro) => { this.erro = erro; this._avisarSaida(); },
     });
     this.decodificador.configure(this.configuracao());
   }
@@ -1286,58 +1396,107 @@ export class FonteVideo {
     }
     for (const quadro of this.saidas.values()) quadro.close();
     this.saidas.clear();
+    this._avisarSaida();
   }
   fechar() {
     this.fecharDecodificador();
     if (this.quadroGuardado) this.quadroGuardado.close();
     this.quadroGuardado = null;
     this.indiceGuardado = -1;
+    this.janela = null;
+    this.ultimoPedido = -1;
+  }
+  _chavePara(indice) {
+    let escolhida = this.chaves[0];
+    for (const chave of this.chaves) {
+      if (chave.quadro > indice) break;
+      escolhida = chave;
+    }
+    return escolhida;
+  }
+  async _dadosAmostra(amostra) {
+    const inicio = amostra.deslocamento;
+    const fim = inicio + amostra.tamanho;
+    const janela = this.janela;
+    if (!janela || inicio < janela.inicio || fim > janela.fim) {
+      const leituraFim = Math.min(this.arquivo.size,
+        Math.max(fim, inicio + 1024 * 1024));
+      const bytes = await lerFatia(this.arquivo, inicio, leituraFim);
+      this.janela = { inicio, fim: inicio + bytes.length, bytes };
+    }
+    const atual = this.janela;
+    return atual.bytes.subarray(inicio - atual.inicio, fim - atual.inicio);
   }
   async quadro(indice) {
     if (!inteiro(indice) || indice < 0 || indice >= this.info.totalQuadros) {
       throw new ErroPacote([defeito('quadro da fonte', indice, `entre 0 e ${this.info.totalQuadros - 1}`)]);
     }
     if (indice === this.indiceGuardado && this.quadroGuardado) return this.quadroGuardado;
-    if (!this.decodificador || indice < this.ultimoPedido) {
-      const chaves = this.info.amostras.filter((a) => a.chave && a.quadro <= indice);
-      const chave = chaves.length ? chaves[chaves.length - 1] : this.info.amostras[0];
+    const alvoDecodificacao = this.indiceDecodificacaoPorQuadro.get(indice);
+    // Rota pelo custo: avançar alimentando as amostras intermediárias
+    // só vale perto do pedido. Salto longo para frente — janela de
+    // calibração, prévia declarada — reinicia no quadro-chave anterior
+    // ao alvo em vez de decodificar e descartar o caminho inteiro.
+    let reiniciar = !this.decodificador || indice < this.ultimoPedido;
+    if (!reiniciar && alvoDecodificacao != null &&
+        alvoDecodificacao - this.proximaAmostra > 24) {
+      const chave = this._chavePara(indice);
+      if (alvoDecodificacao - this.proximaAmostra >
+          alvoDecodificacao - chave.indiceDecodificacao + 24) {
+        reiniciar = true;
+      }
+    }
+    if (reiniciar) {
+      const chave = this._chavePara(indice);
       this._abrir();
       this.proximaAmostra = chave.indiceDecodificacao;
     }
     this.ultimoPedido = indice;
     const limite = Date.now() + 30000;
+    // Alimenta até a antecipação declarada além do pedido, para o
+    // próximo quadro já estar decodificado quando o desenho pedir.
+    const tetoAlimentacao = Math.min(this.info.totalQuadros - 1,
+      indice + this.antecipacao);
+    const indiceTeto = this.indiceDecodificacaoPorQuadro.get(tetoAlimentacao);
     while (!this.saidas.has(indice)) {
       if (this.erro) throw this.erro;
       if (Date.now() > limite) {
         throw new ErroPacote([defeito('decodificação do segmento', `quadro ${indice} não entregue em 30 s`,
           'quadro decodificado pelo aparelho', ROTA_SERVIDOR)]);
       }
-      if (this.proximaAmostra < this.info.amostras.length) {
-        if (this.decodificador.decodeQueueSize > 8) {
-          await new Promise((r) => setTimeout(r, 2));
-          continue;
-        }
+      let alimentou = false;
+      while (this.proximaAmostra < this.info.amostras.length &&
+          (indiceTeto == null || this.proximaAmostra <= indiceTeto) &&
+          this.decodificador.decodeQueueSize <= 8 &&
+          (alvoDecodificacao == null ||
+            this.proximaAmostra <= alvoDecodificacao ||
+            this.saidas.size <= this.antecipacao + 4)) {
         const amostra = this.info.amostras[this.proximaAmostra++];
-        const dados = await lerFatia(this.arquivo, amostra.deslocamento,
-          amostra.deslocamento + amostra.tamanho);
+        const dados = await this._dadosAmostra(amostra);
         this.decodificador.decode(new EncodedVideoChunk({
           type: amostra.chave ? 'key' : 'delta',
           timestamp: Math.round(amostra.quadro * 1000000 / QUADROS_POR_SEGUNDO),
           duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
           data: dados,
         }));
-        // Cede a vez para a saída do decodificador chegar.
-        await new Promise((r) => setTimeout(r, 0));
-      } else {
+        alimentou = true;
+        if (this.saidas.has(indice)) break;
+      }
+      for (const [saidaIndice, quadroSaida] of this.saidas) {
+        if (saidaIndice < indice) { quadroSaida.close(); this.saidas.delete(saidaIndice); }
+      }
+      if (this.saidas.has(indice)) break;
+      if (this.proximaAmostra >= this.info.amostras.length) {
         await this.decodificador.flush();
         if (this.erro) throw this.erro;
         if (!this.saidas.has(indice)) {
           throw new ErroPacote([defeito('decodificação do segmento', `quadro ${indice} ausente na saída`,
             'quadro decodificado pelo aparelho', ROTA_SERVIDOR)]);
         }
+        break;
       }
-      for (const [saidaIndice, quadroSaida] of this.saidas) {
-        if (saidaIndice < indice) { quadroSaida.close(); this.saidas.delete(saidaIndice); }
+      if (!alimentou || this.decodificador.decodeQueueSize > 8) {
+        await this._esperarSaida();
       }
     }
     const quadro = this.saidas.get(indice);
@@ -1368,48 +1527,139 @@ export class Renderizador {
     this.camadasOrdenadas = [...pacote.linha.camadas]
       .sort((a, b) => a.ordem - b.ordem);
     this.gradientes = new Map();
+    this.suportesConferidos = new Map();
+    this.assinaturaAtiva = null;
+  }
+  async _conferirSuporte(fonte) {
+    // Segmentos da mesma peça dividem codec e dimensões: a sondagem
+    // de suporte roda uma vez por configuração distinta, e a
+    // configuração aceita vale para as fontes iguais seguintes.
+    const chave = `${fonte.info.codec}|${fonte.info.largura}x${fonte.info.altura}`;
+    if (this.suportesConferidos.has(chave)) {
+      fonte.configuracaoEscolhida = {
+        ...this.suportesConferidos.get(chave), description: fonte.info.avcC };
+      return;
+    }
+    const config = await fonte.conferirSuporte();
+    this.suportesConferidos.set(chave, config);
+  }
+  async _fonteVideo(camada) {
+    let fonte = this.fontes.get(camada.arquivo);
+    if (!fonte) {
+      const arquivo = await this.pacote.arquivo(camada.arquivo);
+      const info = this.pacote.videos.get(camada.arquivo) ||
+        await analisarMp4Arquivo(arquivo);
+      fonte = new FonteVideo(arquivo, info);
+      await this._conferirSuporte(fonte);
+      this.fontes.set(camada.arquivo, fonte);
+    }
+    return fonte;
   }
   async preparar() {
+    // Só as imagens fixas da composição nascem aqui. Fontes de vídeo
+    // e fotografias nascem na janela em que aparecem: preparar
+    // dezenas de decodificadores e bitmaps antes da pauta aparecer
+    // custava tempo e memória sem uso imediato. O suporte de
+    // decodificação é conferido por configuração distinta, usando
+    // uma fonte representativa de cada codec e dimensões.
+    const representativas = new Map();
     for (const camada of this.pacote.linha.camadas) {
-      if ((camada.tipo === 'segmento-video' || camada.tipo === 'vinheta') &&
-          !this.fontes.has(camada.arquivo)) {
-        const arquivo = await this.pacote.arquivo(camada.arquivo);
-        const info = this.pacote.videos.get(camada.arquivo) || await analisarMp4Arquivo(arquivo);
-        const fonte = new FonteVideo(arquivo, info);
-        await fonte.conferirSuporte();
-        this.fontes.set(camada.arquivo, fonte);
-      }
-      if (['fotografia', 'foto-inferior', 'camada-grafica', 'marca-dagua'].includes(camada.tipo) &&
-          !this.imagens.has(camada.arquivo)) {
-        this.imagens.set(camada.arquivo, await createImageBitmap(await this.pacote.arquivo(camada.arquivo)));
+      if (camada.tipo === 'segmento-video' || camada.tipo === 'vinheta') {
+        const info = this.pacote.videos.get(camada.arquivo);
+        if (info) {
+          const chave = `${info.codec}|${info.largura}x${info.altura}`;
+          if (!representativas.has(chave)) representativas.set(chave, camada);
+        }
       }
     }
+    await Promise.all([...representativas.values()]
+      .map((camada) => this._fonteVideo(camada)));
+    const fixas = this.pacote.linha.camadas.filter((camada) =>
+      ['foto-inferior', 'camada-grafica', 'marca-dagua'].includes(camada.tipo) &&
+      !this.imagens.has(camada.arquivo));
+    await emParalelo(fixas, 4, async (camada) => {
+      if (!this.imagens.has(camada.arquivo)) {
+        this.imagens.set(camada.arquivo,
+          await createImageBitmap(await this.pacote.arquivo(camada.arquivo)));
+      }
+    });
     return this;
   }
   fechar() {
     for (const fonte of this.fontes.values()) fonte.fechar();
     this.fontes.clear();
+    for (const bitmap of this.imagens.values()) {
+      if (bitmap && bitmap.close) bitmap.close();
+    }
+    this.imagens.clear();
+    this.assinaturaAtiva = null;
+  }
+  // Libera decodificadores, quadros guardados e fotografias fora da
+  // janela ativa: numa peça de dezenas de segmentos, manter tudo
+  // aberto até o fim acumula sessões de decodificação e quadros em
+  // memória. A fonte liberada reabre no quadro-chave se o desenho
+  // voltar a ela, como na prévia e nas janelas de calibração.
+  _liberarInativas(camadas) {
+    const videosAtivos = new Set();
+    const fotosAtivas = new Set();
+    for (const camada of camadas) {
+      if (camada.tipo === 'segmento-video' || camada.tipo === 'vinheta') {
+        videosAtivos.add(camada.arquivo);
+      } else if (camada.tipo === 'fotografia') {
+        fotosAtivas.add(camada.arquivo);
+      }
+    }
+    const assinatura = [...videosAtivos, '|', ...fotosAtivas].join(',');
+    if (assinatura === this.assinaturaAtiva) return;
+    this.assinaturaAtiva = assinatura;
+    for (const [arquivo, fonte] of this.fontes) {
+      if (!videosAtivos.has(arquivo) && fonte.decodificador) fonte.fechar();
+    }
+    const arquivosFoto = new Set(this.pacote.linha.camadas
+      .filter((c) => c.tipo === 'fotografia').map((c) => c.arquivo));
+    for (const arquivo of arquivosFoto) {
+      if (!fotosAtivas.has(arquivo) && this.imagens.has(arquivo)) {
+        const bitmap = this.imagens.get(arquivo);
+        if (bitmap && bitmap.close) bitmap.close();
+        this.imagens.delete(arquivo);
+      }
+    }
   }
   async desenhar(ctx, quadro) {
     const { linha } = this.pacote;
     if (!inteiro(quadro) || quadro < 0 || quadro >= linha.duracao_quadros) {
       throw new ErroPacote([defeito('quadro da peça', quadro, `entre 0 e ${linha.duracao_quadros - 1}`)]);
     }
+    const camadas = this.camadasOrdenadas
+      .filter((c) => quadro >= c.inicio_quadro && quadro < c.fim_quadro);
+    this._liberarInativas(camadas);
     ctx.save();
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.fillStyle = linha.fundo || '#06132b';
-    ctx.fillRect(0, 0, LARGURA, ALTURA);
+    // O fundo só é pintado quando as camadas opacas ativas não cobrem
+    // o quadro inteiro: vídeo na área superior e foto fixa na
+    // inferior, ou a vinheta em tela cheia, já cobrem cada pixel.
+    let coberturaAte = 0;
+    const faixas = camadas
+      .filter((c) => c.destino && c.destino.x <= 0 &&
+        c.destino.largura >= LARGURA && opacidadeCamada(c, quadro) >= 1 &&
+        ['segmento-video', 'vinheta', 'fotografia', 'foto-inferior'].includes(c.tipo))
+      .map((c) => [c.destino.y, c.destino.y + c.destino.altura])
+      .sort((a, b) => a[0] - b[0]);
+    for (const [inicioFaixa, fimFaixa] of faixas) {
+      if (inicioFaixa > coberturaAte) break;
+      coberturaAte = Math.max(coberturaAte, fimFaixa);
+    }
+    if (coberturaAte < ALTURA) {
+      ctx.fillStyle = linha.fundo || '#06132b';
+      ctx.fillRect(0, 0, LARGURA, ALTURA);
+    }
     const desenhadas = [];
-    const camadas = this.camadasOrdenadas
-      .filter((c) => quadro >= c.inicio_quadro && quadro < c.fim_quadro);
     for (const camada of camadas) {
       const opacidade = opacidadeCamada(camada, quadro);
       if (opacidade <= 0) continue;
-      ctx.save();
-      ctx.globalAlpha = opacidade;
       const destino = camada.destino;
       if (camada.tipo === 'degrade') {
         let gradiente = this.gradientes.get(camada.id);
@@ -1422,8 +1672,11 @@ export class Renderizador {
           }
           this.gradientes.set(camada.id, gradiente);
         }
+        ctx.save();
+        ctx.globalAlpha = opacidade;
         ctx.fillStyle = gradiente;
         ctx.fillRect(destino.x, destino.y, destino.largura, destino.altura);
+        ctx.restore();
         desenhadas.push({ id: camada.id, tipo: camada.tipo, opacidade });
       } else {
         let fonte;
@@ -1431,28 +1684,46 @@ export class Renderizador {
         let origemAltura;
         let quadroFonte = null;
         if (camada.tipo === 'segmento-video' || camada.tipo === 'vinheta') {
-          const fonteVideo = this.fontes.get(camada.arquivo);
-          if (!fonteVideo) throw new Error(`Fonte de vídeo não preparada: ${camada.arquivo}`);
+          const fonteVideo = await this._fonteVideo(camada);
           quadroFonte = camada.fonte_quadro_inicial + (quadro - camada.inicio_quadro);
           fonte = await fonteVideo.quadro(quadroFonte);
           origemLargura = fonte.displayWidth || fonte.codedWidth;
           origemAltura = fonte.displayHeight || fonte.codedHeight;
         } else {
           fonte = this.imagens.get(camada.arquivo);
-          if (!fonte) throw new Error(`Imagem não preparada: ${camada.arquivo}`);
+          if (!fonte) {
+            fonte = await createImageBitmap(
+              await this.pacote.arquivo(camada.arquivo));
+            this.imagens.set(camada.arquivo, fonte);
+          }
           origemLargura = fonte.width;
           origemAltura = fonte.height;
         }
         const movimento = movimentoCamada(camada, quadro);
         const retangulo = retanguloCover(origemLargura, origemAltura, destino, movimento);
-        ctx.beginPath();
-        ctx.rect(destino.x, destino.y, destino.largura, destino.altura);
-        ctx.clip();
-        ctx.drawImage(fonte, retangulo.x, retangulo.y, retangulo.largura, retangulo.altura);
+        const exato = retangulo.x === destino.x && retangulo.y === destino.y &&
+          retangulo.largura === destino.largura &&
+          retangulo.altura === destino.altura;
+        if (opacidade >= 1 && exato) {
+          // Sem recorte nem alfa para aplicar: o desenho direto
+          // produz os mesmos pixels sem salvar e restaurar o estado.
+          ctx.drawImage(fonte, retangulo.x, retangulo.y,
+            retangulo.largura, retangulo.altura);
+        } else {
+          ctx.save();
+          ctx.globalAlpha = opacidade;
+          if (!exato) {
+            ctx.beginPath();
+            ctx.rect(destino.x, destino.y, destino.largura, destino.altura);
+            ctx.clip();
+          }
+          ctx.drawImage(fonte, retangulo.x, retangulo.y,
+            retangulo.largura, retangulo.altura);
+          ctx.restore();
+        }
         desenhadas.push({ id: camada.id, tipo: camada.tipo, opacidade,
           quadroFonte, movimento, retangulo });
       }
-      ctx.restore();
     }
     ctx.restore();
     return { quadro, camadas: desenhadas };
@@ -1659,15 +1930,15 @@ export async function calibrarConfiguracaoVideo({
           timestamp: Math.round(posicao * 1000000 / QUADROS_POR_SEGUNDO),
           duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
         });
-        codificador.encode(quadroVideo, { keyFrame: posicao % 60 === 0 });
-        if (quadroVideo.close) quadroVideo.close();
+        try {
+          codificador.encode(quadroVideo, { keyFrame: posicao % 60 === 0 });
+        } finally {
+          if (quadroVideo.close) quadroVideo.close();
+        }
         // Mesmo contrafluxo da renderização: a fila do codificador
         // fica curta para a medida das janelas representar o regime
         // em que a peça inteira será codificada.
-        while (codificador.encodeQueueSize > 4) {
-          if (sinal && sinal.cancelado) throw new ErroCancelamento();
-          await esperar(2);
-        }
+        await aguardarFila(codificador, 4, sinal);
       }
       await codificador.flush();
     } finally {
@@ -1798,11 +2069,11 @@ export async function calibrarConfiguracaoAudio({
             timestamp: Math.round(amostrasAlimentadas * 1000000 / AMOSTRAGEM_AUDIO),
             data: trecho.subarray(pos, pos + quantidade * 4),
           });
-          codificador.encode(dados);
-          if (dados.close) dados.close();
+          try { codificador.encode(dados); }
+          finally { if (dados.close) dados.close(); }
           amostrasAlimentadas += quantidade;
           pos += quantidade * 4;
-          if (codificador.encodeQueueSize > 16) await esperar(2);
+          await aguardarFila(codificador, 16, null);
         }
       }
       await codificador.flush();
@@ -2219,35 +2490,104 @@ export class MontadorMp4 {
     this.audio = { amostras: [], primingAmostras: 0 };
     this.fila = Promise.resolve();
     this.erro = null;
+    // Amostras codificadas chegam em ordem de arquivo e são
+    // coalescidas em blocos de escrita: uma amostra AAC tem poucas
+    // centenas de bytes e escrever cada uma separadamente no
+    // armazenamento privado multiplica as operações do sistema.
+    // O bloco fechado é escrito de uma vez, na posição declarada,
+    // mantendo a escrita idempotente para nova tentativa.
+    this.blocoPartes = [];
+    this.blocoBytes = 0;
+    this.blocoPosicao = 0;
+    this.bytesPendentes = 0;
+    this.bytesPendentesMaximo = 0;
+    this.escritas = 0;
+    this.avisosDrenagem = [];
   }
   async iniciar() {
     const ftyp = caixaFtyp();
     await this.escrever(0, ftyp);
+    this.escritas++;
     this.inicioMdat = ftyp.length;
     const cabecalho = new Uint8Array(16);
     const vista = new DataView(cabecalho.buffer);
     vista.setUint32(0, 1);
     cabecalho.set(new TextEncoder().encode('mdat'), 4);
     await this.escrever(this.inicioMdat, cabecalho);
+    this.escritas++;
     this.posicao = this.inicioMdat + 16;
+    this.blocoPosicao = this.posicao;
+  }
+  _enfileirarEscrita(posicao, bytes) {
+    this.bytesPendentes += bytes.length;
+    this.bytesPendentesMaximo = Math.max(
+      this.bytesPendentesMaximo, this.bytesPendentes);
+    this.fila = this.fila.then(async () => {
+      await this.escrever(posicao, bytes);
+      this.escritas++;
+    }).catch((erro) => { this.erro = this.erro || erro; })
+      .finally(() => {
+        this.bytesPendentes -= bytes.length;
+        const avisos = this.avisosDrenagem;
+        this.avisosDrenagem = [];
+        for (const resolver of avisos) resolver();
+      });
+  }
+  _fecharBloco() {
+    if (!this.blocoBytes) return;
+    let bloco;
+    if (this.blocoPartes.length === 1) {
+      bloco = this.blocoPartes[0];
+    } else {
+      bloco = new Uint8Array(this.blocoBytes);
+      let pos = 0;
+      for (const parte of this.blocoPartes) {
+        bloco.set(parte, pos);
+        pos += parte.length;
+      }
+    }
+    const posicao = this.blocoPosicao;
+    this.blocoPartes = [];
+    this.blocoBytes = 0;
+    this.blocoPosicao = this.posicao;
+    this._enfileirarEscrita(posicao, bloco);
+  }
+  _adicionar(bytes) {
+    if (!this.blocoBytes) this.blocoPosicao = this.posicao;
+    this.blocoPartes.push(bytes);
+    this.blocoBytes += bytes.length;
+    this.posicao += bytes.length;
+    if (this.blocoBytes >= 512 * 1024) this._fecharBloco();
   }
   adicionarVideo(bytes, quadro, chave) {
     const amostra = { tamanho: bytes.length, deslocamento: this.posicao, quadro, chave };
     this.video.amostras.push(amostra);
-    this.posicao += bytes.length;
-    this.fila = this.fila.then(() => this.escrever(amostra.deslocamento, bytes))
-      .catch((erro) => { this.erro = this.erro || erro; });
+    this._adicionar(bytes);
     return amostra;
   }
   adicionarAudio(bytes, duracaoAmostras) {
     const amostra = { tamanho: bytes.length, deslocamento: this.posicao, duracaoAmostras };
     this.audio.amostras.push(amostra);
-    this.posicao += bytes.length;
-    this.fila = this.fila.then(() => this.escrever(amostra.deslocamento, bytes))
-      .catch((erro) => { this.erro = this.erro || erro; });
+    this._adicionar(bytes);
     return amostra;
   }
+  // Contrafluxo da escrita: quem alimenta aguarda aqui quando os
+  // blocos aguardando o armazenamento passam do limite, para a
+  // memória não acumular o arquivo em formação se a escrita atrasar.
+  async aguardarLimite(limiteBytes, sinal = null) {
+    while (this.bytesPendentes + this.blocoBytes > limiteBytes) {
+      if (sinal && sinal.cancelado) throw new ErroCancelamento();
+      if (this.erro) throw this.erro;
+      this._fecharBloco();
+      await new Promise((resolver) => {
+        const limite = setTimeout(resolver, 250);
+        this.avisosDrenagem.push(() => { clearTimeout(limite); resolver(); });
+      });
+    }
+    if (this.erro) throw this.erro;
+  }
   async finalizar(duracaoQuadros) {
+    this._fecharBloco();
     await this.fila;
     if (this.erro) throw this.erro;
     const tamanhoMdat = this.posicao - this.inicioMdat;
@@ -2257,18 +2597,36 @@ export class MontadorMp4 {
     cabecalho.set(new TextEncoder().encode('mdat'), 4);
     vista.setBigUint64(8, BigInt(tamanhoMdat));
     await this.escrever(this.inicioMdat, cabecalho);
+    this.escritas++;
     const moov = construirMoov({ duracaoQuadros, video: this.video, audio: this.audio });
     await this.escrever(this.posicao, moov);
+    this.escritas++;
     this.posicao += moov.length;
-    return { bytesArquivo: this.posicao, bytesMoov: moov.length, bytesMdat: tamanhoMdat };
+    return { bytesArquivo: this.posicao, bytesMoov: moov.length,
+      bytesMdat: tamanhoMdat, escritas: this.escritas,
+      bytesPendentesMaximo: this.bytesPendentesMaximo };
   }
 }
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+// Espera a fila do codificador drenar pelo evento de saída da fila
+// quando o aparelho o oferece, sem sondagem por temporizador; a
+// sondagem curta fica como rota para quem não declara o evento.
 async function aguardarFila(codificador, limite, sinal) {
   while (codificador.encodeQueueSize > limite) {
     if (sinal && sinal.cancelado) throw new ErroCancelamento();
-    await esperar(2);
+    if ('ondequeue' in codificador) {
+      await new Promise((resolver) => {
+        const limiteTempo = setTimeout(resolver, 250);
+        codificador.ondequeue = () => {
+          clearTimeout(limiteTempo);
+          codificador.ondequeue = null;
+          resolver();
+        };
+      });
+    } else {
+      await esperar(2);
+    }
   }
 }
 
@@ -2390,15 +2748,25 @@ async function medirIdentidadeCanais(arquivo, audio) {
   });
   decodificador.configure({ codec: 'mp4a.40.2', sampleRate: AMOSTRAGEM_AUDIO,
     numberOfChannels: 2, description: new Uint8Array([0x11, 0x90]) });
-  for (let i = 0; i < limite; i++) {
-    const dados = await lerFatia(arquivo, audio.deslocamentos[i],
-      audio.deslocamentos[i] + audio.tamanhos[i]);
-    decodificador.decode(new EncodedAudioChunk({
-      type: 'key', timestamp: Math.round(i * 1024 * 1000000 / AMOSTRAGEM_AUDIO), data: dados }));
-    if (decodificador.decodeQueueSize > 16) await esperar(2);
+  // Uma leitura do trecho inicial inteiro serve todas as amostras
+  // medidas, em vez de uma leitura por amostra AAC.
+  const inicioTrecho = limite ? audio.deslocamentos[0] : 0;
+  const fimTrecho = limite
+    ? audio.deslocamentos[limite - 1] + audio.tamanhos[limite - 1] : 0;
+  const trecho = limite ? await lerFatia(arquivo, inicioTrecho, fimTrecho)
+    : new Uint8Array(0);
+  try {
+    for (let i = 0; i < limite; i++) {
+      const desloc = audio.deslocamentos[i] - inicioTrecho;
+      decodificador.decode(new EncodedAudioChunk({
+        type: 'key', timestamp: Math.round(i * 1024 * 1000000 / AMOSTRAGEM_AUDIO),
+        data: trecho.subarray(desloc, desloc + audio.tamanhos[i]) }));
+      if (decodificador.decodeQueueSize > 16) await esperar(2);
+    }
+    await decodificador.flush();
+  } finally {
+    decodificador.close();
   }
-  await decodificador.flush();
-  decodificador.close();
   if (erro) throw erro;
   const rmsSinal = amostrasMedidas ? Math.sqrt(somaQuadradosSinal / amostrasMedidas) : 0;
   const rmsDiferenca = amostrasMedidas ? Math.sqrt(somaQuadradosDiferenca / amostrasMedidas) : 0;
@@ -2445,6 +2813,10 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       bytesEscritos: montador ? montador.posicao : 0 });
   };
 
+  // Medidas por fase para o relatório: onde o tempo da renderização
+  // foi gasto neste aparelho, sem custo por quadro além de relógio.
+  const desempenho = { desenhoEDecodificacaoMs: 0, alimentacaoAudioMs: 0,
+    esperaFilaVideoMs: 0, esperaEscritaMs: 0, calibracaoMs: 0 };
   progresso('preparando', 0, 0.01);
   let configVideo = await sondarConfiguracao(
     typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined,
@@ -2491,7 +2863,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   const codificadorVideo = new VideoEncoder({
     output: (chunk, metadata) => {
       try {
-        if (metadata && metadata.decoderConfig && metadata.decoderConfig.description) {
+        if (!descricaoAvcC && metadata && metadata.decoderConfig &&
+            metadata.decoderConfig.description) {
           descricaoAvcC = new Uint8Array(metadata.decoderConfig.description);
         }
         const dados = new Uint8Array(chunk.byteLength);
@@ -2505,7 +2878,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   const codificadorAudio = new AudioEncoder({
     output: (chunk, metadata) => {
       try {
-        if (metadata && metadata.decoderConfig && metadata.decoderConfig.description) {
+        if (!descricaoAac && metadata && metadata.decoderConfig &&
+            metadata.decoderConfig.description) {
           descricaoAac = [...new Uint8Array(metadata.decoderConfig.description)];
         }
         if (primeiroTimestampAudio === null) primeiroTimestampAudio = chunk.timestamp;
@@ -2523,7 +2897,9 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     ? new OffscreenCanvas(LARGURA, ALTURA)
     : document.createElement('canvas');
   canvas.width = LARGURA; canvas.height = ALTURA;
-  const ctx = canvas.getContext('2d');
+  // Composição opaca em todos os quadros: o contexto sem alfa evita
+  // trabalho de transparência no desenho e na cópia para o codificador.
+  const ctx = canvas.getContext('2d', { alpha: false });
 
   // Calibração com quadros reais antes da única renderização: oito
   // janelas de sessenta quadros distribuídas do início ao fim da
@@ -2533,6 +2909,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   // 11 Mbps, meio da faixa vigente de 10 a 12 Mbps. Com a solicitação
   // calibrada, a peça inteira renderiza uma única vez, logo abaixo.
   progresso('preparando', 0, 0.012);
+  const inicioCalibracao = performance.now();
   try {
     const quadrosCalibracao = selecionarQuadrosCalibracaoVideo(totalQuadros);
     const calibracaoVideo = await calibrarConfiguracaoVideo({
@@ -2612,24 +2989,43 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       erro: String(erroCalibracao.message || erroCalibracao),
       faixaVigenteKbps: [TAXA_AUDIO_MINIMA_KBPS, TAXA_AUDIO_MAXIMA_KBPS] };
   }
+  desempenho.calibracaoMs = Math.round(performance.now() - inicioCalibracao);
+  // Áudio alimentado de uma janela deslizante de dois segundos do
+  // WAV: uma leitura serve sessenta quadros de vídeo, em vez de uma
+  // leitura de 6,4 KB por quadro antes de cada desenho. O PCM
+  // entregue ao codificador é o mesmo, amostra a amostra.
   let amostrasAlimentadas = 0;
+  let janelaAudio = null;
   const alimentarAudioAte = async (amostrasAlvo) => {
-    while (amostrasAlimentadas < Math.min(amostrasAlvo, totalAmostrasAudio)) {
-      if (sinal.cancelado) throw new ErroCancelamento();
-      const quantidade = Math.min(AMOSTRAS_POR_QUADRO,
-        totalAmostrasAudio - amostrasAlimentadas);
-      const inicioBytes = cabecalhoAudio.inicioDados + amostrasAlimentadas * 4;
-      const bytes = await lerFatia(audioArquivo, inicioBytes, inicioBytes + quantidade * 4);
-      const dados = new AudioData({
-        format: 's16', sampleRate: AMOSTRAGEM_AUDIO, numberOfFrames: quantidade,
-        numberOfChannels: 2,
-        timestamp: Math.round(amostrasAlimentadas * 1000000 / AMOSTRAGEM_AUDIO),
-        data: bytes,
-      });
-      codificadorAudio.encode(dados);
-      dados.close();
-      amostrasAlimentadas += quantidade;
-      await aguardarFila(codificadorAudio, 16, sinal);
+    const inicioAlimentacao = performance.now();
+    try {
+      while (amostrasAlimentadas < Math.min(amostrasAlvo, totalAmostrasAudio)) {
+        if (sinal.cancelado) throw new ErroCancelamento();
+        if (!janelaAudio || amostrasAlimentadas < janelaAudio.inicioAmostras ||
+            amostrasAlimentadas >= janelaAudio.fimAmostras) {
+          const inicioBytes = cabecalhoAudio.inicioDados + amostrasAlimentadas * 4;
+          const bytes = await lerFatia(audioArquivo, inicioBytes,
+            Math.min(audioArquivo.size, inicioBytes + AMOSTRAGEM_AUDIO * 2 * 4));
+          janelaAudio = { inicioAmostras: amostrasAlimentadas,
+            fimAmostras: amostrasAlimentadas + Math.floor(bytes.length / 4), bytes };
+        }
+        const quantidade = Math.min(AMOSTRAS_POR_QUADRO,
+          totalAmostrasAudio - amostrasAlimentadas,
+          janelaAudio.fimAmostras - amostrasAlimentadas);
+        const desloc = (amostrasAlimentadas - janelaAudio.inicioAmostras) * 4;
+        const dados = new AudioData({
+          format: 's16', sampleRate: AMOSTRAGEM_AUDIO, numberOfFrames: quantidade,
+          numberOfChannels: 2,
+          timestamp: Math.round(amostrasAlimentadas * 1000000 / AMOSTRAGEM_AUDIO),
+          data: janelaAudio.bytes.subarray(desloc, desloc + quantidade * 4),
+        });
+        try { codificadorAudio.encode(dados); }
+        finally { dados.close(); }
+        amostrasAlimentadas += quantidade;
+        await aguardarFila(codificadorAudio, 16, sinal);
+      }
+    } finally {
+      desempenho.alimentacaoAudioMs += performance.now() - inicioAlimentacao;
     }
   };
 
@@ -2641,17 +3037,29 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       if (sinal.cancelado) throw new ErroCancelamento();
       if (erroCodificacao) throw erroCodificacao;
       await alimentarAudioAte((quadro + 1) * AMOSTRAS_POR_QUADRO);
+      const inicioDesenho = performance.now();
       await renderizador.desenhar(ctx, quadro);
-      if (opcoes.aoQuadro && (quadro % 15 === 0 || quadro === totalQuadros - 1)) {
+      desempenho.desenhoEDecodificacaoMs += performance.now() - inicioDesenho;
+      if (opcoes.aoQuadro && (quadro % 30 === 0 || quadro === totalQuadros - 1)) {
         opcoes.aoQuadro(canvas, quadro);
       }
       const quadroVideo = new VideoFrame(canvas, {
         timestamp: Math.round(quadro * 1000000 / QUADROS_POR_SEGUNDO),
         duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
       });
-      codificadorVideo.encode(quadroVideo, { keyFrame: quadro % 60 === 0 });
-      quadroVideo.close();
+      try {
+        codificadorVideo.encode(quadroVideo, { keyFrame: quadro % 60 === 0 });
+      } finally {
+        quadroVideo.close();
+      }
+      const inicioEsperaFila = performance.now();
       await aguardarFila(codificadorVideo, 4, sinal);
+      desempenho.esperaFilaVideoMs += performance.now() - inicioEsperaFila;
+      if (montador.bytesPendentes + montador.blocoBytes > 8 * 1024 * 1024) {
+        const inicioEsperaEscrita = performance.now();
+        await montador.aguardarLimite(8 * 1024 * 1024, sinal);
+        desempenho.esperaEscritaMs += performance.now() - inicioEsperaEscrita;
+      }
       if (quadro % 5 === 0 || quadro === totalQuadros - 1) {
         progresso('renderizando', quadro + 1,
           0.02 + 0.93 * (quadro + 1) / totalQuadros);
@@ -2685,6 +3093,14 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       (totalQuadros / (relatorio.renderizacao.tempoMs / 1000)).toFixed(2));
     relatorio.renderizacao.descricaoAacDoCodificador = descricaoAac;
     relatorio.renderizacao.primingAmostras = montador.audio.primingAmostras;
+    relatorio.renderizacao.desempenho = {
+      calibracaoMs: desempenho.calibracaoMs,
+      desenhoEDecodificacaoMs: Math.round(desempenho.desenhoEDecodificacaoMs),
+      alimentacaoAudioMs: Math.round(desempenho.alimentacaoAudioMs),
+      esperaFilaVideoMs: Math.round(desempenho.esperaFilaVideoMs),
+      esperaEscritaMs: Math.round(desempenho.esperaEscritaMs),
+      escritasArquivo: montagem.escritas,
+      bytesPendentesEscritaMaximo: montagem.bytesPendentesMaximo };
     relatorio.arquivo = { nome: nomeArquivo, bytes: montagem.bytesArquivo };
 
     progresso('conferindo', totalQuadros, 0.99);

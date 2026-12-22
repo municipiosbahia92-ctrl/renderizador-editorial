@@ -11,7 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#06132B}body{background:#06132B;color:#FFFFFF}</style>
-<link rel="stylesheet" href="styles.css?v=0.6.0">
+<link rel="stylesheet" href="styles.css?v=0.6.1">
+<link rel="modulepreload" href="nucleo.js?v=0.6.1">
 </head>
 <body>
 <a class="pular" href="#passo1">Pular para adicionar o pacote</a>
@@ -21,7 +22,7 @@
       <span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10 9.2v5.6L15 12z" fill="currentColor" stroke="none"/></svg></span>
       <div>
         <h1>Renderizador Editorial</h1>
-        <p class="versao-cabecalho">Versão <span id="versao-app">0.6.0</span></p>
+        <p class="versao-cabecalho">Versão <span id="versao-app">0.6.1</span></p>
       </div>
       <button id="btn-menu" class="btn-menu" type="button" aria-label="Abrir menu: ajuda, configurações e diagnóstico" aria-haspopup="true" aria-expanded="false" aria-controls="menu-painel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
@@ -102,7 +103,7 @@
       <button id="btn-renderizar-topo" class="primary">Começar renderização</button>
       <button id="btn-trocar-pacote" class="secondary discreto">Trocar pacote</button>
     </div>
-    <details class="previa-caixa">
+    <details class="previa-caixa" id="caixa-previa">
       <summary>Especificações e prévia dos quadros</summary>
     <ul id="especificacoes-pauta" class="especificacoes"></ul>
     <h3>Prévia dos quadros desenhados neste aparelho</h3>
@@ -196,7 +197,7 @@
       <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Estado offline: conferindo…</span></span>
       <button id="btn-buscar-atualizacao" class="secondary">Buscar atualização</button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.6.0. Toque em Buscar atualização para conferir se há uma versão nova.</p>  </section>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.6.1. Toque em Buscar atualização para conferir se há uma versão nova.</p>  </section>
   <section class="card" id="cartao-historico" aria-labelledby="titulo-historico">
     <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19a2 2 0 0 1 2-2h13"/></svg>Textos guardados</p>
     <h2 id="titulo-historico" tabindex="-1">Histórico</h2>
@@ -299,7 +300,7 @@
     <p id="espaco-temporarios" role="status" aria-live="polite">Espaço dos temporários: conferindo…</p>
     <button id="btn-limpar-temporarios" class="secondary">Limpar arquivos temporários</button>
     <p id="status-limpeza" role="status" aria-live="polite"></p>
-    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.6.0</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
+    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.6.1</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
   </section>
   <section class="card" id="cartao-sondagem">
     <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg>Diagnóstico</p>
@@ -383,6 +384,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.6.0"></script>
+<script type="module" src="app.js?v=0.6.1"></script>
 </body>
 </html>

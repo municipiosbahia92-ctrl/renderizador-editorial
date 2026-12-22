@@ -3,9 +3,9 @@
 // A atualização baixa a versão nova completa para a cópia dela e só
 // assume quando o editor confirma fora de uma renderização; até lá, a
 // versão em uso segue inteira, sem mistura de arquivos entre versões.
-const CACHE = 'renderizador-editorial-v0.6.0';
-const ASSETS = ['./', './index.html', './styles.css?v=0.6.0',
-  './app.js?v=0.6.0', './nucleo.js?v=0.6.0',
+const CACHE = 'renderizador-editorial-v0.6.1';
+const ASSETS = ['./index.html', './styles.css?v=0.6.1',
+  './app.js?v=0.6.1', './nucleo.js?v=0.6.1',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(
@@ -16,6 +16,11 @@ self.addEventListener('activate', (event) => {
     .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
+let promessaCache = null;
+function cacheAberto() {
+  if (!promessaCache) promessaCache = caches.open(CACHE);
+  return promessaCache;
+}
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
@@ -24,12 +29,12 @@ self.addEventListener('fetch', (event) => {
   const navegacao = event.request.mode === 'navigate';
   const ehArquivoDoAplicativo = ASSETS.includes(caminho) || navegacao;
   if (!ehArquivoDoAplicativo) return;
-  event.respondWith(caches.open(CACHE).then(async (cache) => {
+  event.respondWith(cacheAberto().then(async (cache) => {
     const guardado = await cache.match(navegacao ? './index.html' : event.request,
       { ignoreSearch: navegacao });
     if (guardado) return guardado;
     const resposta = await fetch(event.request);
-    if (resposta.ok) cache.put(event.request, resposta.clone());
+    if (resposta.ok) event.waitUntil(cache.put(event.request, resposta.clone()));
     return resposta;
   }));
 });

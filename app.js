@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip } from './nucleo.js?v=0.6.0';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip } from './nucleo.js?v=0.6.1';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -624,7 +624,9 @@ async function carregarPacote(arquivo) {
     // rola até ele: a prévia dos quadros vem depois, sem esconder a ação.
     $('cartao-pauta').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
     $('btn-renderizar-topo').focus({ preventScroll: true });
-    enfileirarDesenho(0, 'Abertura');
+    // A prévia do quadro de abertura nasce ao abrir a caixa da
+    // prévia, não escondida atrás dela disputando decodificador com
+    // a renderização que o editor pode começar em seguida.
   } catch (erro) {
     registrarDiagnosticoEntrada('entrega-conferida', {
       resultado: erro instanceof ErroPacote ? 'pacote-recusado' : 'falha-ao-abrir',
@@ -966,6 +968,7 @@ async function importarPacotePorLink() {
     if (total > limite) throw new Error('pacote acima do limite de importação');
     const partes = [];
     let recebidos = 0;
+    let ultimoProgressoLink = 0;
     if (resposta.body && resposta.body.getReader) {
       const leitor = resposta.body.getReader();
       for (;;) {
@@ -975,8 +978,13 @@ async function importarPacotePorLink() {
         if (recebidos > limite) { await leitor.cancel(); throw new Error('pacote acima do limite de importação'); }
         partes.push(value);
         if (total) {
-          $('progresso-pacote').value = recebidos / total;
-          statusPacote(`Baixando o pacote pelo link neste aparelho · ${Math.round(recebidos / total * 100)}%`);
+          const agoraProgresso = performance.now();
+          if (agoraProgresso - ultimoProgressoLink >= 150 ||
+              recebidos >= total) {
+            ultimoProgressoLink = agoraProgresso;
+            $('progresso-pacote').value = recebidos / total;
+            statusPacote(`Baixando o pacote pelo link neste aparelho · ${Math.round(recebidos / total * 100)}%`);
+          }
         }
       }
     } else {
@@ -1054,6 +1062,12 @@ if (window.matchMedia('(display-mode: standalone)').matches || navigator.standal
   const rota = $('rota-safari');
   if (rota) rota.hidden = false;
 }
+$('caixa-previa')?.addEventListener('toggle', (evento) => {
+  if (evento.target.open && pacoteAtual && renderizadorAtual &&
+      !relatorioPrevia.quadrosDesenhados.length) {
+    enfileirarDesenho(0, 'Abertura');
+  }
+});
 $('btn-desenhar').addEventListener('click', () => enfileirarDesenho($('quadro-escolhido').value));
 $('quadro-controle').addEventListener('change', (evento) => enfileirarDesenho(evento.target.value));
 $('quadro-escolhido').addEventListener('change', (evento) => enfileirarDesenho(evento.target.value));
@@ -1072,6 +1086,7 @@ const BANCO_HISTORICO = 'renderizador-editorial-historico';
 let registrosHistorico = [];
 let registroHistoricoAberto = null;
 let historicoCarregado = false;
+let historicoSujo = true;
 function abrirBancoHistorico() {
   return new Promise((resolve, reject) => {
     if (!('indexedDB' in window)) { reject(new Error('IndexedDB indisponível')); return; }
@@ -1115,6 +1130,23 @@ async function guardarRegistroHistorico(registro) {
   desenharHistorico();
   return registro;
 }
+// Vários registros numa transação só e um redesenho no fim:
+// exportar e importar não abrem o banco nem remontam a lista por
+// registro guardado.
+async function guardarRegistrosHistorico(registros) {
+  for (const registro of registros) {
+    const i = registrosHistorico.findIndex((r) => r.id === registro.id);
+    if (i >= 0) registrosHistorico[i] = registro;
+    else registrosHistorico.push(registro);
+  }
+  try {
+    await operacaoHistorico('readwrite', (loja) => {
+      for (const registro of registros) loja.put(registro);
+      return null;
+    });
+  } catch (_) { /* fica na memória desta sessão; exportar guarda a cópia */ }
+  desenharHistorico();
+}
 async function registrarLeituraHistorico(arquivo) {
   if (!pacoteAtual) return null;
   if (!historicoCarregado) await carregarHistorico();
@@ -1155,6 +1187,11 @@ function statusHistorico(texto) {
 function desenharHistorico() {
   const lista = $('lista-historico');
   if (!lista) return;
+  // Lista escondida na gaveta não é remontada: o desenho acontece
+  // quando o menu abre, com os registros já guardados.
+  const painelMenu = $('menu-painel');
+  if (painelMenu && painelMenu.hidden) { historicoSujo = true; return; }
+  historicoSujo = false;
   const termo = ($('busca-historico') && $('busca-historico').value) || '';
   const visiveis = filtrarHistorico(registrosHistorico, termo);
   const pendentes = registrosHistorico.filter((r) => !r.exportadoEm).length;
@@ -1255,11 +1292,9 @@ async function exportarHistorico() {
     return;
   }
   const quando = agora.toISOString();
-  for (const registro of registrosHistorico) {
-    if (!registro.exportadoEm) await guardarRegistroHistorico(
-      { ...registro, exportadoEm: quando });
-  }
-  desenharHistorico();
+  await guardarRegistrosHistorico(registrosHistorico
+    .filter((registro) => !registro.exportadoEm)
+    .map((registro) => ({ ...registro, exportadoEm: quando })));
   statusHistorico('Histórico exportado em ZIP leve. Confira o arquivo na pasta escolhida nos Arquivos.');
 }
 async function importarHistorico(arquivo) {
@@ -1269,11 +1304,7 @@ async function importarHistorico(arquivo) {
     const importados = await lerHistoricoZip(arquivo);
     const antes = registrosHistorico.length;
     registrosHistorico = mesclarHistorico(registrosHistorico, importados);
-    for (const registro of registrosHistorico) {
-      try { await operacaoHistorico('readwrite', (loja) => loja.put(registro)); }
-      catch (_) { /* segue na memória desta sessão */ }
-    }
-    desenharHistorico();
+    await guardarRegistrosHistorico(registrosHistorico);
     statusHistorico(`Histórico importado: ${importados.length} ` +
       `${importados.length === 1 ? 'registro lido' : 'registros lidos'}, ` +
       `${registrosHistorico.length - antes} novo(s) neste aparelho, sem duplicar os que já existiam.`);
@@ -1285,7 +1316,11 @@ async function importarHistorico(arquivo) {
         ' Escolha o ZIP gerado em Exportar histórico.');
   }
 }
-$('busca-historico')?.addEventListener('input', desenharHistorico);
+let temporizadorBuscaHistorico = null;
+$('busca-historico')?.addEventListener('input', () => {
+  clearTimeout(temporizadorBuscaHistorico);
+  temporizadorBuscaHistorico = setTimeout(desenharHistorico, 120);
+});
 $('btn-exportar-historico')?.addEventListener('click', exportarHistorico);
 $('btn-importar-historico')?.addEventListener('click', () => {
   const campo = $('arquivo-historico');
@@ -1314,7 +1349,9 @@ $('btn-historico-apagar')?.addEventListener('click', async () => {
   desenharHistorico();
   statusHistorico('Registro apagado do histórico neste aparelho.');
 });
-carregarHistorico().catch(() => {});
+// O histórico carrega sob demanda, ao abrir o menu ou ao registrar
+// uma pauta: abrir o aplicativo não lê o banco nem monta a lista
+// escondida na gaveta antes de o editor pedir.
 
 // Passo 3 e 4: renderização completa, progresso, cancelamento,
 // conferência do arquivo gerado e salvamento em Fotos.
@@ -1329,6 +1366,10 @@ function formatarTempo(ms) {
 }
 function statusRender(texto) { $('status-render').textContent = texto; }
 async function renderizar(opcoes = {}) {
+  if (!pacoteAtual || !renderizadorAtual || sinalRender) return null;
+  // Desenho de prévia em andamento termina antes: os dois usam os
+  // mesmos decodificadores da composição.
+  await filaDesenho.catch(() => {});
   if (!pacoteAtual || !renderizadorAtual || sinalRender) return null;
   sinalRender = { cancelado: false };
   resultadoRender = null;
@@ -1674,6 +1715,8 @@ if ($('cartao-recuperacao')) $('cartao-recuperacao').hidden = true;
   if (!painel || !fundo || !abrir) return;
   function abrirMenu() {
     painel.hidden = false; fundo.hidden = false;
+    if (!historicoCarregado) carregarHistorico().catch(() => {});
+    else if (historicoSujo) desenharHistorico();
     document.body.classList.add('menu-aberto');
     abrir.setAttribute('aria-expanded', 'true');
     $('btn-fechar-menu').focus({ preventScroll: true });

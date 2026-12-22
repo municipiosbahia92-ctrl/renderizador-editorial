@@ -627,3 +627,85 @@ test('exportação do histórico é ZIP leve legível e importável de volta', a
   assert.equal(restaurados[0].materia, registro.materia);
   assert.equal(restaurados[0].legenda, registro.legenda);
 });
+
+import { FonteVideo } from '../nucleo.js';
+
+test('montador coalesce amostras em blocos de escrita com contrafluxo', async () => {
+  const escritas = [];
+  const montador = new MontadorMp4(async (posicao, bytes) => {
+    escritas.push([posicao, bytes.length]);
+  });
+  await montador.iniciar();
+  montador.video.avcC = new Uint8Array([1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]);
+  for (let quadro = 0; quadro < 300; quadro++) {
+    montador.adicionarVideo(new Uint8Array(46000), quadro, quadro % 60 === 0);
+    montador.adicionarAudio(new Uint8Array(341), 1024);
+  }
+  await montador.aguardarLimite(1024 * 1024, null);
+  assert.ok(montador.bytesPendentes + montador.blocoBytes <= 1024 * 1024);
+  const montagem = await montador.finalizar(300);
+  // 600 amostras viram poucos blocos de escrita, não 600 operações.
+  assert.ok(montagem.escritas < 40, `escritas=${montagem.escritas}`);
+  assert.equal(escritas.length, montagem.escritas);
+  assert.ok(montagem.bytesPendentesMaximo > 0);
+});
+
+test('fonte de vídeo antecipa quadros, lê em janela e salta pelo custo', async () => {
+  const total = 300;
+  const amostras = Array.from({ length: total }, (_, i) => ({
+    indiceDecodificacao: i, quadro: i, deslocamento: i * 100,
+    tamanho: 100, chave: i % 60 === 0 }));
+  const info = { codec: 'avc1.640034', largura: 720, altura: 934,
+    avcC: new Uint8Array([1, 0x64, 0, 0x34]), amostras, totalQuadros: total };
+  const conteudo = new Uint8Array(total * 100);
+  let leituras = 0;
+  const arquivo = { size: conteudo.length,
+    slice: (inicio, fim) => { leituras++; return new Blob([conteudo.subarray(inicio, fim)]); } };
+  let alimentadas = 0;
+  let fechados = 0;
+  class DecodificadorFalso {
+    constructor({ output }) { this.output = output; this.decodeQueueSize = 0; }
+    static async isConfigSupported(config) { return { supported: true, config }; }
+    configure() {}
+    decode(chunk) {
+      alimentadas++;
+      const quadro = Math.round(chunk.timestamp * 30 / 1000000);
+      queueMicrotask(() => this.output({
+        timestamp: chunk.timestamp, displayWidth: 720, displayHeight: 934,
+        close: () => { fechados++; } }));
+    }
+    async flush() {}
+    close() {}
+  }
+  class TrechoFalso {
+    constructor({ type, timestamp, data }) {
+      this.type = type; this.timestamp = timestamp; this.data = data;
+    }
+  }
+  const decodificadorAnterior = globalThis.VideoDecoder;
+  const trechoAnterior = globalThis.EncodedVideoChunk;
+  globalThis.VideoDecoder = DecodificadorFalso;
+  globalThis.EncodedVideoChunk = TrechoFalso;
+  try {
+    const fonte = new FonteVideo(arquivo, info);
+    await fonte.conferirSuporte();
+    for (let quadro = 0; quadro < 30; quadro++) {
+      const imagem = await fonte.quadro(quadro);
+      assert.equal(Math.round(imagem.timestamp * 30 / 1000000), quadro);
+    }
+    // Janela de leitura: dezenas de amostras servidas por poucas leituras.
+    assert.ok(leituras <= 3, `leituras=${leituras}`);
+    const antesDoSalto = alimentadas;
+    const imagem = await fonte.quadro(290);
+    assert.equal(Math.round(imagem.timestamp * 30 / 1000000), 290);
+    // Salto longo reinicia no quadro-chave: alimenta só a vizinhança
+    // do alvo, não as centenas de amostras intermediárias.
+    assert.ok(alimentadas - antesDoSalto < 60,
+      `alimentadas no salto=${alimentadas - antesDoSalto}`);
+    fonte.fechar();
+    assert.ok(fechados > 0);
+  } finally {
+    globalThis.VideoDecoder = decodificadorAnterior;
+    globalThis.EncodedVideoChunk = trechoAnterior;
+  }
+});
