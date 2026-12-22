@@ -309,7 +309,8 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
 });
 
 import { taxaVideoSolicitadaCalibrada,
-  taxaVideoSolicitadaAjustada, janelasCalibracaoTaxaVideo,
+  taxaVideoSolicitadaAjustada, projecaoFechamentoTaxaVideo,
+  janelasCalibracaoTaxaVideo,
   taxaSolicitadaDaCalibracao, lerFatorCalibracao,
   guardarFatorCalibracao } from '../nucleo.js';
 
@@ -455,6 +456,48 @@ test('trava não persegue o centro nem passa do teto no trecho final', () => {
     fracaoEsperadaRestante: 8.720 / 29.5 });
   assert.ok(segunda >= 29000000 && segunda <= 32000000,
     `segunda=${segunda}`);
+});
+
+test('projeção mistura janelas leves com a entrega acumulada', () => {
+  // Medição real aprovada em 11,18 Mbps: a projeção só pelas
+  // janelas leves marcou 9,61, 9,90 e 9,79 Mbps nos quadros
+  // 2.240, 2.400 e 2.720 — a última janela caiu num trecho fácil
+  // antes da vinheta — e disparou três subidas até 42,6 Mbps
+  // solicitados, com o trecho final entregando 19,0 Mbps. Sem
+  // trava a peça fecharia perto de 9,79; só a primeira subida já
+  // levaria a cerca de 10,38. Misturando a fração já entregue em
+  // resolução cheia, a primeira projeção segue abaixo do piso e
+  // corrige, e as seguintes fecham dentro da faixa, sem subida.
+  const bytesDe = (mbps, quadros) =>
+    Math.round(mbps * 1000000 / 8 * (quadros / 30));
+  const primeira = projecaoFechamentoTaxaVideo({
+    quadrosFeitos: 2240, totalQuadros: 3060,
+    bytesFeitos: bytesDe(10.118, 2240),
+    taxaEsperadaJanelasMbps: 8.23,
+    taxaSolicitadaBps: 23600000, taxaSolicitadaMediaBps: 23600000 });
+  assert.ok(primeira.projecaoMbps < 10.05,
+    `primeira=${primeira.projecaoMbps}`);
+  const segunda = projecaoFechamentoTaxaVideo({
+    quadrosFeitos: 2400, totalQuadros: 3060,
+    bytesFeitos: bytesDe(10.118, 2240) + bytesDe(11.017, 160),
+    taxaEsperadaJanelasMbps: 8.88,
+    taxaSolicitadaBps: 29500000,
+    taxaSolicitadaMediaBps: Math.round(
+      (2240 * 23600000 + 160 * 29500000) / 2400) });
+  assert.ok(segunda.projecaoMbps > 10.05 &&
+    segunda.projecaoMbps < 11.75, `segunda=${segunda.projecaoMbps}`);
+  const terceira = projecaoFechamentoTaxaVideo({
+    quadrosFeitos: 2720, totalQuadros: 3060,
+    bytesFeitos: bytesDe(10.118, 2240) + bytesDe(11.017, 160) +
+      bytesDe(10.376, 320),
+    taxaEsperadaJanelasMbps: 6.48,
+    taxaSolicitadaBps: 34100000,
+    taxaSolicitadaMediaBps: Math.round(
+      (2240 * 23600000 + 160 * 29500000 + 320 * 34100000) / 2720) });
+  assert.ok(terceira.projecaoMbps > 10.05 &&
+    terceira.projecaoMbps < 11.75, `terceira=${terceira.projecaoMbps}`);
+  assert.equal(projecaoFechamentoTaxaVideo({
+    quadrosFeitos: 3060, totalQuadros: 3060, bytesFeitos: 1 }), null);
 });
 
 test('calibragem leve antes, renderização completa uma única vez', async () => {

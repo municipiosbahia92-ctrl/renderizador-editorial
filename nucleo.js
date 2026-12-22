@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.6.11';
+export const VERSAO_APLICATIVO = '0.6.12';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -1897,6 +1897,55 @@ export function taxaVideoSolicitadaAjustada(estado) {
   return Math.round(ajustadaMbps * 10) * 100000;
 }
 
+// Projeção de fechamento do arquivo inteiro, critério da trava de
+// segurança: bytes já entregues mais o restante na taxa esperada.
+// A taxa esperada do restante é a previsão das janelas leves que
+// ainda vêm — são elas que enxergam a mudança de conteúdo que vem
+// pela frente —, com a fração que a resolução cheia já entregou
+// de verdade nesta peça entrando com peso crescente no trecho
+// final, de zero aos 60% da peça até metade no fecho. Só as
+// janelas subestimam o fecho: na medição real que fechou aprovada
+// em 11,18 Mbps, a última janela caiu num trecho fácil antes da
+// vinheta e a projeção só pelas janelas marcou 9,61, 9,90 e 9,79
+// Mbps nos quadros 2.240, 2.400 e 2.720, disparando três subidas
+// até 42,6 Mbps solicitados, com o trecho final entregando 19,0
+// Mbps — sem trava a peça fecharia perto de 9,79 e só a primeira
+// subida já a levaria a cerca de 10,38. Com a entrega acumulada
+// pesando no trecho final, a projeção do quadro 2.400 sobe para
+// perto de 10,08 e a do 2.720 para perto de 10,08: dentro da
+// faixa, sem subida nova, e a trava só entra quando o fechamento
+// projetado sai da faixa de verdade.
+export function projecaoFechamentoTaxaVideo(estado) {
+  const quadrosFeitos = estado && estado.quadrosFeitos;
+  const totalQuadros = estado && estado.totalQuadros;
+  const bytesFeitos = estado && estado.bytesFeitos;
+  if (![quadrosFeitos, totalQuadros, bytesFeitos].every(Number.isFinite) ||
+      quadrosFeitos <= 0 || totalQuadros <= quadrosFeitos ||
+      bytesFeitos <= 0) {
+    return null;
+  }
+  const acumuladaMbps = bytesFeitos * 8 /
+    (quadrosFeitos / QUADROS_POR_SEGUNDO) / 1000000;
+  const solicitadaMbps = estado.taxaSolicitadaBps / 1000000;
+  const mediaMbps = estado.taxaSolicitadaMediaBps / 1000000;
+  const esperadaAcumuladaMbps = Number.isFinite(solicitadaMbps) &&
+      solicitadaMbps > 0 && Number.isFinite(mediaMbps) && mediaMbps > 0
+    ? acumuladaMbps / mediaMbps * solicitadaMbps
+    : acumuladaMbps;
+  const janelasMbps = estado.taxaEsperadaJanelasMbps;
+  const progresso = quadrosFeitos / totalQuadros;
+  const pesoAcumulada = 0.5 *
+    Math.min(1, Math.max(0, (progresso - 0.6) / 0.4));
+  const taxaEsperadaRestanteMbps = Number.isFinite(janelasMbps) &&
+      janelasMbps > 0
+    ? janelasMbps * (1 - pesoAcumulada) +
+      esperadaAcumuladaMbps * pesoAcumulada
+    : esperadaAcumuladaMbps;
+  const restantes = totalQuadros - quadrosFeitos;
+  const projecaoMbps = (quadrosFeitos * acumuladaMbps +
+    restantes * taxaEsperadaRestanteMbps) / totalQuadros;
+  return { projecaoMbps, taxaEsperadaRestanteMbps };
+}
 
 // Janelas da pré-renderização leve: trechos reais centrados em
 // fatias iguais da peça inteira, para a amostra enxergar o
@@ -3151,7 +3200,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   let quadrosPonderadosTaxa = 0;
   let forcarQuadroChave = false;
   const ajustarTaxaVideo = async (proximoQuadro,
-      taxaEsperadaRestanteMbps = null) => {
+      taxaEsperadaRestanteMbps = null, projecaoMbps = null) => {
     await codificadorVideo.flush();
     if (erroCodificacao) throw erroCodificacao;
     const bytesFeitos = montador.video.amostras
@@ -3196,7 +3245,12 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     ajustesTaxaVideo.push({ quadro: proximoQuadro,
       taxaSolicitadaBps: novaTaxa,
       taxaEntregueTrechoMbps: Number((bytesTrecho * 8 /
-        (quadrosTrecho / QUADROS_POR_SEGUNDO) / 1000000).toFixed(3)) });
+        (quadrosTrecho / QUADROS_POR_SEGUNDO) / 1000000).toFixed(3)),
+      ...(Number.isFinite(projecaoMbps)
+        ? { projecaoMbps: Number(projecaoMbps.toFixed(3)) } : {}),
+      ...(Number.isFinite(taxaEsperadaRestanteMbps)
+        ? { taxaEsperadaRestanteMbps:
+            Number(taxaEsperadaRestanteMbps.toFixed(3)) } : {}) });
     relatorio.renderizacao.taxaVideo.taxaSolicitadaFinalBps = novaTaxa;
   };
 
@@ -3343,7 +3397,6 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
           // peça, sem esgotar as correções no meio do caminho.
           const bytesEntregues = amostras
             .reduce((total, amostra) => total + amostra.tamanho, 0);
-          const restantes = totalQuadros - (quadro + 1);
           let taxaEsperadaRestanteMbps = bytesEntregues * 8 /
             (amostras.length / QUADROS_POR_SEGUNDO) / 1000000;
           const detalhe = calibracaoTaxaVideo &&
@@ -3391,19 +3444,38 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
           const bytesFeitos = bytesEntregues +
             taxaEsperadaFilaMbps * 1000000 / 8 *
             (quadrosEmFila / QUADROS_POR_SEGUNDO);
-          const projecaoMbps = (bytesFeitos * 8 +
-              taxaEsperadaRestanteMbps * 1000000 *
-              (restantes / QUADROS_POR_SEGUNDO)) /
-            (totalQuadros / QUADROS_POR_SEGUNDO) / 1000000;
+          // A projeção mistura a previsão das janelas leves com
+          // a fração que a resolução cheia já entregou nesta
+          // peça: só as janelas subestimam o fecho quando a
+          // última cai num trecho fácil antes da vinheta, e a
+          // trava subia a solicitação sem necessidade.
+          const quadrosDesdeUltimoAjuste =
+            quadro + 1 - quadroUltimoAjusteTaxa;
+          const mediaSolicitadaTaxa =
+            quadrosPonderadosTaxa + quadrosDesdeUltimoAjuste > 0
+              ? (solicitacaoPonderadaTaxa +
+                  taxaVideoSolicitada * quadrosDesdeUltimoAjuste) /
+                (quadrosPonderadosTaxa + quadrosDesdeUltimoAjuste)
+              : taxaVideoSolicitada;
+          const projecao = projecaoFechamentoTaxaVideo({
+            quadrosFeitos: quadro + 1, totalQuadros, bytesFeitos,
+            taxaEsperadaJanelasMbps: taxaEsperadaRestanteMbps,
+            taxaSolicitadaBps: taxaVideoSolicitada,
+            taxaSolicitadaMediaBps: mediaSolicitadaTaxa });
+          const projecaoMbps = projecao ? projecao.projecaoMbps : null;
+          if (projecao) {
+            taxaEsperadaRestanteMbps = projecao.taxaEsperadaRestanteMbps;
+          }
           // Projeção que já fecha dentro da faixa não dispara
           // correção: o erro da projeção do restante já mediu
           // meio Mbps, e corrigir em cima de 10,07 projetados
           // foi o que passou do teto na medição real. A trava
           // só entra com a projeção fora da faixa — abaixo do
           // piso ou encostando no teto.
-          if (projecaoMbps < 10.05 || projecaoMbps > 11.75) {
+          if (projecaoMbps !== null &&
+              (projecaoMbps < 10.05 || projecaoMbps > 11.75)) {
             await ajustarTaxaVideo(quadro + 1,
-              taxaEsperadaRestanteMbps);
+              taxaEsperadaRestanteMbps, projecaoMbps);
           }
         }
       }
