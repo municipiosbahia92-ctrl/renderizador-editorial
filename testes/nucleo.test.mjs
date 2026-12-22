@@ -542,3 +542,88 @@ test('textos da postagem têm caminhos declarados no pacote', () => {
   assert.ok(defeitos.some((d) => d.item === 'textos.legenda' &&
     d.vigente === 'textos/legenda.txt'));
 });
+
+import { montarRegistroHistorico, aplicarLeituraHistorico,
+  aplicarRenderizacaoHistorico, filtrarHistorico, mesclarHistorico,
+  historicoParaZip, lerHistoricoZip, crc32, listarZip } from '../nucleo.js';
+
+const manifestoHistorico = {
+  pacote_id: 'pauta-teste-20261222-abc123',
+  gerado_em: '2026-12-22T01:00:00.000Z',
+  hash_pacote: 'a'.repeat(64),
+  duracao_segundos: 102.77, duracao_quadros: 3083,
+  producao: { slug: 'pauta-teste', portal: 'Municípios Bahia',
+    manchete: 'Manchete da pauta de teste', hash_montagem: 'b'.repeat(64),
+    formato_visual: 'tela-dividida', encerramento: 'vinheta' },
+};
+const textosHistorico = { materia: 'Matéria completa da pauta.',
+  legenda: 'Legenda da postagem #teste' };
+
+test('histórico guarda título, matéria e legenda com data e dados da pauta', () => {
+  const registro = montarRegistroHistorico({ manifesto: manifestoHistorico,
+    textos: textosHistorico, arquivoPacote: 'renderizar-pauta-teste.zip',
+    agora: new Date('2026-12-22T04:30:00.000Z') });
+  assert.equal(registro.titulo, 'Manchete da pauta de teste');
+  assert.equal(registro.materia, textosHistorico.materia);
+  assert.equal(registro.legenda, textosHistorico.legenda);
+  assert.equal(registro.lidoEm, '2026-12-22T04:30:00.000Z');
+  assert.equal(registro.pauta.portal, 'Municípios Bahia');
+  assert.equal(registro.pauta.duracaoQuadros, 3083);
+  assert.equal(registro.renderizacoes, 0);
+  const relido = aplicarLeituraHistorico(registro,
+    montarRegistroHistorico({ manifesto: manifestoHistorico,
+      textos: textosHistorico, agora: new Date('2026-12-22T05:00:00.000Z') }));
+  assert.equal(relido.leituras, 2);
+  assert.equal(relido.criadoEm, registro.criadoEm);
+});
+
+test('histórico registra data, horário e especificações da renderização', () => {
+  const registro = montarRegistroHistorico({ manifesto: manifestoHistorico,
+    textos: textosHistorico, agora: new Date('2026-12-22T04:30:00.000Z') });
+  const relatorio = { versao: '0.6.0', conferenciaAprovada: true, defeitos: [],
+    arquivo: { nome: 'video-pauta-teste.mp4', bytes: 150_000_000 },
+    renderizacao: { tempoMs: 26413, quadrosPorSegundo: 116.72 },
+    especificacoes: { duracaoSegundos: 102.77,
+      video: { largura: 1080, altura: 1920, quadros: 3083, taxaMbps: 11.43 },
+      audio: { canais: 2, amostragemHz: 48000, taxaKbps: 128 } } };
+  const pronto = aplicarRenderizacaoHistorico(registro, relatorio,
+    { size: 150_000_000 }, new Date('2026-12-22T04:31:00.000Z'));
+  assert.equal(pronto.renderizacoes, 1);
+  assert.equal(pronto.ultimaRenderizacao.em, '2026-12-22T04:31:00.000Z');
+  assert.equal(pronto.ultimaRenderizacao.estado, 'concluida');
+  assert.equal(pronto.ultimaRenderizacao.video.taxaMbps, 11.43);
+  assert.equal(pronto.ultimaRenderizacao.audio.taxaKbps, 128);
+  assert.equal(pronto.ultimaRenderizacao.arquivoVideo, 'video-pauta-teste.mp4');
+});
+
+test('histórico busca sem acento e mescla importação sem duplicar', () => {
+  const registro = montarRegistroHistorico({ manifesto: manifestoHistorico,
+    textos: textosHistorico, agora: new Date('2026-12-22T04:30:00.000Z') });
+  assert.equal(filtrarHistorico([registro], 'manchete').length, 1);
+  assert.equal(filtrarHistorico([registro], 'materia completa').length, 1);
+  assert.equal(filtrarHistorico([registro], 'inexistente').length, 0);
+  const importado = { ...registro, leituras: 3, renderizacoes: 2,
+    atualizadoEm: '2026-12-22T06:00:00.000Z' };
+  const mesclado = mesclarHistorico([registro], [importado]);
+  assert.equal(mesclado.length, 1);
+  assert.equal(mesclado[0].leituras, 3);
+  assert.equal(mesclado[0].renderizacoes, 2);
+});
+
+test('exportação do histórico é ZIP leve legível e importável de volta', async () => {
+  assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+  const registro = montarRegistroHistorico({ manifesto: manifestoHistorico,
+    textos: textosHistorico, agora: new Date('2026-12-22T04:30:00.000Z') });
+  const zip = historicoParaZip([registro], new Date('2026-12-22T07:00:00.000Z'));
+  const arquivo = new Blob([zip], { type: 'application/zip' });
+  const entradas = (await listarZip(arquivo)).map((e) => e.caminho);
+  assert.ok(entradas.includes('historico.json'));
+  assert.ok(entradas.some((c) => c.endsWith('/titulo.txt')));
+  assert.ok(entradas.some((c) => c.endsWith('/materia.txt')));
+  assert.ok(entradas.some((c) => c.endsWith('/legenda.txt')));
+  const restaurados = await lerHistoricoZip(arquivo);
+  assert.equal(restaurados.length, 1);
+  assert.equal(restaurados[0].titulo, registro.titulo);
+  assert.equal(restaurados[0].materia, registro.materia);
+  assert.equal(restaurados[0].legenda, registro.legenda);
+});

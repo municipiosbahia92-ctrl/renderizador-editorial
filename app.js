@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.9';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip } from './nucleo.js?v=0.6.0';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -613,6 +613,10 @@ async function carregarPacote(arquivo) {
       caixaQuadros.appendChild(botao);
     }
     registrarDiagnosticoEntrada('entrega-conferida', { resultado: 'pacote-aprovado' });
+    // Título, matéria e legenda entram no histórico já na leitura do
+    // pacote; a renderização completa o registro com data, horário e
+    // especificações medidas. Falha do histórico nunca trava o fluxo.
+    await registrarLeituraHistorico(arquivo).catch(() => {});
     mostrarEtapa(2);
     $('progresso-pacote').value = 1;
     statusPacote('Pacote pronto. Confira a pauta e toque em Começar renderização.');
@@ -853,7 +857,9 @@ function abrirSeletorNovo(tentativa, { accept = null, multiple = false } = {}) {
   }
 }
 $('arquivo-pacote').addEventListener('change', (evento) => {
-  const arquivos = evento.target.files;
+  // A lista de arquivos é viva: limpar o campo antes de copiá-la
+  // esvaziaria a escolha entregue pela folha.
+  const arquivos = [...evento.target.files];
   evento.target.value = '';
   tratarEscolha(arquivos, tentativaEntrada);
 });
@@ -1054,6 +1060,262 @@ $('quadro-escolhido').addEventListener('change', (evento) => enfileirarDesenho(e
 $('btn-relatorio-pacote').addEventListener('click', compartilharRelatorioPrevia);
 
 
+// Histórico de textos: título, matéria e legenda guardados
+// automaticamente neste aparelho a cada leitura do pacote e
+// renderização, com data, horário e dados da pauta e da renderização.
+// Só textos leves no armazenamento interno (IndexedDB): o ZIP do
+// pacote não fica guardado e o vídeo segue na galeria. Limpar os
+// temporários não apaga o histórico. A exportação gera um ZIP leve
+// para guardar nos Arquivos pela folha de compartilhamento, e a
+// importação restaura esse mesmo ZIP sem duplicar registros.
+const BANCO_HISTORICO = 'renderizador-editorial-historico';
+let registrosHistorico = [];
+let registroHistoricoAberto = null;
+let historicoCarregado = false;
+function abrirBancoHistorico() {
+  return new Promise((resolve, reject) => {
+    if (!('indexedDB' in window)) { reject(new Error('IndexedDB indisponível')); return; }
+    const pedido = indexedDB.open(BANCO_HISTORICO, 1);
+    pedido.onupgradeneeded = () => {
+      pedido.result.createObjectStore('registros', { keyPath: 'id' });
+    };
+    pedido.onsuccess = () => resolve(pedido.result);
+    pedido.onerror = () => reject(pedido.error || new Error('falha ao abrir o histórico'));
+  });
+}
+async function operacaoHistorico(modo, operacao) {
+  const banco = await abrirBancoHistorico();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transacao = banco.transaction('registros', modo);
+      const pedido = operacao(transacao.objectStore('registros'));
+      transacao.oncomplete = () => resolve(pedido ? pedido.result : undefined);
+      transacao.onerror = () => reject(transacao.error || new Error('falha no histórico'));
+      transacao.onabort = () => reject(transacao.error || new Error('histórico interrompido'));
+    });
+  } finally { banco.close(); }
+}
+async function carregarHistorico() {
+  try {
+    registrosHistorico = await operacaoHistorico('readonly', (loja) => loja.getAll()) || [];
+  } catch (_) {
+    // Sem o banco interno nesta sessão, o histórico vive na memória e
+    // a exportação continua valendo como cópia nos Arquivos.
+    registrosHistorico = registrosHistorico || [];
+  }
+  historicoCarregado = true;
+  desenharHistorico();
+  return registrosHistorico;
+}
+async function guardarRegistroHistorico(registro) {
+  const i = registrosHistorico.findIndex((r) => r.id === registro.id);
+  if (i >= 0) registrosHistorico[i] = registro; else registrosHistorico.push(registro);
+  try { await operacaoHistorico('readwrite', (loja) => loja.put(registro)); }
+  catch (_) { /* fica na memória desta sessão; exportar guarda a cópia */ }
+  desenharHistorico();
+  return registro;
+}
+async function registrarLeituraHistorico(arquivo) {
+  if (!pacoteAtual) return null;
+  if (!historicoCarregado) await carregarHistorico();
+  const novo = montarRegistroHistorico({ manifesto: pacoteAtual.manifesto,
+    textos: pacoteAtual.textos, arquivoPacote: arquivo ? arquivo.name : null });
+  const existente = registrosHistorico.find((r) => r.id === novo.id);
+  return guardarRegistroHistorico(aplicarLeituraHistorico(existente, novo));
+}
+async function registrarRenderizacaoHistorico(relatorio, arquivo) {
+  if (!pacoteAtual) return null;
+  if (!historicoCarregado) await carregarHistorico();
+  const id = pacoteAtual.manifesto.hash_pacote;
+  let registro = registrosHistorico.find((r) => r.id === id);
+  if (!registro) registro = await registrarLeituraHistorico(null);
+  if (!registro) return null;
+  return guardarRegistroHistorico(
+    aplicarRenderizacaoHistorico(registro, relatorio, arquivo));
+}
+async function registrarTentativaHistorico(estado) {
+  if (!pacoteAtual) return null;
+  if (!historicoCarregado) await carregarHistorico();
+  const registro = registrosHistorico.find(
+    (r) => r.id === pacoteAtual.manifesto.hash_pacote);
+  if (!registro) return null;
+  return guardarRegistroHistorico(aplicarTentativaHistorico(registro, estado));
+}
+function formatarDataHora(iso) {
+  if (!iso) return '—';
+  const data = new Date(iso);
+  if (Number.isNaN(data.getTime())) return String(iso);
+  return data.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit',
+    year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+function statusHistorico(texto) {
+  const caixa = $('status-historico');
+  if (caixa) caixa.textContent = texto;
+}
+function desenharHistorico() {
+  const lista = $('lista-historico');
+  if (!lista) return;
+  const termo = ($('busca-historico') && $('busca-historico').value) || '';
+  const visiveis = filtrarHistorico(registrosHistorico, termo);
+  const pendentes = registrosHistorico.filter((r) => !r.exportadoEm).length;
+  const bytes = new Blob([JSON.stringify(registrosHistorico)]).size;
+  $('resumo-historico').textContent = registrosHistorico.length
+    ? `${registrosHistorico.length} ${registrosHistorico.length === 1 ? 'pauta guardada' : 'pautas guardadas'}` +
+      ` · cerca de ${Math.max(1, Math.round(bytes / 1024))} KB de textos neste aparelho` +
+      (pendentes ? ` · ${pendentes} ainda sem exportação para os Arquivos.` : ' · tudo exportado para os Arquivos.')
+    : 'Nenhuma pauta guardada ainda. Ao ler um pacote e renderizar, título, matéria e legenda entram aqui automaticamente.';
+  lista.innerHTML = '';
+  if (!visiveis.length) {
+    const item = document.createElement('li');
+    item.className = 'vazio';
+    item.textContent = registrosHistorico.length
+      ? 'Nada encontrado para essa busca no histórico.'
+      : 'O histórico começa na primeira pauta lida.';
+    lista.appendChild(item);
+    return;
+  }
+  for (const registro of visiveis) {
+    const item = document.createElement('li');
+    const botao = document.createElement('button');
+    botao.type = 'button';
+    const render = registro.ultimaRenderizacao;
+    botao.innerHTML = `<strong>${escaparHtml(registro.titulo || 'Pauta sem título')}</strong>` +
+      `<span>${escaparHtml(registro.pauta.portal || '')} · lido em ${escaparHtml(formatarDataHora(registro.lidoEm))}` +
+      (render ? ` · renderizado em ${escaparHtml(formatarDataHora(render.em))}` : ' · ainda sem renderização') +
+      (registro.exportadoEm ? '' : ' · sem exportação') + '</span>';
+    botao.addEventListener('click', () => abrirRegistroHistorico(registro.id));
+    item.appendChild(botao);
+    lista.appendChild(item);
+  }
+}
+function abrirRegistroHistorico(id) {
+  const registro = registrosHistorico.find((r) => r.id === id);
+  if (!registro) return;
+  registroHistoricoAberto = registro;
+  const pauta = registro.pauta || {};
+  const render = registro.ultimaRenderizacao;
+  const dados = [
+    ['Portal', pauta.portal || '—'],
+    ['Lido em', formatarDataHora(registro.lidoEm)],
+    ['Leituras do pacote', String(registro.leituras || 0)],
+    ['Renderizações', String(registro.renderizacoes || 0)],
+    ['Última renderização', render ? formatarDataHora(render.em) : 'ainda não renderizado'],
+    ['Estado da renderização', render
+      ? (render.estado === 'concluida' ? 'concluída e conferida' : 'concluída com defeito nomeado')
+      : (registro.ultimaTentativa ? `última tentativa: ${registro.ultimaTentativa.estado} em ${formatarDataHora(registro.ultimaTentativa.em)}` : '—')],
+    ['Duração da peça', pauta.duracaoSegundos != null
+      ? `${Number(pauta.duracaoSegundos).toFixed(2).replace('.', ',')} s · ${Number(pauta.duracaoQuadros || 0).toLocaleString('pt-BR')} quadros` : '—'],
+    ['Vídeo gerado', render && render.arquivoVideo
+      ? `${render.arquivoVideo}${render.bytesVideo ? ` · ${(render.bytesVideo / 1048576).toFixed(1).replace('.', ',')} MB` : ''}` : '—'],
+    ['Taxa de vídeo', render && render.video && render.video.taxaMbps != null
+      ? `${Number(render.video.taxaMbps).toFixed(2).replace('.', ',')} Mbps · ${render.video.largura} × ${render.video.altura}` : '—'],
+    ['Áudio', render && render.audio && render.audio.taxaKbps != null
+      ? `AAC dual-mono · ${render.audio.amostragemHz} Hz · ${Number(render.audio.taxaKbps).toFixed(1).replace('.', ',')} kbps` : '—'],
+    ['Tempo de renderização', render && render.tempoMs != null
+      ? `${formatarTempo(render.tempoMs)}${render.quadrosPorSegundo ? ` · ${String(render.quadrosPorSegundo).replace('.', ',')} quadros/s` : ''}` : '—'],
+    ['Pacote', pauta.arquivoPacote || pauta.pacoteId || '—'],
+    ['Exportado para os Arquivos', registro.exportadoEm
+      ? formatarDataHora(registro.exportadoEm) : 'ainda não'],
+  ];
+  $('historico-titulo').textContent = registro.titulo || 'Pauta sem título';
+  $('historico-dados').innerHTML = dados.map(([nome, valor]) =>
+    `<div><dt>${escaparHtml(nome)}</dt><dd>${escaparHtml(valor)}</dd></div>`).join('');
+  $('historico-materia').value = registro.materia || '';
+  $('historico-legenda').value = registro.legenda || '';
+  $('status-historico-materia').textContent = '';
+  $('status-historico-legenda').textContent = '';
+  $('detalhe-historico').hidden = false;
+  $('detalhe-historico').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
+}
+async function exportarHistorico() {
+  if (!historicoCarregado) await carregarHistorico();
+  if (!registrosHistorico.length) {
+    statusHistorico('O histórico está vazio: leia um pacote e renderize para guardar os primeiros textos.');
+    return;
+  }
+  const agora = new Date();
+  const nome = `historico-renderizador-editorial-${agora.toISOString().slice(0, 10)}.zip`;
+  const arquivo = new File([historicoParaZip(registrosHistorico, agora)], nome,
+    { type: 'application/zip' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+      await navigator.share({ files: [arquivo], title: 'Histórico do Renderizador Editorial' });
+    } else {
+      const url = URL.createObjectURL(arquivo);
+      const a = document.createElement('a');
+      a.href = url; a.download = nome; a.click();
+      URL.revokeObjectURL(url);
+    }
+  } catch (erro) {
+    if (erro && erro.name === 'AbortError') {
+      statusHistorico('Exportação cancelada na folha do iPhone. O histórico continua guardado neste aparelho.');
+      return;
+    }
+    statusHistorico('Não foi possível exportar agora: ' + (erro.message || erro));
+    return;
+  }
+  const quando = agora.toISOString();
+  for (const registro of registrosHistorico) {
+    if (!registro.exportadoEm) await guardarRegistroHistorico(
+      { ...registro, exportadoEm: quando });
+  }
+  desenharHistorico();
+  statusHistorico('Histórico exportado em ZIP leve. Confira o arquivo na pasta escolhida nos Arquivos.');
+}
+async function importarHistorico(arquivo) {
+  if (!arquivo) return;
+  try {
+    if (!historicoCarregado) await carregarHistorico();
+    const importados = await lerHistoricoZip(arquivo);
+    const antes = registrosHistorico.length;
+    registrosHistorico = mesclarHistorico(registrosHistorico, importados);
+    for (const registro of registrosHistorico) {
+      try { await operacaoHistorico('readwrite', (loja) => loja.put(registro)); }
+      catch (_) { /* segue na memória desta sessão */ }
+    }
+    desenharHistorico();
+    statusHistorico(`Histórico importado: ${importados.length} ` +
+      `${importados.length === 1 ? 'registro lido' : 'registros lidos'}, ` +
+      `${registrosHistorico.length - antes} novo(s) neste aparelho, sem duplicar os que já existiam.`);
+  } catch (erro) {
+    statusHistorico(erro instanceof ErroPacote
+      ? 'Arquivo recusado: ' + erro.defeitos.map((d) =>
+          `${d.item} — medido ${JSON.stringify(d.medido)}, vigente ${JSON.stringify(d.vigente)}. Rota: ${d.rota}.`).join(' ')
+      : 'Não foi possível importar esse arquivo: ' + (erro.message || erro) +
+        ' Escolha o ZIP gerado em Exportar histórico.');
+  }
+}
+$('busca-historico')?.addEventListener('input', desenharHistorico);
+$('btn-exportar-historico')?.addEventListener('click', exportarHistorico);
+$('btn-importar-historico')?.addEventListener('click', () => {
+  const campo = $('arquivo-historico');
+  campo.value = '';
+  campo.click();
+});
+$('arquivo-historico')?.addEventListener('change', (evento) => {
+  const arquivo = evento.target.files && evento.target.files[0];
+  evento.target.value = '';
+  importarHistorico(arquivo);
+});
+$('btn-historico-fechar')?.addEventListener('click', () => {
+  $('detalhe-historico').hidden = true;
+  registroHistoricoAberto = null;
+  $('titulo-historico').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
+});
+$('btn-historico-apagar')?.addEventListener('click', async () => {
+  if (!registroHistoricoAberto) return;
+  if (!confirm('Apagar este registro do histórico? Título, matéria e legenda guardados saem deste aparelho. O vídeo na galeria e o ZIP exportado ficam como estão.')) return;
+  const id = registroHistoricoAberto.id;
+  registrosHistorico = registrosHistorico.filter((r) => r.id !== id);
+  try { await operacaoHistorico('readwrite', (loja) => loja.delete(id)); }
+  catch (_) { /* já saiu da lista desta sessão */ }
+  registroHistoricoAberto = null;
+  $('detalhe-historico').hidden = true;
+  desenharHistorico();
+  statusHistorico('Registro apagado do histórico neste aparelho.');
+});
+carregarHistorico().catch(() => {});
+
 // Passo 3 e 4: renderização completa, progresso, cancelamento,
 // conferência do arquivo gerado e salvamento em Fotos.
 let sinalRender = null;
@@ -1166,6 +1428,7 @@ async function renderizar(opcoes = {}) {
     if ($('texto-legenda')) $('texto-legenda').value = pacoteAtual.textos?.legenda || '';
     if ($('status-copiar-materia')) $('status-copiar-materia').textContent = '';
     if ($('status-copiar-legenda')) $('status-copiar-legenda').textContent = '';
+    await registrarRenderizacaoHistorico(relatorio, arquivo).catch(() => {});
     mostrarEtapa(4);
     $('passo4').focus({ preventScroll: true });
     statusRender(defeitos.length
@@ -1177,11 +1440,14 @@ async function renderizar(opcoes = {}) {
     $('btn-renderizar').hidden = false;
     $('btn-voltar-pauta').hidden = false;
     if (erro instanceof ErroCancelamento || (erro && erro.cancelado)) {
+      registrarTentativaHistorico('cancelada').catch(() => {});
       statusRender('Renderização cancelada. O arquivo parcial foi apagado; o pacote segue pronto para renderizar de novo.');
     } else if (erro instanceof ErroPacote) {
+      registrarTentativaHistorico('interrompida-na-conferencia').catch(() => {});
       statusRender('A renderização parou na conferência: ' +
         erro.defeitos.map((d) => `${d.item} — medido ${JSON.stringify(d.medido)}, vigente ${JSON.stringify(d.vigente)}. Rota: ${d.rota}.`).join(' '));
     } else {
+      registrarTentativaHistorico('falha').catch(() => {});
       statusRender('Não foi possível renderizar: ' + (erro.message || erro) +
         ' Você pode tentar de novo ou renderizar no servidor pela rota vigente.');
     }
@@ -1265,6 +1531,10 @@ $('btn-copiar-materia')?.addEventListener('click', () =>
   copiarTexto('texto-materia', 'status-copiar-materia', 'matéria'));
 $('btn-copiar-legenda')?.addEventListener('click', () =>
   copiarTexto('texto-legenda', 'status-copiar-legenda', 'legenda'));
+$('btn-historico-copiar-materia')?.addEventListener('click', () =>
+  copiarTexto('historico-materia', 'status-historico-materia', 'matéria'));
+$('btn-historico-copiar-legenda')?.addEventListener('click', () =>
+  copiarTexto('historico-legenda', 'status-historico-legenda', 'legenda'));
 $('btn-salvar-fotos').addEventListener('click', salvarEmFotos);
 $('btn-relatorio-render').addEventListener('click', compartilharRelatorioRender);
 
@@ -1276,6 +1546,8 @@ window.__renderizador = {
   desenharQuadro: (quadro) => enfileirarDesenho(quadro),
   renderizar,
   resultadoRender: () => resultadoRender && resultadoRender.relatorio,
+  historico: () => registrosHistorico,
+  carregarHistorico,
   estado: () => ({ pacote: relatorioPrevia.pacote,
     conferencias: relatorioPrevia.conferencias,
     quadrosDesenhados: relatorioPrevia.quadrosDesenhados }),

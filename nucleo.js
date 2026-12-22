@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.5.9';
+export const VERSAO_APLICATIVO = '0.6.0';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -2788,4 +2788,304 @@ export async function limparTemporarios() {
   return { removidos, armazenamento: infoArmazenamento(),
     usoAntesBytes: antes.usage ?? null, usoDepoisBytes: depois.usage ?? null,
     cotaBytes: depois.quota ?? antes.quota ?? null };
+}
+
+// ---------------------------------------------------------------------
+// Histórico de textos: a cada leitura do pacote e renderização, título,
+// matéria e legenda ficam guardados no histórico interno leve do
+// aparelho, com data, horário e dados da pauta e da renderização. O
+// ZIP do pacote e o vídeo renderizado não entram: o vídeo já fica
+// salvo na galeria pelo editor, e o histórico guarda só a memória
+// editorial e técnica, em poucos kilobytes por pauta. A exportação é
+// um ZIP leve, gerado aqui sem biblioteca externa, para guardar nos
+// Arquivos pela folha de compartilhamento; a importação lê esse mesmo
+// ZIP e restaura os registros, sem duplicar.
+// ---------------------------------------------------------------------
+export const FORMATO_HISTORICO = 'historico-renderizador-editorial';
+export const VERSAO_HISTORICO = '1.0';
+
+function textoOuVazio(v) { return typeof v === 'string' ? v : ''; }
+function numeroOuNulo(v) { return numero(v) ? v : null; }
+
+// Registro de uma pauta no histórico, a partir do manifesto conferido e
+// dos textos do pacote. A identificação é o hash do pacote: ler ou
+// renderizar o mesmo pacote de novo atualiza o mesmo registro.
+export function montarRegistroHistorico({ manifesto, textos, arquivoPacote = null,
+  agora = new Date() } = {}) {
+  const producao = (manifesto && manifesto.producao) || {};
+  const quando = agora instanceof Date ? agora.toISOString() : String(agora);
+  return {
+    id: (manifesto && manifesto.hash_pacote) || producao.hash_montagem ||
+      (manifesto && manifesto.pacote_id) || quando,
+    titulo: textoOuVazio(producao.manchete),
+    materia: textoOuVazio(textos && textos.materia),
+    legenda: textoOuVazio(textos && textos.legenda),
+    pauta: {
+      portal: textoOuVazio(producao.portal),
+      slug: textoOuVazio(producao.slug),
+      formatoVisual: textoOuVazio(producao.formato_visual),
+      encerramento: textoOuVazio(producao.encerramento),
+      pacoteId: textoOuVazio(manifesto && manifesto.pacote_id),
+      hashPacote: textoOuVazio(manifesto && manifesto.hash_pacote),
+      hashMontagem: textoOuVazio(producao.hash_montagem),
+      pacoteGeradoEm: textoOuVazio(manifesto && manifesto.gerado_em),
+      arquivoPacote: arquivoPacote || null,
+      duracaoSegundos: numeroOuNulo(manifesto && manifesto.duracao_segundos),
+      duracaoQuadros: numeroOuNulo(manifesto && manifesto.duracao_quadros),
+    },
+    lidoEm: quando,
+    leituras: 1,
+    renderizacoes: 0,
+    ultimaRenderizacao: null,
+    criadoEm: quando,
+    atualizadoEm: quando,
+    exportadoEm: null,
+  };
+}
+
+// Nova leitura do mesmo pacote: textos e dados da pauta vigentes,
+// contagem de leituras e datas preservadas do registro existente.
+export function aplicarLeituraHistorico(existente, novo) {
+  if (!existente) return novo;
+  return {
+    ...existente,
+    titulo: novo.titulo || existente.titulo,
+    materia: novo.materia || existente.materia,
+    legenda: novo.legenda || existente.legenda,
+    pauta: { ...existente.pauta, ...novo.pauta },
+    lidoEm: novo.lidoEm,
+    leituras: (existente.leituras || 0) + 1,
+    atualizadoEm: novo.atualizadoEm,
+  };
+}
+
+// Renderização concluída (com ou sem defeito nomeado na conferência):
+// data, horário, tempo, velocidade e especificações medidas do arquivo.
+export function aplicarRenderizacaoHistorico(registro, relatorio, arquivo = null,
+  agora = new Date()) {
+  if (!registro) return registro;
+  const quando = agora instanceof Date ? agora.toISOString() : String(agora);
+  const esp = (relatorio && relatorio.especificacoes) || {};
+  const video = esp.video || {};
+  const audio = esp.audio || {};
+  const renderizacao = (relatorio && relatorio.renderizacao) || {};
+  const defeitos = (relatorio && relatorio.defeitos) || [];
+  return {
+    ...registro,
+    renderizacoes: (registro.renderizacoes || 0) + 1,
+    ultimaRenderizacao: {
+      estado: defeitos.length ? 'concluida-com-defeito' : 'concluida',
+      em: quando,
+      versaoAplicativo: textoOuVazio(relatorio && relatorio.versao) || VERSAO_APLICATIVO,
+      tempoMs: numeroOuNulo(renderizacao.tempoMs),
+      quadrosPorSegundo: numeroOuNulo(renderizacao.quadrosPorSegundo),
+      arquivoVideo: (arquivo && arquivo.name) ||
+        (relatorio && relatorio.arquivo && relatorio.arquivo.nome) || null,
+      bytesVideo: numeroOuNulo(arquivo && arquivo.size) ??
+        numeroOuNulo(relatorio && relatorio.arquivo && relatorio.arquivo.bytes),
+      duracaoSegundos: numeroOuNulo(esp.duracaoSegundos),
+      video: {
+        largura: numeroOuNulo(video.largura), altura: numeroOuNulo(video.altura),
+        quadros: numeroOuNulo(video.quadros), taxaMbps: numeroOuNulo(video.taxaMbps),
+      },
+      audio: {
+        canais: numeroOuNulo(audio.canais), amostragemHz: numeroOuNulo(audio.amostragemHz),
+        taxaKbps: numeroOuNulo(audio.taxaKbps),
+      },
+      conferenciaAprovada: !!(relatorio && relatorio.conferenciaAprovada),
+      defeitos: defeitos.map((d) => ({ item: textoOuVazio(d.item),
+        medido: d.medido ?? null, vigente: d.vigente ?? null })),
+    },
+    atualizadoEm: quando,
+  };
+}
+
+// Tentativa interrompida (cancelamento ou falha) também fica registrada,
+// sem apagar a última renderização concluída.
+export function aplicarTentativaHistorico(registro, estado, agora = new Date()) {
+  if (!registro) return registro;
+  const quando = agora instanceof Date ? agora.toISOString() : String(agora);
+  return { ...registro,
+    ultimaTentativa: { estado, em: quando }, atualizadoEm: quando };
+}
+
+function normalizarBusca(texto) {
+  return String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+export function ordenarHistorico(registros) {
+  return [...registros].sort((a, b) =>
+    String(b.atualizadoEm || '').localeCompare(String(a.atualizadoEm || '')));
+}
+export function filtrarHistorico(registros, termo = '') {
+  const busca = normalizarBusca(termo).trim();
+  const ordenados = ordenarHistorico(registros || []);
+  if (!busca) return ordenados;
+  return ordenados.filter((r) => normalizarBusca([
+    r.titulo, r.materia, r.legenda,
+    r.pauta && r.pauta.portal, r.pauta && r.pauta.slug,
+    r.lidoEm, r.ultimaRenderizacao && r.ultimaRenderizacao.em,
+  ].join(' ')).includes(busca));
+}
+
+// Mescla registros importados nos existentes: mesmo pacote não duplica;
+// vence o registro atualizado mais recentemente, com contagens maiores e
+// a renderização mais recente preservadas.
+export function mesclarHistorico(existentes, importados) {
+  const porId = new Map();
+  for (const registro of [...(existentes || []), ...(importados || [])]) {
+    if (!registro || !registro.id) continue;
+    const atual = porId.get(registro.id);
+    if (!atual) { porId.set(registro.id, registro); continue; }
+    const maisNovo = String(registro.atualizadoEm || '') >=
+      String(atual.atualizadoEm || '') ? registro : atual;
+    const maisVelho = maisNovo === registro ? atual : registro;
+    porId.set(registro.id, {
+      ...maisVelho, ...maisNovo,
+      criadoEm: [atual.criadoEm, registro.criadoEm].filter(Boolean).sort()[0] ||
+        maisNovo.criadoEm,
+      leituras: Math.max(atual.leituras || 0, registro.leituras || 0),
+      renderizacoes: Math.max(atual.renderizacoes || 0, registro.renderizacoes || 0),
+      ultimaRenderizacao: maisNovo.ultimaRenderizacao || maisVelho.ultimaRenderizacao,
+      exportadoEm: maisNovo.exportadoEm || maisVelho.exportadoEm || null,
+    });
+  }
+  return ordenarHistorico([...porId.values()]);
+}
+
+// CRC-32 do ZIP, tabela gerada uma vez.
+const TABELA_CRC32 = (() => {
+  const tabela = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    tabela[n] = c >>> 0;
+  }
+  return tabela;
+})();
+export function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const b of bytes) crc = TABELA_CRC32[(crc ^ b) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+// ZIP leve pelo método armazenado (sem compressão): textos são pequenos
+// e o arquivo abre em qualquer lugar, inclusive de volta na importação.
+export function criarZip(arquivos, agora = new Date()) {
+  const codificador = new TextEncoder();
+  const data = agora instanceof Date ? agora : new Date(agora);
+  const horaDos = ((data.getHours() & 31) << 11) |
+    ((data.getMinutes() & 63) << 5) | ((Math.floor(data.getSeconds() / 2)) & 31);
+  const dataDos = (((Math.max(1980, data.getFullYear()) - 1980) & 127) << 9) |
+    (((data.getMonth() + 1) & 15) << 5) | (data.getDate() & 31);
+  const partes = [];
+  const centrais = [];
+  let deslocamento = 0;
+  for (const arquivo of arquivos) {
+    const nome = codificador.encode(arquivo.caminho);
+    const dados = typeof arquivo.conteudo === 'string'
+      ? codificador.encode(arquivo.conteudo) : arquivo.conteudo;
+    const crc = crc32(dados);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, 0x0800, true); // nomes em UTF-8
+    local.setUint16(8, 0, true); // armazenado
+    local.setUint16(10, horaDos, true);
+    local.setUint16(12, dataDos, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, dados.length, true);
+    local.setUint32(22, dados.length, true);
+    local.setUint16(26, nome.length, true);
+    partes.push(new Uint8Array(local.buffer), nome, dados);
+    const central = new DataView(new ArrayBuffer(46));
+    central.setUint32(0, 0x02014b50, true);
+    central.setUint16(4, 20, true);
+    central.setUint16(6, 20, true);
+    central.setUint16(8, 0x0800, true);
+    central.setUint16(10, 0, true);
+    central.setUint16(12, horaDos, true);
+    central.setUint16(14, dataDos, true);
+    central.setUint32(16, crc, true);
+    central.setUint32(20, dados.length, true);
+    central.setUint32(24, dados.length, true);
+    central.setUint16(28, nome.length, true);
+    central.setUint32(42, deslocamento, true);
+    centrais.push(new Uint8Array(central.buffer), nome);
+    deslocamento += 30 + nome.length + dados.length;
+  }
+  const inicioCentral = deslocamento;
+  const tamanhoCentral = centrais.reduce((s, p) => s + p.length, 0);
+  const fim = new DataView(new ArrayBuffer(22));
+  fim.setUint32(0, 0x06054b50, true);
+  fim.setUint16(8, arquivos.length, true);
+  fim.setUint16(10, arquivos.length, true);
+  fim.setUint32(12, tamanhoCentral, true);
+  fim.setUint32(16, inicioCentral, true);
+  const todas = [...partes, ...centrais, new Uint8Array(fim.buffer)];
+  const junto = new Uint8Array(todas.reduce((s, p) => s + p.length, 0));
+  let pos = 0;
+  for (const parte of todas) { junto.set(parte, pos); pos += parte.length; }
+  return junto;
+}
+
+function pastaRegistroHistorico(registro) {
+  const base = (registro.pauta && registro.pauta.slug) || 'pauta';
+  const limpo = base.replace(/[^a-zA-Z0-9-_]+/g, '-').replace(/^-+|-+$/g, '') || 'pauta';
+  return `${limpo}-${String(registro.id).slice(0, 8)}`;
+}
+
+// ZIP de exportação: índice completo para restauração e, por pauta,
+// título, matéria, legenda e registro em arquivos de texto legíveis
+// direto nos Arquivos, sem precisar abrir o aplicativo.
+export function historicoParaZip(registros, agora = new Date()) {
+  const quando = agora instanceof Date ? agora.toISOString() : String(agora);
+  const ordenados = ordenarHistorico(registros || []);
+  const arquivos = [{
+    caminho: 'historico.json',
+    conteudo: JSON.stringify({ formato: FORMATO_HISTORICO,
+      versao: VERSAO_HISTORICO, exportadoEm: quando,
+      aplicativo: 'Renderizador Editorial', versaoAplicativo: VERSAO_APLICATIVO,
+      registros: ordenados }, null, 2),
+  }];
+  for (const registro of ordenados) {
+    const pasta = pastaRegistroHistorico(registro);
+    arquivos.push(
+      { caminho: `${pasta}/titulo.txt`, conteudo: registro.titulo || '' },
+      { caminho: `${pasta}/materia.txt`, conteudo: registro.materia || '' },
+      { caminho: `${pasta}/legenda.txt`, conteudo: registro.legenda || '' },
+      { caminho: `${pasta}/registro.json`,
+        conteudo: JSON.stringify(registro, null, 2) },
+    );
+  }
+  return criarZip(arquivos, agora instanceof Date ? agora : new Date(quando));
+}
+
+// Importação de restauração: lê o historico.json do ZIP exportado e
+// devolve os registros conferidos, prontos para mesclar sem duplicar.
+export async function lerHistoricoZip(arquivo) {
+  const entradas = (await listarZip(arquivo)).filter((e) => !e.diretorio);
+  const indice = entradas.find((e) => e.caminho === 'historico.json');
+  if (!indice) {
+    throw new ErroPacote([defeito('arquivo de histórico', 'historico.json ausente',
+      'ZIP exportado pelo histórico do Renderizador',
+      'escolher o ZIP gerado em Exportar histórico')]);
+  }
+  const bytes = await lerEntradaBytes(arquivo, indice, 64 * 1024 * 1024);
+  let dados;
+  try {
+    dados = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch (erro) {
+    throw new ErroPacote([defeito('leitura do histórico', String(erro.message || erro),
+      'JSON legível em UTF-8', 'exportar o histórico de novo')]);
+  }
+  if (!dados || dados.formato !== FORMATO_HISTORICO ||
+      !Array.isArray(dados.registros)) {
+    throw new ErroPacote([defeito('formato do histórico',
+      dados && dados.formato, FORMATO_HISTORICO,
+      'escolher o ZIP gerado em Exportar histórico')]);
+  }
+  return dados.registros.filter((r) => r && r.id &&
+    typeof r.titulo === 'string' && typeof r.materia === 'string' &&
+    typeof r.legenda === 'string');
 }

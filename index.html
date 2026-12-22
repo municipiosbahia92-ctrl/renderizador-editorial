@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#06132B}body{background:#06132B;color:#FFFFFF}</style>
-<link rel="stylesheet" href="styles.css?v=0.5.9">
+<link rel="stylesheet" href="styles.css?v=0.6.0">
 </head>
 <body>
 <a class="pular" href="#passo1">Pular para adicionar o pacote</a>
@@ -21,7 +21,7 @@
       <span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10 9.2v5.6L15 12z" fill="currentColor" stroke="none"/></svg></span>
       <div>
         <h1>Renderizador Editorial</h1>
-        <p class="versao-cabecalho">Versão <span id="versao-app">0.5.9</span></p>
+        <p class="versao-cabecalho">Versão <span id="versao-app">0.6.0</span></p>
       </div>
       <button id="btn-menu" class="btn-menu" type="button" aria-label="Abrir menu: ajuda, configurações e diagnóstico" aria-haspopup="true" aria-expanded="false" aria-controls="menu-painel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
@@ -185,6 +185,7 @@
     <button id="btn-fechar-menu" class="btn-fechar-menu" type="button" aria-label="Fechar menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <nav class="menu-atalhos" aria-label="Seções do menu">
+    <button type="button" data-menu-alvo="titulo-historico">Histórico</button>
     <button type="button" data-menu-alvo="titulo-inicio">Como funciona</button>
     <button type="button" data-menu-alvo="titulo-ajuda">Ajuda</button>
     <button type="button" data-menu-alvo="titulo-configuracoes">Configurações</button>
@@ -195,7 +196,41 @@
       <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Estado offline: conferindo…</span></span>
       <button id="btn-buscar-atualizacao" class="secondary">Buscar atualização</button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.5.9. Toque em Buscar atualização para conferir se há uma versão nova.</p>  </section>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.6.0. Toque em Buscar atualização para conferir se há uma versão nova.</p>  </section>
+  <section class="card" id="cartao-historico" aria-labelledby="titulo-historico">
+    <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19a2 2 0 0 1 2-2h13"/></svg>Textos guardados</p>
+    <h2 id="titulo-historico" tabindex="-1">Histórico</h2>
+    <p>A cada pacote lido e renderização, título, matéria e legenda ficam guardados aqui, com data, horário e dados da pauta e da renderização. Só textos leves neste aparelho: o ZIP não fica guardado e o vídeo segue na galeria, como você salvar.</p>
+    <label class="campo-link" for="busca-historico">Buscar no histórico</label>
+    <input id="busca-historico" type="search" autocomplete="off" placeholder="Manchete, portal ou data">
+    <p id="resumo-historico" role="status" aria-live="polite">Conferindo o histórico…</p>
+    <ul id="lista-historico" class="lista-historico"></ul>
+    <div id="detalhe-historico" hidden>
+      <h3 id="historico-titulo"></h3>
+      <dl class="medidas historico-medidas" id="historico-dados"></dl>
+      <div class="linha-texto"><h4>Matéria</h4><button id="btn-historico-copiar-materia" class="secondary discreto" type="button">Copiar matéria</button></div>
+      <details><summary>Ver o texto da matéria</summary>
+      <textarea id="historico-materia" readonly rows="12" aria-label="Texto completo da matéria guardada"></textarea>
+      </details>
+      <p id="status-historico-materia" role="status" aria-live="polite"></p>
+      <div class="linha-texto"><h4>Legenda</h4><button id="btn-historico-copiar-legenda" class="secondary discreto" type="button">Copiar legenda</button></div>
+      <details><summary>Ver o texto da legenda</summary>
+      <textarea id="historico-legenda" readonly rows="7" aria-label="Texto completo da legenda guardada"></textarea>
+      </details>
+      <p id="status-historico-legenda" role="status" aria-live="polite"></p>
+      <div class="linha-acoes">
+        <button id="btn-historico-fechar" class="secondary discreto" type="button">Voltar à lista</button>
+        <button id="btn-historico-apagar" class="secondary discreto perigo-texto" type="button">Apagar este registro</button>
+      </div>
+    </div>
+    <div class="acoes-duplas">
+      <button id="btn-exportar-historico" class="secondary" type="button">Exportar histórico</button>
+      <button id="btn-importar-historico" class="secondary" type="button">Importar histórico</button>
+    </div>
+    <input id="arquivo-historico" type="file" accept=".zip,application/zip" tabindex="-1" aria-hidden="true" class="seletor-temporario">
+    <p class="dica-arquivo">Exportar gera um ZIP leve com título, matéria e legenda de cada pauta: na folha do iPhone, escolha <strong>Salvar em Arquivos</strong> e a pasta do histórico. Importar lê esse mesmo ZIP e restaura os registros, sem duplicar.</p>
+    <p id="status-historico" role="status" aria-live="polite"></p>
+  </section>
   <section class="card" aria-labelledby="titulo-inicio">
     <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/></svg>Fluxo da peça</p>
     <h2 id="titulo-inicio">Como funciona</h2>
@@ -203,7 +238,7 @@
       <li><strong>Baixe o pacote ZIP</strong> pelo Drive ou salve o arquivo recebido nos seus documentos.</li>
       <li><strong>Adicione o pacote aqui</strong> e confira a pauta na tela.</li>
       <li><strong>Toque em renderizar</strong> e acompanhe o progresso, quadro a quadro.</li>
-      <li><strong>Salve o vídeo em Fotos</strong>, copie a matéria e a legenda na tela final e poste manualmente, como sempre.</li>
+      <li><strong>Salve o vídeo em Fotos</strong>, copie a matéria e a legenda na tela final e poste manualmente, como sempre. Os textos ficam guardados no Histórico do menu.</li>
     </ol>
     <p class="privacidade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Tudo acontece neste celular: o pacote não é enviado para servidor algum e o aplicativo não acessa suas contas.</span></p>
     <div class="acoes-duplas">
@@ -241,6 +276,11 @@
       <p>No passo 4, toque em <strong>Salvar em Fotos</strong> e confirme <strong>Salvar Vídeo</strong> na folha do iPhone. A matéria completa e a legenda da postagem aparecem na mesma tela, cada uma com seu botão de copiar.</p>
     </details>
     <details>
+      <summary>Histórico de textos, exportação e restauração</summary>
+      <p>A cada pacote lido e renderização, o título, a matéria e a legenda ficam guardados automaticamente no <strong>Histórico</strong>, dentro do menu, com data, horário e dados da pauta e da renderização. São só textos leves neste aparelho: o ZIP do pacote não fica guardado e o vídeo segue na galeria. Limpar os arquivos temporários não apaga o histórico.</p>
+      <p>Em <strong>Exportar histórico</strong>, o aplicativo gera um ZIP leve e abre a folha do iPhone: escolha <strong>Salvar em Arquivos</strong> e a pasta onde o histórico deve ficar, em No Meu iPhone ou no iCloud Drive. Em <strong>Importar histórico</strong>, escolha esse ZIP para restaurar os registros neste aparelho, sem duplicar os que já existem.</p>
+    </details>
+    <details>
       <summary>Espaço usado e arquivos temporários</summary>
       <p>O pacote extraído e o vídeo em formação vivem no armazenamento privado do aplicativo. Em <strong>Configurações</strong>, o botão de limpar apaga esses temporários e nomeia o espaço liberado; o ZIP original e o vídeo já salvo em Fotos ficam como estão.</p>
     </details>
@@ -259,7 +299,7 @@
     <p id="espaco-temporarios" role="status" aria-live="polite">Espaço dos temporários: conferindo…</p>
     <button id="btn-limpar-temporarios" class="secondary">Limpar arquivos temporários</button>
     <p id="status-limpeza" role="status" aria-live="polite"></p>
-    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.5.9</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
+    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.6.0</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
   </section>
   <section class="card" id="cartao-sondagem">
     <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg>Diagnóstico</p>
@@ -343,6 +383,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.5.9"></script>
+<script type="module" src="app.js?v=0.6.0"></script>
 </body>
 </html>
