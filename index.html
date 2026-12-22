@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#06132B}body{background:#06132B;color:#FFFFFF}</style>
-<link rel="stylesheet" href="styles.css?v=0.5.1">
+<link rel="stylesheet" href="styles.css?v=0.5.2">
 </head>
 <body>
 <a class="pular" href="#passo1">Pular para adicionar o pacote</a>
@@ -21,7 +21,7 @@
       <span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10 9.2v5.6L15 12z" fill="currentColor" stroke="none"/></svg></span>
       <div>
         <h1>Renderizador Editorial</h1>
-        <p class="versao-cabecalho">Versão <span id="versao-app">0.5.1</span></p>
+        <p class="versao-cabecalho">Versão <span id="versao-app">0.5.2</span></p>
       </div>
       <button id="btn-menu" class="btn-menu" type="button" aria-label="Abrir menu: ajuda, configurações e diagnóstico" aria-haspopup="true" aria-expanded="false" aria-controls="menu-painel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
@@ -90,7 +90,7 @@
     <p class="aviso-preparo"><strong>Antes de renderizar:</strong> aparelho na tomada, aplicativo aberto e tela acesa durante todo o processo.</p>
     <div class="acoes-duplas">
       <button id="btn-renderizar-topo" class="primary">Começar renderização</button>
-      <button id="btn-trocar-pacote" class="secondary">Trocar pacote</button>
+      <button id="btn-trocar-pacote" class="secondary discreto">Trocar pacote</button>
     </div>
     <details class="previa-caixa">
       <summary>Especificações e prévia dos quadros</summary>
@@ -112,7 +112,8 @@
   <section class="card" id="cartao-render" hidden aria-labelledby="passo3">
     <h2 id="passo3" tabindex="-1">Renderize o vídeo neste aparelho</h2>
     <p>Mantenha o aplicativo aberto, a tela acesa e, se puder, o aparelho na tomada.</p>
-    <button id="btn-renderizar" class="primary">Começar renderização</button>
+    <button id="btn-renderizar" class="primary" hidden>Renderizar de novo</button>
+    <button id="btn-voltar-pauta" class="secondary discreto" hidden>Voltar à pauta</button>
     <div class="painel-render">
       <progress id="progresso-render" max="1" value="0" hidden aria-label="Progresso da renderização"></progress>
       <p class="percentual" id="percentual-render" hidden aria-hidden="true">0%</p>
@@ -144,7 +145,7 @@
     </details>
     <button id="btn-salvar-fotos" class="primary">Salvar em Fotos</button>
     <p id="status-salvar" role="status" aria-live="polite">Toque em Salvar em Fotos e confirme na folha do iPhone. Se cancelar na folha, o vídeo continua aqui para tentar de novo, sem renderizar outra vez.</p>
-    <button id="btn-compartilhar-video" class="secondary">Compartilhar vídeo</button>
+    <button id="btn-compartilhar-video" class="secondary discreto">Compartilhar vídeo</button>
     <section class="textos-postagem" aria-labelledby="titulo-textos-postagem">
       <h3 id="titulo-textos-postagem">Matéria e legenda da postagem</h3>
       <h4>Matéria</h4>
@@ -160,7 +161,7 @@
       <button id="btn-copiar-legenda" class="secondary">Copiar legenda</button>
       <p id="status-copiar-legenda" role="status" aria-live="polite"></p>
     </section>
-    <button id="btn-outro-pacote" class="secondary">Renderizar outro pacote</button>
+    <button id="btn-outro-pacote" class="secondary discreto">Renderizar outro pacote</button>
   </section>
 
 
@@ -184,7 +185,7 @@
       <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Estado offline: conferindo…</span></span>
       <button id="btn-buscar-atualizacao" class="secondary">Buscar atualização</button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.5.1. Toque em Buscar atualização para conferir se há uma versão nova.</p>  </section>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.5.2. Toque em Buscar atualização para conferir se há uma versão nova.</p>  </section>
   <section class="card" aria-labelledby="titulo-inicio">
     <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/></svg>Fluxo da peça</p>
     <h2 id="titulo-inicio">Como funciona</h2>
@@ -248,7 +249,7 @@
     <p id="espaco-temporarios" role="status" aria-live="polite">Espaço dos temporários: conferindo…</p>
     <button id="btn-limpar-temporarios" class="secondary">Limpar arquivos temporários</button>
     <p id="status-limpeza" role="status" aria-live="polite"></p>
-    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.5.1</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
+    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.5.2</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
   </section>
   <section class="card" id="cartao-sondagem">
     <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg>Diagnóstico</p>
@@ -325,6 +326,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.5.1"></script>
+<script type="module" src="app.js?v=0.5.2"></script>
 </body>
 </html>

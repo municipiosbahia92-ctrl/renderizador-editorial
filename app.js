@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.1';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.2';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -488,6 +488,12 @@ function escaparHtml(texto) {
   }[c]));
 }
 function statusPacote(texto) { $('status-pacote').textContent = texto; }
+// Uma etapa por tela, organizada pelo fluxo de trabalho: só o cartão da
+// etapa atual fica à vista, com uma ação principal por tela.
+function mostrarEtapa(etapa) {
+  const cartoes = { 1: 'cartao-passo1', 2: 'cartao-pauta', 3: 'cartao-render', 4: 'cartao-pronto' };
+  for (const [numero, id] of Object.entries(cartoes)) $(id).hidden = Number(numero) !== etapa;
+}
 function desenharConferencias() {
   $('conferencias').innerHTML = relatorioPrevia.conferencias.map((x) =>
     `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
@@ -544,9 +550,7 @@ async function carregarPacote(arquivo) {
   relatorioPrevia.pacote = null;
   relatorioPrevia.conferencias = [];
   relatorioPrevia.quadrosDesenhados = [];
-  $('cartao-pauta').hidden = true;
-  $('cartao-render').hidden = true;
-  $('cartao-pronto').hidden = true;
+  mostrarEtapa(1);
   $('progresso-pacote').hidden = false;
   $('progresso-pacote').value = 0;
   statusPacote(`Lendo ${arquivo.name} em fluxo e conferindo o pacote…`);
@@ -608,8 +612,7 @@ async function carregarPacote(arquivo) {
       botao.addEventListener('click', () => enfileirarDesenho(declarado.quadro, declarado.rotulo));
       caixaQuadros.appendChild(botao);
     }
-    $('cartao-pauta').hidden = false;
-    $('cartao-render').hidden = false;
+    mostrarEtapa(2);
     $('progresso-pacote').value = 1;
     statusPacote('Pacote pronto. Confira a pauta e toque em Começar renderização.');
     // O botão de renderizar aparece logo no cartão da pauta e a tela
@@ -686,7 +689,9 @@ async function renderizar(opcoes = {}) {
   if (!pacoteAtual || !renderizadorAtual || sinalRender) return null;
   sinalRender = { cancelado: false };
   resultadoRender = null;
-  $('cartao-pronto').hidden = true;
+  mostrarEtapa(3);
+  $('btn-renderizar').hidden = true;
+  $('btn-voltar-pauta').hidden = true;
   $('aviso-pronto').hidden = true;
   $('btn-renderizar').disabled = true;
   $('btn-renderizar-topo').disabled = true;
@@ -771,7 +776,7 @@ async function renderizar(opcoes = {}) {
     if ($('texto-legenda')) $('texto-legenda').value = pacoteAtual.textos?.legenda || '';
     if ($('status-copiar-materia')) $('status-copiar-materia').textContent = '';
     if ($('status-copiar-legenda')) $('status-copiar-legenda').textContent = '';
-    $('cartao-pronto').hidden = false;
+    mostrarEtapa(4);
     $('passo4').focus({ preventScroll: true });
     statusRender(defeitos.length
       ? 'Renderização concluída com defeito nomeado na conferência. O vídeo foi preservado abaixo, com Salvar em Fotos e o relatório disponíveis.'
@@ -779,6 +784,8 @@ async function renderizar(opcoes = {}) {
     $('cartao-pronto').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
     return resultadoRender;
   } catch (erro) {
+    $('btn-renderizar').hidden = false;
+    $('btn-voltar-pauta').hidden = false;
     if (erro instanceof ErroCancelamento || (erro && erro.cancelado)) {
       statusRender('Renderização cancelada. O arquivo parcial foi apagado; o pacote segue pronto para renderizar de novo.');
     } else if (erro instanceof ErroPacote) {
@@ -907,8 +914,9 @@ function irParaPasso(idCartao, idTitulo) {
 }
 $('btn-comecar').addEventListener('click', () => irParaPasso('cartao-passo1', 'passo1'));
 $('btn-ajuda-inicio').addEventListener('click', () => irParaPasso('cartao-ajuda', 'titulo-ajuda'));
-$('btn-trocar-pacote').addEventListener('click', () => irParaPasso('cartao-passo1', 'passo1'));
-$('btn-outro-pacote').addEventListener('click', () => irParaPasso('cartao-passo1', 'passo1'));
+$('btn-trocar-pacote').addEventListener('click', () => { mostrarEtapa(1); irParaPasso('cartao-passo1', 'passo1'); });
+$('btn-outro-pacote').addEventListener('click', () => { mostrarEtapa(1); irParaPasso('cartao-passo1', 'passo1'); });
+$('btn-voltar-pauta')?.addEventListener('click', () => { mostrarEtapa(2); irParaPasso('cartao-pauta', 'passo2'); });
 $('btn-compartilhar-video').addEventListener('click', salvarEmFotos);
 async function atualizarEspacoTemporarios() {
   try {
@@ -934,9 +942,7 @@ $('btn-limpar-temporarios').addEventListener('click', async () => {
     const r = await limparTemporarios();
     if (renderizadorAtual) renderizadorAtual.fechar();
     renderizadorAtual = null; pacoteAtual = null; resultadoRender = null;
-    $('cartao-pauta').hidden = true;
-    $('cartao-render').hidden = true;
-    $('cartao-pronto').hidden = true;
+    mostrarEtapa(1);
     const liberado = (r.usoAntesBytes != null && r.usoDepoisBytes != null)
       ? Math.max(0, (r.usoAntesBytes - r.usoDepoisBytes) / 1048576) : null;
     $('status-limpeza').textContent = 'Temporários limpos' +
@@ -961,9 +967,15 @@ if ($('cartao-recuperacao')) $('cartao-recuperacao').hidden = true;
   const cartoes = { 1: 'cartao-passo1', 2: 'cartao-pauta', 3: 'cartao-render', 4: 'cartao-pronto' };
   function etapaAtual() {
     if (!$('cartao-pronto').hidden) return 4;
-    if (!$('progresso-render').hidden) return 3;
+    if (!$('cartao-render').hidden) return 3;
     if (!$('cartao-pauta').hidden) return 2;
     return 1;
+  }
+  function etapaAlcancada(etapa) {
+    if (etapa === 1) return true;
+    if (etapa === 2) return !!pacoteAtual;
+    if (etapa === 3) return !!pacoteAtual && (!$('progresso-render').hidden || !!resultadoRender);
+    return !!resultadoRender;
   }
   function sincronizar() {
     const atual = etapaAtual();
@@ -977,16 +989,15 @@ if ($('cartao-recuperacao')) $('cartao-recuperacao').hidden = true;
   }
   for (const botao of botoes) {
     botao.addEventListener('click', () => {
-      const cartao = $(cartoes[botao.dataset.etapa]);
-      if (cartao && !cartao.hidden) {
-        cartao.scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
-      } else if (botao.dataset.etapa === '1') {
-        $('cartao-passo1').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
-      }
+      const etapa = Number(botao.dataset.etapa);
+      if (!etapaAlcancada(etapa) || sinalRender) return;
+      mostrarEtapa(etapa);
+      $(cartoes[etapa]).scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
+      sincronizar();
     });
   }
   const observador = new MutationObserver(sincronizar);
-  for (const id of ['cartao-pauta', 'cartao-render', 'cartao-pronto', 'progresso-render']) {
+  for (const id of ['cartao-passo1', 'cartao-pauta', 'cartao-render', 'cartao-pronto', 'progresso-render']) {
     observador.observe($(id), { attributes: true, attributeFilter: ['hidden'] });
   }
   sincronizar();
