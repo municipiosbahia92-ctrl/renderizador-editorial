@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.6.13';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.7.0';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1121,7 +1121,7 @@ async function renderizar(opcoes = {}) {
         if (agora - ultimoStatus >= (calibrando ? 100 : 250) ||
             progresso.etapa === 'concluido' ||
             (calibrando && progresso.calibracaoFracao >= 1)) {
-          // Na calibragem, barra e percentual são da amostra leve;
+          // Na calibragem, barra e percentual são da amostra de calibragem;
           // ao começar a renderização completa, voltam a zero e
           // contam os quadros da peça em resolução máxima.
           const fracaoTela = calibrando
@@ -1141,8 +1141,8 @@ async function renderizar(opcoes = {}) {
           }
           $('quadro-render').textContent = calibrando
             ? (progresso.calibracaoTotal
-              ? `Amostra de ${progresso.calibracaoFeitos.toLocaleString('pt-BR')} de ${progresso.calibracaoTotal.toLocaleString('pt-BR')} quadros em baixa resolução`
-              : 'Pré-renderização leve em baixa resolução')
+              ? `Amostra de ${progresso.calibracaoFeitos.toLocaleString('pt-BR')} de ${progresso.calibracaoTotal.toLocaleString('pt-BR')} quadros da amostra`
+              : 'Pré-renderização de calibragem')
             : `Quadro ${progresso.quadro.toLocaleString('pt-BR')} de ${progresso.totalQuadros.toLocaleString('pt-BR')}`;
           $('medida-etapa').textContent =
             etapas[progresso.etapa] || progresso.etapa;
