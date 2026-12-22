@@ -318,7 +318,11 @@ test('curva de resposta medida neste conteúdo calibra qualquer arquivo', () => 
   const janelas = janelasCalibracaoTaxaVideo(2647);
   assert.equal(janelas.length, 8);
   assert.equal(janelas.reduce((t, j) => t + j.quadros, 0), 192);
-  assert.ok(janelas[0].inicio > 0);
+  // Primeira janela ancorada no início: a curva enxerga a cena de
+  // abertura, a mais complexa da peça do relatório da 0.7.3, que
+  // a janela centrada começando no quadro 286 nunca media.
+  assert.equal(janelas[0].inicio, 0);
+  assert.ok(janelas[1].inicio > janelas[0].inicio + janelas[0].quadros);
   assert.ok(janelas[7].inicio + janelas[7].quadros < 2647);
   // Dois pontos medidos em resolução cheia, sem tradução entre
   // resoluções e sem fator de outra peça: a razão baixa/cheia
@@ -640,9 +644,18 @@ test('calibragem pela curva deste conteúdo antes, renderização completa uma �
     assert.equal(resultado.relatorio.renderizacao.cenas.length, 1);
     assert.ok(resultado.relatorio.renderizacao.cenas[0].taxaEntregueMbps >= 10);
     const aparelho = resultado.relatorio.renderizacao.aparelho;
-    assert.ok(aparelho.amostras.length >= 3);
-    assert.equal(aparelho.amostras[0].momento, 'inicio');
-    assert.equal(aparelho.amostras[aparelho.amostras.length - 1].momento, 'fim');
+    // Aparelho enxuto: amostra só entra quando o navegador expôs
+    // algum dado nela; a ausência é nomeada uma vez no resumo.
+    for (const amostra of aparelho.amostras) {
+      assert.ok(amostra.termico || amostra.memoria || amostra.bateria ||
+        amostra.armazenamento);
+    }
+    if (!aparelho.termicoExposto) {
+      assert.ok(aparelho.naoExpostoPeloNavegador.includes('termico'));
+    }
+    if (!aparelho.memoriaExposta) {
+      assert.ok(aparelho.naoExpostoPeloNavegador.includes('memoria'));
+    }
     for (const ajuste of resultado.relatorio.renderizacao.taxaVideo.ajustes) {
       assert.ok(ajuste.decorridoMs >= 0);
       assert.ok(ajuste.tempoAjusteMs >= 0);
@@ -1301,6 +1314,47 @@ test('camadas estáticas são pré-escaladas uma vez e copiadas 1:1', async () =
   }
 });
 
+test('vinheta em quadro cheio vai direta, sem cópia de canvas', async () => {
+  // No relatório da 0.7.3 a vinheta foi o trecho mais lento da
+  // peça desenhando no canvas e fotografando o canvas de volta.
+  // Composição só dela, opaca e no tamanho exato: o quadro
+  // decodificado vai direto ao codificador. Com outra camada por
+  // cima, ou fora da vinheta, o caminho é o canvas de sempre.
+  const quadroFonte = { displayWidth: 1080, displayHeight: 1920,
+    codedWidth: 1080, codedHeight: 1920, rotation: 0 };
+  const pedidos = [];
+  const pacote = {
+    linha: { duracao_quadros: 240, fundo: '#06132b', camadas: [
+      { id: 'cena', tipo: 'segmento-video', ordem: 1,
+        arquivo: 'midia/segmento-001.mp4', fonte_quadro_inicial: 0,
+        inicio_quadro: 0, fim_quadro: 90,
+        destino: { x: 0, y: 0, largura: 1080, altura: 1401 } },
+      { id: 'vinheta', tipo: 'vinheta', ordem: 1,
+        arquivo: 'midia/vinheta.mp4', fonte_quadro_inicial: 0,
+        inicio_quadro: 90, fim_quadro: 240,
+        destino: { x: 0, y: 0, largura: 1080, altura: 1920 } },
+    ] },
+    imagens: new Map(), videos: new Map(),
+    arquivo: async () => { throw new Error('sem leitura'); },
+  };
+  const renderizador = new Renderizador(pacote);
+  renderizador.fontes.set('midia/vinheta.mp4', {
+    quadro: async (indice) => { pedidos.push(indice); return quadroFonte; },
+  });
+  assert.equal(await renderizador.quadroDireto(89), null);
+  assert.equal(await renderizador.quadroDireto(90), quadroFonte);
+  assert.equal(await renderizador.quadroDireto(239), quadroFonte);
+  assert.deepEqual(pedidos, [0, 149]);
+  // Marca por cima da vinheta devolve a composição ao canvas.
+  pacote.linha.camadas.push({ id: 'marca', tipo: 'marca-dagua', ordem: 2,
+    arquivo: 'marca.png', inicio_quadro: 90, fim_quadro: 240,
+    destino: { x: 900, y: 60, largura: 100, altura: 101 } });
+  const comMarca = new Renderizador(pacote);
+  comMarca.fontes.set('midia/vinheta.mp4', {
+    quadro: async () => quadroFonte });
+  assert.equal(await comMarca.quadroDireto(120), null);
+});
+
 import { montarTrechosECenasRelatorio, criarMonitorAparelhoRelatorio }
   from '../nucleo.js';
 
@@ -1378,13 +1432,16 @@ test('monitor do aparelho registra térmico e memória quando expostos', async (
   assert.equal(fim.memoria.memoriaPaginaBytes, 444);
   assert.equal(fim.armazenamento.cotaBytes, 2000);
   assert.equal(fim.bateria.nivel, 0.5);
-  // Sem nenhuma API exposta, a ausência é nomeada, não silenciosa.
+  // Sem nenhuma API exposta, a ausência é nomeada uma única vez
+  // no resumo e nenhuma amostra vazia entra no relatório — no
+  // aparelho real eram 43 amostras repetindo a ausência.
   const vazio = criarMonitorAparelhoRelatorio({ navigator: {}, performance: {} });
   vazio.amostrar('inicio', 0, 0);
-  const resumoVazio = vazio.encerrar();
+  vazio.amostrar('trecho', 120, 1000);
+  const resumoVazio = await vazio.finalizar(240, 2000);
   assert.equal(resumoVazio.termicoExposto, false);
-  assert.equal(resumoVazio.amostras[0].termico.motivo,
-    'nao-exposto-pelo-navegador');
-  assert.equal(resumoVazio.amostras[0].memoria.motivo,
-    'nao-exposto-pelo-navegador');
+  assert.equal(resumoVazio.memoriaExposta, false);
+  assert.deepEqual(resumoVazio.naoExpostoPeloNavegador,
+    ['termico', 'memoria', 'bateria', 'armazenamento']);
+  assert.deepEqual(resumoVazio.amostras, []);
 });

@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.7.3';
+export const VERSAO_APLICATIVO = '0.7.4';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -1650,6 +1650,57 @@ export class Renderizador {
     this.cacheEstatico.set(camada.id, cache);
     return cache;
   }
+  // Caminho direto da vinheta em quadro cheio: quando a
+  // composição do quadro é só a vinheta opaca cobrindo cada pixel
+  // no tamanho exato da entrega, sem movimento, o quadro
+  // decodificado vai ao codificador como está, sem desenhar no
+  // canvas e fotografar o canvas de volta — no relatório da
+  // 0.7.3 os 150 quadros da vinheta levaram 3,875 s (38,7
+  // quadros/s, contra mediana de 113,5 por trecho), com 1,123 s
+  // de desenho e decodificação, 17% de todo o desenho da peça.
+  // Os pixels são os da fonte, sem ida e volta pelo RGB do
+  // canvas; a configuração do codificador declara BT.709
+  // limitado, como na rota do canvas. Devolve null quando a
+  // composição pede o canvas — mais de uma camada, opacidade,
+  // movimento, recorte ou tamanho diferente do quadro — e quem
+  // chama desenha como sempre. O quadro devolvido continua
+  // guardado na fonte: quem chama não fecha, só embrulha num
+  // VideoFrame novo com o instante da peça.
+  async quadroDireto(quadro) {
+    const { linha } = this.pacote;
+    if (!inteiro(quadro) || quadro < 0 || quadro >= linha.duracao_quadros) {
+      return null;
+    }
+    const ativas = this.camadasOrdenadas
+      .filter((c) => quadro >= c.inicio_quadro && quadro < c.fim_quadro &&
+        opacidadeCamada(c, quadro) > 0);
+    if (ativas.length !== 1) return null;
+    const camada = ativas[0];
+    const destino = camada.destino;
+    if (camada.tipo !== 'vinheta' || !destino ||
+        destino.x !== 0 || destino.y !== 0 ||
+        destino.largura !== LARGURA || destino.altura !== ALTURA ||
+        opacidadeCamada(camada, quadro) < 1) {
+      return null;
+    }
+    const movimento = movimentoCamada(camada, quadro);
+    if (movimento.escala !== 1 || movimento.deslocamentoX !== 0 ||
+        movimento.deslocamentoY !== 0) {
+      return null;
+    }
+    const fonteVideo = await this._fonteVideo(camada);
+    const quadroFonte = camada.fonte_quadro_inicial +
+      (quadro - camada.inicio_quadro);
+    const fonte = await fonteVideo.quadro(quadroFonte);
+    const largura = fonte.displayWidth || fonte.codedWidth;
+    const altura = fonte.displayHeight || fonte.codedHeight;
+    if (largura !== LARGURA || altura !== ALTURA ||
+        fonte.codedWidth !== LARGURA || fonte.codedHeight !== ALTURA ||
+        (fonte.rotation && fonte.rotation !== 0)) {
+      return null;
+    }
+    return fonte;
+  }
   async desenhar(ctx, quadro) {
     const { linha } = this.pacote;
     if (!inteiro(quadro) || quadro < 0 || quadro >= linha.duracao_quadros) {
@@ -2249,11 +2300,16 @@ export function taxaVideoSolicitadaAjustada(estado) {
   return Math.round(ajustadaMbps * 10) * 100000;
 }
 
-// Janelas da pré-renderização de calibragem: trechos reais centrados em
-// fatias iguais da peça inteira, para a amostra enxergar o
-// conteúdo todo na proporção em que ele aparece — abertura e
-// vinheta pesam na amostra o que pesam na peça, sem janela
-// colada nas pontas super-representando o começo ou o fecho.
+// Janelas da pré-renderização de calibragem: a primeira janela é
+// ancorada no início da peça, para a curva enxergar a abertura —
+// no relatório da 0.7.3 a primeira janela começava no quadro 286
+// e a cena de abertura, a mais complexa da peça, nunca era
+// medida: a calibragem pediu 45,8 Mbps, os primeiros 840 quadros
+// entregaram 14,95 Mbps acumulados e o restante 10,10, com a
+// qualidade desigual entre abertura e fecho. As demais janelas
+// seguem centradas em fatias iguais do restante da peça, para a
+// amostra enxergar o conteúdo todo na proporção em que ele
+// aparece, sem a vinheta pesar mais na amostra do que na peça.
 // Peça curta amostra o que existe, sem repetir quadro.
 export function janelasCalibracaoTaxaVideo(totalQuadros) {
   if (!Number.isFinite(totalQuadros) || totalQuadros <= 0) return [];
@@ -2262,7 +2318,7 @@ export function janelasCalibracaoTaxaVideo(totalQuadros) {
     Math.max(1, Math.floor(totalQuadros / porJanela)));
   const inicios = [];
   for (let i = 0; i < janelas; i++) {
-    const inicio = janelas === 1 ? 0
+    const inicio = i === 0 ? 0
       : Math.min(totalQuadros - porJanela, Math.max(0,
           Math.round((i + 0.5) * totalQuadros / janelas -
             porJanela / 2)));
@@ -2392,7 +2448,12 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
         if (sinal && sinal.cancelado) throw new ErroCancelamento();
         if (erroCalibracao) throw erroCalibracao;
         if (ctx && ctx.setTransform) ctx.setTransform(1, 0, 0, 1, 0, 0);
-        await renderizador.desenhar(ctx, janela.inicio + i);
+        // Vinheta em quadro cheio vai direta ao codificador, sem
+        // cópia de canvas; o restante da composição desenha como
+        // sempre.
+        const direto = renderizador.quadroDireto
+          ? await renderizador.quadroDireto(janela.inicio + i) : null;
+        if (!direto) await renderizador.desenhar(ctx, janela.inicio + i);
         // O mesmo quadro desenhado entra nos dois codificadores,
         // num único VideoFrame: desenhar e fotografar o canvas é
         // o custo, medir duas respostas do mesmo quadro é quase
@@ -2400,11 +2461,16 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
         // opaca em cada pixel — fundo pintado ou camadas opacas
         // cobrindo o quadro — e o codificador não precisa
         // converter um canal que não existe na entrega.
-        const quadroVideo = new VideoFrame(canvas, {
-          timestamp: Math.round(feitos * 1000000 / QUADROS_POR_SEGUNDO),
-          duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
-          alpha: 'discard',
-        });
+        const quadroVideo = direto
+          ? new VideoFrame(direto, {
+              timestamp: Math.round(feitos * 1000000 / QUADROS_POR_SEGUNDO),
+              duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
+            })
+          : new VideoFrame(canvas, {
+              timestamp: Math.round(feitos * 1000000 / QUADROS_POR_SEGUNDO),
+              duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
+              alpha: 'discard',
+            });
         try {
           for (const medidor of medidores) {
             medidor.codificador.encode(quadroVideo, { keyFrame: i === 0 });
@@ -3400,11 +3466,14 @@ export function montarTrechosECenasRelatorio({ linha = null, totalQuadros,
 // de CPU/estado térmico quando o navegador oferece observador ou
 // propriedade, bateria quando exposta e estimativa de armazenamento
 // no fecho. No Safari do iPhone a maior parte disso não é exposta a
-// aplicativo web; o relatório nomeia a ausência como não exposto
-// pelo navegador, para a análise saber que o dado não existe na
-// plataforma, em vez de parecer medição esquecida. Amostrar é
-// leitura síncrona barata a cada trecho; nada aqui entra no caminho
-// de desenho ou codificação.
+// aplicativo web; o relatório nomeia a ausência uma única vez no
+// resumo, em naoExpostoPeloNavegador, para a análise saber que o
+// dado não existe na plataforma, em vez de parecer medição
+// esquecida — no relatório da 0.7.3 as 43 amostras repetindo a
+// ausência ocupavam 17 KB dos 154 KB do relatório. Amostra só
+// entra no relatório quando o navegador expôs algum dado nela.
+// Amostrar é leitura síncrona barata a cada trecho; nada aqui
+// entra no caminho de desenho ou codificação.
 export function criarMonitorAparelhoRelatorio(ambiente = globalThis) {
   const navegador = (ambiente && ambiente.navigator) || {};
   const desempenhoNav = (ambiente && ambiente.performance) || {};
@@ -3482,16 +3551,47 @@ export function criarMonitorAparelhoRelatorio(ambiente = globalThis) {
       .filter((valor) => Number.isFinite(valor));
     const estados = [...new Set(amostras.map((a) => a.termico.estado)
       .filter(Boolean))];
+    const termicoExposto = amostras.some((a) => a.termico.exposto);
+    const memoriaExposta = amostras.some((a) => a.memoria.exposto);
+    const bateriaExposta = amostras.some((a) =>
+      a.bateria && (a.bateria.nivel != null ||
+        a.bateria.carregando != null));
+    const armazenamentoExposto = amostras.some((a) => a.armazenamento);
+    // Ausência nomeada uma vez, aqui no resumo; as amostras que
+    // sobram carregam só o dado que o navegador expôs nelas.
+    const naoExpostoPeloNavegador = [
+      ...(termicoExposto ? [] : ['termico']),
+      ...(memoriaExposta ? [] : ['memoria']),
+      ...(bateriaExposta ? [] : ['bateria']),
+      ...(armazenamentoExposto ? [] : ['armazenamento']),
+    ];
+    const amostrasExpostas = [];
+    for (const amostra of amostras) {
+      const enxuta = { momento: amostra.momento, quadro: amostra.quadro,
+        decorridoMs: amostra.decorridoMs };
+      if (amostra.termico.exposto) enxuta.termico = amostra.termico;
+      if (amostra.memoria.exposto) enxuta.memoria = amostra.memoria;
+      if (amostra.bateria && (amostra.bateria.nivel != null ||
+          amostra.bateria.carregando != null)) {
+        enxuta.bateria = amostra.bateria;
+      }
+      if (amostra.armazenamento) {
+        enxuta.armazenamento = amostra.armazenamento;
+      }
+      if (Object.keys(enxuta).length > 3) amostrasExpostas.push(enxuta);
+    }
     return {
       nucleosLogicos: Number.isFinite(navegador.hardwareConcurrency)
         ? navegador.hardwareConcurrency : null,
       memoriaAparelhoGb: Number.isFinite(navegador.deviceMemory)
         ? navegador.deviceMemory : null,
-      termicoExposto: amostras.some((a) => a.termico.exposto),
+      termicoExposto,
       estadosTermicosObservados: estados,
-      memoriaExposta: amostras.some((a) => a.memoria.exposto),
+      memoriaExposta,
       maiorHeapUsadoBytes: heaps.length ? Math.max(...heaps) : null,
-      amostras,
+      ...(naoExpostoPeloNavegador.length
+        ? { naoExpostoPeloNavegador } : {}),
+      amostras: amostrasExpostas,
     };
   };
   const encerrar = () => {
@@ -4066,22 +4166,34 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         cenaMedidaAtual.fases[fase] += ms;
       };
       const inicioDesenho = performance.now();
-      await renderizador.desenhar(ctx, quadro);
+      // Vinheta em quadro cheio vai direta ao codificador, sem
+      // desenhar no canvas e fotografar o canvas de volta; nos
+      // quadros de prévia o canvas é desenhado para a tela mostrar
+      // o quadro vigente, e o restante da composição desenha como
+      // sempre.
+      const previaDevida = opcoes.aoQuadro &&
+        (quadro % 30 === 0 || quadro === totalQuadros - 1);
+      const direto = !previaDevida && renderizador.quadroDireto
+        ? await renderizador.quadroDireto(quadro) : null;
+      if (!direto) await renderizador.desenhar(ctx, quadro);
       const msDesenho = performance.now() - inicioDesenho;
       desempenho.desenhoEDecodificacaoMs += msDesenho;
       registrarFaseRelatorio('desenhoEDecodificacaoMs', msDesenho);
-      if (opcoes.aoQuadro && (quadro % 30 === 0 || quadro === totalQuadros - 1)) {
-        opcoes.aoQuadro(canvas, quadro);
-      }
+      if (previaDevida) opcoes.aoQuadro(canvas, quadro);
       const inicioCodificacao = performance.now();
-      const quadroVideo = new VideoFrame(canvas, {
-        timestamp: Math.round(quadro * 1000000 / QUADROS_POR_SEGUNDO),
-        duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
-        // Composição opaca em cada pixel: descartar o alfa poupa
-        // o codificador de converter um canal que a entrega não
-        // tem, sem mudar um pixel do quadro.
-        alpha: 'discard',
-      });
+      const quadroVideo = direto
+        ? new VideoFrame(direto, {
+            timestamp: Math.round(quadro * 1000000 / QUADROS_POR_SEGUNDO),
+            duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
+          })
+        : new VideoFrame(canvas, {
+            timestamp: Math.round(quadro * 1000000 / QUADROS_POR_SEGUNDO),
+            duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
+            // Composição opaca em cada pixel: descartar o alfa poupa
+            // o codificador de converter um canal que a entrega não
+            // tem, sem mudar um pixel do quadro.
+            alpha: 'discard',
+          });
       try {
         // Quadro-chave na retomada e em cada ponto guardado: o
         // trecho seguinte decodifica sozinho, sem depender do
