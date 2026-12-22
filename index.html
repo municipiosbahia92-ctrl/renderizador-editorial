@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#06132B}body{background:#06132B;color:#FFFFFF}</style>
-<link rel="stylesheet" href="styles.css?v=0.6.2">
-<link rel="modulepreload" href="nucleo.js?v=0.6.2">
+<link rel="stylesheet" href="styles.css?v=0.6.3">
+<link rel="modulepreload" href="nucleo.js?v=0.6.3">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -22,7 +22,7 @@
       <span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10 9.2v5.6L15 12z" fill="currentColor" stroke="none"/></svg></span>
       <div>
         <h1>Renderizador Editorial</h1>
-        <p class="versao-cabecalho">Versão <span id="versao-app">0.6.2</span></p>
+        <p class="versao-cabecalho">Versão <span id="versao-app">0.6.3</span></p>
       </div>
       <button id="btn-menu" class="btn-menu" type="button" aria-label="Abrir menu" aria-haspopup="true" aria-expanded="false" aria-controls="menu-painel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
@@ -79,10 +79,6 @@
     <details id="conferencias-pacote-caixa" hidden>
       <summary>Conferências</summary>
       <ul id="conferencias" class="resultados"></ul>
-      <details id="detalhes-pacote-caixa" hidden>
-        <summary>Detalhes</summary>
-        <pre id="detalhes-pacote">{}</pre>
-      </details>
     </details>
   </section>
 
@@ -102,19 +98,11 @@
       <button id="btn-trocar-pacote" class="secondary discreto">Trocar pacote</button>
     </div>
     <details class="previa-caixa" id="caixa-previa">
-      <summary>Especificações e prévia</summary>
-    <ul id="especificacoes-pauta" class="especificacoes"></ul>
-    <h3>Prévia</h3>
+      <summary>Prévia</summary>
     <div class="quadros-declarados" id="quadros-declarados" aria-label="Quadros declarados da prévia"></div>
     <div class="moldura"><canvas id="previa" width="1080" height="1920" role="img" aria-label="Prévia do quadro desenhado no aparelho"></canvas></div>
     <p id="status-quadro" role="status" aria-live="polite"></p>
-    <label class="campo-quadro" for="quadro-escolhido">
-      Quadro
-      <input id="quadro-escolhido" type="number" min="0" step="1" value="0">
-    </label>
     <input id="quadro-controle" type="range" min="0" max="0" step="1" value="0" aria-label="Escolher quadro da prévia">
-    <button id="btn-desenhar" class="primary">Desenhar quadro</button>
-    <button id="btn-relatorio-pacote" class="secondary">Relatório da prévia</button>
     </details>
   </section>
 
@@ -154,7 +142,6 @@
     <button id="btn-salvar-fotos" class="primary">Salvar em Fotos</button>
     <p id="status-salvar" role="status" aria-live="polite"></p>
     <div class="linha-acoes">
-    <button id="btn-compartilhar-video" class="secondary discreto">Compartilhar vídeo</button>
     <button id="btn-outro-pacote" class="secondary discreto">Outro pacote</button>
     </div>
     <section class="textos-postagem" aria-labelledby="titulo-textos-postagem">
@@ -182,19 +169,12 @@
     <h2 id="titulo-menu">Menu</h2>
     <button id="btn-fechar-menu" class="btn-fechar-menu" type="button" aria-label="Fechar menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
-  <nav class="menu-atalhos" aria-label="Seções do menu">
-    <button type="button" data-menu-alvo="titulo-historico">Histórico</button>
-    <button type="button" data-menu-alvo="titulo-inicio">Como funciona</button>
-    <button type="button" data-menu-alvo="titulo-ajuda">Ajuda</button>
-    <button type="button" data-menu-alvo="titulo-configuracoes">Configurações</button>
-    <button type="button" data-menu-alvo="titulo-sondagem">Sondagem do aparelho</button>
-  </nav>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
       <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span>
       <button id="btn-buscar-atualizacao" class="secondary">Buscar atualização</button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.6.2</p>  </section>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.6.3</p>  </section>
   <section class="card" id="cartao-historico" aria-labelledby="titulo-historico">
     <h2 id="titulo-historico" tabindex="-1">Histórico</h2>
     <label class="campo-link" for="busca-historico">Buscar</label>
@@ -225,20 +205,6 @@
     </div>
     <input id="arquivo-historico" type="file" accept=".zip,application/zip" tabindex="-1" aria-hidden="true" class="seletor-temporario">
     <p id="status-historico" role="status" aria-live="polite"></p>
-  </section>
-  <section class="card" aria-labelledby="titulo-inicio">
-    <h2 id="titulo-inicio">Como funciona</h2>
-    <ol class="passos-resumo">
-      <li>Adicionar o pacote ZIP</li>
-      <li>Conferir a pauta</li>
-      <li>Renderizar</li>
-      <li>Salvar em Fotos e copiar os textos</li>
-    </ol>
-    <p class="privacidade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Processamento local. Nada é enviado.</span></p>
-    <div class="acoes-duplas">
-      <button id="btn-comecar" class="primary">Adicionar pacote</button>
-      <button id="btn-ajuda-inicio" class="secondary">Ajuda</button>
-    </div>
   </section>
   <section class="card" id="cartao-ajuda" aria-labelledby="titulo-ajuda">
     <h2 id="titulo-ajuda" tabindex="-1">Ajuda</h2>
@@ -273,42 +239,14 @@
     </details>
     <details>
       <summary>Temporários</summary>
-      <p>Em <strong>Configurações</strong>, limpar apaga pacote extraído e vídeo em formação. ZIP original e vídeo em Fotos ficam.</p>
+      <p>Pacote extraído e vídeo em formação saem na pauta seguinte. ZIP original e vídeo em Fotos ficam.</p>
     </details>
   </section>
-  <section class="card" id="cartao-configuracoes" aria-labelledby="titulo-configuracoes">
-    <h2 id="titulo-configuracoes">Configurações</h2>
-    <label class="opcao">
-      <input id="config-previa" type="checkbox" checked>
-      <span>Mostrar a prévia do quadro durante a renderização</span>
-    </label>
-    <label class="opcao">
-      <input id="config-tela-acesa" type="checkbox" checked>
-      <span>Manter a tela acesa durante a renderização</span>
-    </label>
-    <p id="espaco-temporarios" role="status" aria-live="polite">Temporários: conferindo…</p>
-    <button id="btn-limpar-temporarios" class="secondary">Limpar temporários</button>
-    <p id="status-limpeza" role="status" aria-live="polite"></p>
-    <p class="sub">Versão <span id="versao-configuracoes">0.6.2</span></p>
-  </section>
-  <section class="card" id="cartao-sondagem">
-    <h2 id="titulo-sondagem" tabindex="-1">Sondagem do aparelho</h2>
-    <button id="btn-sondar" class="secondary">Conferir aparelho</button>
-    <button id="btn-teste" class="secondary" disabled>Teste curto</button>
-    <button id="btn-share-video" class="secondary" disabled>Salvar prova em Fotos</button>
-    <button id="btn-relatorio" class="secondary" disabled>Relatório</button>
-    <details id="diagnostico-entrada-caixa">
-      <summary>Diagnóstico da entrada</summary>
+  <section class="card" aria-labelledby="titulo-diagnostico">
+    <h2 id="titulo-diagnostico">Diagnóstico da entrada</h2>
       <ul id="diagnostico-entrada" class="resultados"></ul>
       <button id="btn-diagnostico-entrada" class="secondary" type="button">Compartilhar diagnóstico</button>
       <button id="btn-limpar-diagnostico-entrada" class="secondary discreto" type="button">Limpar diagnóstico</button>
-    </details>
-    <p id="status" role="status" aria-live="polite"></p>
-    <ul id="resultados" class="resultados"></ul>
-    <details>
-      <summary>Detalhes</summary>
-      <pre id="detalhes">{}</pre>
-    </details>
   </section>
 </aside>
 <script>
@@ -368,6 +306,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.6.2"></script>
+<script type="module" src="app.js?v=0.6.3"></script>
 </body>
 </html>

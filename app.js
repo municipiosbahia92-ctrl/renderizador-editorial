@@ -1,307 +1,29 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip } from './nucleo.js?v=0.6.2';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip } from './nucleo.js?v=0.6.3';
 
 const VERSAO = VERSAO_APLICATIVO;
-const relatorio = {
-  aplicativo: 'Renderizador Editorial', versao: VERSAO,
-  geradoEm: null, aparelho: {}, itens: [], testeCurto: null,
-};
-let melhorVideo = null;
-let videoProva = null;
-
 const $ = (id) => document.getElementById(id);
 function comportamentoRolagem() {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 }
-function status(texto) { $('status').textContent = texto; }
-function registrar(id, titulo, ok, detalhe) {
-  const item = { id, titulo, ok: !!ok, detalhe: String(detalhe) };
-  const i = relatorio.itens.findIndex((x) => x.id === id);
-  if (i >= 0) relatorio.itens[i] = item; else relatorio.itens.push(item);
-  desenhar();
-  return item;
-}
-function desenhar() {
-  $('resultados').innerHTML = relatorio.itens.map((x) =>
-    `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${x.titulo}</b><span>${x.detalhe}</span></li>`).join('');
-  $('detalhes').textContent = JSON.stringify(relatorio, null, 2);
-}
-async function sondarVideo() {
-  if (!('VideoEncoder' in window)) { registrar('video-encoder', 'Vídeo H.264', false, 'VideoEncoder indisponível.'); return; }
-  const codecs = ['avc1.640034', 'avc1.640033', 'avc1.640032', 'avc1.4d4034', 'avc1.420034'];
-  const tentativas = [];
-  for (const codec of codecs) {
-    for (const bitrateMode of ['constant', 'variable']) {
-      for (const hardwareAcceleration of ['prefer-hardware', 'no-preference']) {
-        const config = { codec, width: 1080, height: 1920, bitrate: 11_000_000, framerate: 30, bitrateMode, hardwareAcceleration, latencyMode: 'quality', avc: { format: 'avc' } };
-        try {
-          const r = await VideoEncoder.isConfigSupported(config);
-          tentativas.push({ codec, bitrateMode, hardwareAcceleration, supported: !!r.supported });
-          if (r.supported && !melhorVideo) melhorVideo = r.config || config;
-        } catch (e) { tentativas.push({ codec, bitrateMode, hardwareAcceleration, supported: false, erro: String(e) }); }
-      }
-    }
-    if (melhorVideo) break;
-  }
-  relatorio.aparelho.videoTentativas = tentativas;
-  registrar('video-encoder', 'Vídeo H.264 · 1080×1920 · 10–12 Mbps', !!melhorVideo,
-    melhorVideo ? `${melhorVideo.codec} · ${melhorVideo.bitrateMode || 'padrão'} · ${melhorVideo.hardwareAcceleration || 'padrão'}`
-      : 'Configuração não aceita.');
-  if ('VideoDecoder' in window && melhorVideo) {
-    try {
-      const r = await VideoDecoder.isConfigSupported({ codec: melhorVideo.codec, codedWidth: 1080, codedHeight: 1920, hardwareAcceleration: 'prefer-hardware' });
-      registrar('video-decoder', 'Decodificação H.264', !!r.supported,
-        r.supported ? '1080×1920 aceito.' : 'Não declarado.');
-    } catch (e) { registrar('video-decoder', 'Decodificação H.264', false, String(e)); }
-  } else registrar('video-decoder', 'Decodificação H.264', false, 'VideoDecoder indisponível.');
-}
-async function sondarAudio() {
-  if (!('AudioEncoder' in window)) { registrar('audio-encoder', 'Áudio AAC dual-mono', false, 'AudioEncoder indisponível.'); return; }
-  const config = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000, bitrateMode: 'constant' };
-  try {
-    const r = await AudioEncoder.isConfigSupported(config);
-    registrar('audio-encoder', 'Áudio AAC · 48 kHz · 128 kbps', !!r.supported,
-      r.supported ? '2 canais, taxa constante.' : 'Não aceita.');
-  } catch (e) { registrar('audio-encoder', 'Áudio AAC dual-mono', false, String(e)); }
-}
-async function sondarArmazenamento() {
-  try {
-    const r = await sondarArmazenamentoNucleo();
-    relatorio.aparelho.armazenamentoModo = r.modo;
-    if (r.estimativa) relatorio.aparelho.armazenamento = r.estimativa;
-    const mb = (r.bytes / 1048576).toFixed(0);
-    if (r.modo === 'armazenamento-privado') {
-      let espaco = '';
-      if (r.estimativa && r.estimativa.quota) {
-        espaco = ` Cota: ${(r.estimativa.quota / 1073741824).toFixed(1)} GB.`;
-      }
-      registrar('opfs', 'Armazenamento em fluxo', true,
-        `${mb} MB gravados e lidos.${espaco}`);
-    } else {
-      registrar('opfs', 'Armazenamento em fluxo', true,
-        `Privado indisponível (${r.erroArmazenamentoPrivado || 'sem detalhe'}); memória ativa, ${mb} MB provados. ` +
-        'Mantenha o aplicativo aberto até salvar.');
-    }
-  } catch (e) { registrar('opfs', 'Armazenamento em fluxo', false, String(e)); }
-}
-function sondarCompartilhar() {
-  const arquivo = new File([new Uint8Array([0, 0, 0, 24])], 'prova.mp4', { type: 'video/mp4' });
-  const ok = !!(navigator.canShare && navigator.canShare({ files: [arquivo] }));
-  registrar('compartilhar', 'Salvar em Fotos', ok,
-    ok ? 'Compartilhamento de vídeo aceito.' : 'Não declarado.');
-}
-async function sondar() {
-  $('btn-sondar').disabled = true;
-  status('Conferindo o aparelho…');
-  relatorio.geradoEm = new Date().toISOString();
-  relatorio.aparelho = {
-    userAgent: navigator.userAgent,
-    contextoSeguro: window.isSecureContext,
-    instalado: window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
-    online: navigator.onLine,
-    tela: { largura: screen.width, altura: screen.height, escala: window.devicePixelRatio },
-    webCodecs: { VideoEncoder: 'VideoEncoder' in window, VideoDecoder: 'VideoDecoder' in window, AudioEncoder: 'AudioEncoder' in window, AudioDecoder: 'AudioDecoder' in window },
-    canvas: !!document.createElement('canvas').getContext('2d'),
-    wakeLock: 'wakeLock' in navigator,
-    serviceWorker: 'serviceWorker' in navigator,
-  };
-  registrar('contexto', 'HTTPS', window.isSecureContext,
-    window.isSecureContext ? 'Ativo.' : 'Sem HTTPS, sem WebCodecs.');
-  registrar('instalado', 'Aplicativo instalado', relatorio.aparelho.instalado,
-    relatorio.aparelho.instalado ? 'Aberto pelo ícone.' : 'Aberto no navegador.');
-  registrar('tela-acesa', 'Tela acesa', relatorio.aparelho.wakeLock,
-    relatorio.aparelho.wakeLock ? 'Disponível.' : 'Mantenha a tela acesa manualmente.');
-  await sondarVideo();
-  await sondarAudio();
-  await sondarArmazenamento();
-  sondarCompartilhar();
-  $('btn-teste').disabled = !melhorVideo;
-  $('btn-relatorio').disabled = false;
-  $('btn-sondar').disabled = false;
-  status(melhorVideo ? 'Conferência pronta.' : 'Veja os itens marcados.');
-  desenhar();
-}
-
-async function testeCurto() {
-  if (!melhorVideo) return;
-  $('btn-teste').disabled = true;
-  status('Testando codificação…');
-  const inicio = performance.now();
-  const chunks = [];
-  let configDecodificador = null;
-  const encoder = new VideoEncoder({
-    output: (chunk, metadata) => {
-      if (metadata && metadata.decoderConfig) configDecodificador = metadata.decoderConfig;
-      const dados = new Uint8Array(chunk.byteLength);
-      chunk.copyTo(dados);
-      chunks.push({ type: chunk.type, timestamp: chunk.timestamp, duration: chunk.duration, dados });
-    },
-    error: (e) => { throw e; },
-  });
-  encoder.configure(melhorVideo);
-  const canvas = document.createElement('canvas');
-  canvas.width = 1080; canvas.height = 1920;
-  const ctx = canvas.getContext('2d');
-  for (let i = 0; i < 30; i++) {
-    const g = ctx.createLinearGradient(0, 0, 0, 1920);
-    g.addColorStop(0, '#123a6d'); g.addColorStop(1, '#071426');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, 1080, 1920);
-    ctx.fillStyle = '#ffb703'; ctx.fillRect(0, 1401, 1080, 8);
-    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 120px -apple-system, sans-serif';
-    ctx.fillText(String(i + 1), 80, 300);
-    const frame = new VideoFrame(canvas, { timestamp: Math.round(i * 1e6 / 30), duration: Math.round(1e6 / 30) });
-    encoder.encode(frame, { keyFrame: i === 0 });
-    frame.close();
-    while (encoder.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 5));
-  }
-  await encoder.flush();
-  encoder.close();
-  const tempoCodificar = performance.now() - inicio;
-  const bytes = chunks.reduce((s, c) => s + c.dados.byteLength, 0);
-
-  let decodificados = 0; let erroDecode = '';
-  if (configDecodificador && 'VideoDecoder' in window) {
-    try {
-      const decoder = new VideoDecoder({
-        output: (frame) => { decodificados++; frame.close(); },
-        error: (e) => { erroDecode = String(e); },
-      });
-      decoder.configure(configDecodificador);
-      for (const c of chunks) decoder.decode(new EncodedVideoChunk({ type: c.type, timestamp: c.timestamp, duration: c.duration, data: c.dados }));
-      await decoder.flush();
-      decoder.close();
-    } catch (e) { erroDecode = String(e); }
-  }
-
-  let audioChunks = 0; let audioBytes = 0; let erroAudio = ''; let descricaoAac = null;
-  const inicioAudio = performance.now();
-  try {
-    const audioEncoder = new AudioEncoder({
-      output: (chunk, metadata) => {
-        audioChunks++; audioBytes += chunk.byteLength;
-        if (metadata && metadata.decoderConfig && metadata.decoderConfig.description) {
-          const d = metadata.decoderConfig.description;
-          descricaoAac = Array.from(d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer || d));
-        }
-      },
-      error: (e) => { erroAudio = String(e); },
-    });
-    audioEncoder.configure({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000, bitrateMode: 'constant' });
-    const amostras = 48000;
-    const dados = new Float32Array(amostras * 2);
-    for (let i = 0; i < amostras; i++) {
-      const v = Math.sin(2 * Math.PI * 440 * i / 48000) * 0.25;
-      dados[i] = v; dados[amostras + i] = v; // dual-mono: mesmo sinal nos dois canais
-    }
-    const audioData = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: amostras, numberOfChannels: 2, timestamp: 0, data: dados });
-    audioEncoder.encode(audioData);
-    audioData.close();
-    await audioEncoder.flush();
-    audioEncoder.close();
-  } catch (e) { erroAudio = String(e); }
-  const tempoAudio = performance.now() - inicioAudio;
-
-  relatorio.testeCurto = {
-    quadrosCodificados: chunks.length, bytesVideo: bytes,
-    tempoCodificarMs: Math.round(tempoCodificar),
-    quadrosPorSegundo: Number((30 / (tempoCodificar / 1000)).toFixed(1)),
-    quadrosDecodificados: decodificados, erroDecode,
-    descricaoDecodificador: configDecodificador ? { codec: configDecodificador.codec, codedWidth: configDecodificador.codedWidth, codedHeight: configDecodificador.codedHeight, descricaoBytes: configDecodificador.description ? (configDecodificador.description.byteLength || null) : null } : null,
-    audio: { blocos: audioChunks, bytes: audioBytes, tempoMs: Math.round(tempoAudio), descricaoAac, erro: erroAudio },
-  };
-  registrar('teste-video', 'Teste: codificação', chunks.length === 30,
-    `${chunks.length} quadros · ${relatorio.testeCurto.quadrosPorSegundo} quadros/s · ${(bytes / 1024).toFixed(0)} KB`);
-  registrar('teste-decode', 'Teste: decodificação', decodificados === 30,
-    erroDecode || `${decodificados}/30 quadros.`);
-  registrar('teste-audio', 'Teste: AAC dual-mono', audioChunks > 0 && !erroAudio,
-    erroAudio || `${audioChunks} blocos · ${(audioBytes / 1024).toFixed(1)} KB`);
-  status('Teste pronto.');
-  await gerarVideoProva();
-  $('btn-teste').disabled = false;
-  desenhar();
-}
-
-async function gerarVideoProva() {
-  try {
-    if (!('MediaRecorder' in window)) throw new Error('MediaRecorder indisponível.');
-    const canvas = document.createElement('canvas');
-    canvas.width = 540; canvas.height = 960;
-    const ctx = canvas.getContext('2d');
-    const stream = canvas.captureStream(30);
-    const tipos = ['video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
-    const mime = tipos.find((t) => MediaRecorder.isTypeSupported(t));
-    if (!mime) throw new Error('Formato de prova não suportado.');
-    const partes = [];
-    const gravador = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4_000_000 });
-    gravador.ondataavailable = (e) => { if (e.data.size) partes.push(e.data); };
-    const fim = new Promise((r) => { gravador.onstop = r; });
-    gravador.start();
-    const t0 = performance.now();
-    await new Promise((resolve) => {
-      const desenharQuadro = () => {
-        const t = (performance.now() - t0) / 1000;
-        ctx.fillStyle = '#0b1f3a'; ctx.fillRect(0, 0, 540, 960);
-        ctx.fillStyle = '#ffb703'; ctx.fillRect(0, 700, 540, 6);
-        ctx.fillStyle = '#fff'; ctx.font = 'bold 54px -apple-system, sans-serif';
-        ctx.fillText('Prova', 40, 180);
-        ctx.font = '40px -apple-system, sans-serif';
-        ctx.fillText(t.toFixed(1) + ' s', 40, 250);
-        if (t < 2) requestAnimationFrame(desenharQuadro); else resolve();
-      };
-      desenharQuadro();
-    });
-    gravador.stop();
-    await fim;
-    const ext = mime.includes('mp4') ? 'mp4' : 'webm';
-    videoProva = new File(partes, `video-prova-renderizador.${ext}`, { type: mime });
-    relatorio.videoProva = { tipo: mime, bytes: videoProva.size };
-    $('btn-share-video').disabled = false;
-    registrar('video-prova', 'Vídeo de prova', true,
-      `${ext.toUpperCase()} · ${(videoProva.size / 1024).toFixed(0)} KB`);
-  } catch (e) {
-    registrar('video-prova', 'Vídeo de prova', false, String(e));
-  }
-}
-
-async function compartilharVideo() {
-  if (!videoProva) return;
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [videoProva] })) {
-      await navigator.share({ files: [videoProva], title: 'Vídeo de prova do Renderizador Editorial' });
-      registrar('salvar-fotos', 'Salvar em Fotos', true, 'Folha aberta. Confirme Salvar Vídeo.');
-    } else throw new Error('Compartilhamento não aceito.');
-  } catch (e) {
-    if (e && e.name === 'AbortError') registrar('salvar-fotos', 'Salvar em Fotos', false, 'Cancelado.');
-    else registrar('salvar-fotos', 'Salvar em Fotos', false, String(e));
-  }
-  desenhar();
-}
-
-async function compartilharRelatorio() {
-  relatorio.geradoEm = new Date().toISOString();
-  desenhar();
-  const texto = JSON.stringify(relatorio, null, 2);
-  const arquivo = new File([texto], 'relatorio-sondagem-renderizador.json', { type: 'application/json' });
+// Compartilhar arquivo pela folha do iPhone, com download como rota
+// reserva: uma só implementação para vídeo, relatório, histórico e
+// diagnóstico.
+async function compartilharArquivo(arquivo, titulo) {
   try {
     if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
-      await navigator.share({ files: [arquivo], title: 'Relatório de sondagem do Renderizador Editorial' });
-      status('Relatório compartilhado.');
-      return;
+      await navigator.share({ files: [arquivo], title: titulo });
+      return 'compartilhado';
     }
     throw new Error('sem compartilhamento de arquivo');
-  } catch (e) {
-    if (e && e.name === 'AbortError') { status('Cancelado.'); return; }
+  } catch (erro) {
+    if (erro && erro.name === 'AbortError') return 'cancelado';
     const url = URL.createObjectURL(arquivo);
-    const a = document.createElement('a');
-    a.href = url; a.download = arquivo.name; a.click();
+    const link = document.createElement('a');
+    link.href = url; link.download = arquivo.name; link.click();
     URL.revokeObjectURL(url);
-    status('Relatório baixado.');
+    return 'baixado';
   }
 }
-
-$('btn-sondar').addEventListener('click', sondar);
-$('btn-teste').addEventListener('click', () => testeCurto().catch((e) => { status('Teste interrompido: ' + e); $('btn-teste').disabled = false; }));
-$('btn-share-video').addEventListener('click', compartilharVideo);
-$('btn-relatorio').addEventListener('click', compartilharRelatorio);
 
 // Atualização fora de render: o botão visível busca a versão nova no
 // servidor e, havendo uma, instala e aplica automaticamente. Durante uma
@@ -470,17 +192,14 @@ $('btn-atualizar').addEventListener('click', () => {
   if (!aplicarAtualizacao()) buscarAtualizacao();
 });
 $('btn-atualizar-depois').addEventListener('click', () => { $('cartao-atualizacao').hidden = true; });
-desenhar();
 
 // Passo 1 e 2: pacote, conferência e prévia dos quadros declarados.
 let pacoteAtual = null;
 let renderizadorAtual = null;
 let miniaturaUrl = null;
 let filaDesenho = Promise.resolve();
-const relatorioPrevia = {
-  aplicativo: 'Renderizador Editorial', versao: VERSAO, geradoEm: null,
-  pacote: null, conferencias: [], quadrosDesenhados: [],
-};
+let conferenciasPacote = [];
+let previaDesenhada = false;
 function escaparHtml(texto) {
   return String(texto).replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -494,40 +213,32 @@ function mostrarEtapa(etapa) {
   for (const [numero, id] of Object.entries(cartoes)) $(id).hidden = Number(numero) !== etapa;
 }
 function desenharConferencias() {
-  $('conferencias').innerHTML = relatorioPrevia.conferencias.map((x) =>
+  $('conferencias').innerHTML = conferenciasPacote.map((x) =>
     `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
-  $('detalhes-pacote').textContent = JSON.stringify(relatorioPrevia, null, 2);
-  $('detalhes-pacote-caixa').hidden = false;
   const caixaConferencias = $('conferencias-pacote-caixa');
   if (caixaConferencias) {
-    caixaConferencias.hidden = relatorioPrevia.conferencias.length === 0;
-    if (relatorioPrevia.conferencias.some((x) => !x.ok)) caixaConferencias.open = true;
+    caixaConferencias.hidden = conferenciasPacote.length === 0;
+    if (conferenciasPacote.some((x) => !x.ok)) caixaConferencias.open = true;
   }
 }
 function registrarConferencia(id, titulo, detalhe) {
   const item = { id, titulo, ok: true, detalhe };
-  const i = relatorioPrevia.conferencias.findIndex((x) => x.id === id);
-  if (i >= 0) relatorioPrevia.conferencias[i] = item;
-  else relatorioPrevia.conferencias.push(item);
+  const i = conferenciasPacote.findIndex((x) => x.id === id);
+  if (i >= 0) conferenciasPacote[i] = item;
+  else conferenciasPacote.push(item);
   desenharConferencias();
 }
 async function desenharQuadro(quadro, rotulo = '') {
   if (!renderizadorAtual || !pacoteAtual) return;
   const total = pacoteAtual.linha.duracao_quadros;
   const alvo = Math.min(total - 1, Math.max(0, Math.round(Number(quadro) || 0)));
-  $('quadro-escolhido').value = alvo;
   $('quadro-controle').value = alvo;
   $('status-quadro').textContent = `Quadro ${alvo.toLocaleString('pt-BR')} de ${total.toLocaleString('pt-BR')}…`;
   const inicio = performance.now();
   const ctx = $('previa').getContext('2d');
   const resultado = await renderizadorAtual.desenhar(ctx, alvo);
+  previaDesenhada = true;
   const tempoMs = Math.round(performance.now() - inicio);
-  const registro = { quadro: alvo, rotulo, tempoMs,
-    camadas: resultado.camadas.map((c) => c.id) };
-  const existente = relatorioPrevia.quadrosDesenhados.findIndex((q) => q.quadro === alvo);
-  if (existente >= 0) relatorioPrevia.quadrosDesenhados[existente] = registro;
-  else relatorioPrevia.quadrosDesenhados.push(registro);
-  relatorioPrevia.quadrosDesenhados.sort((a, b) => a.quadro - b.quadro);
   $('status-quadro').textContent =
     `Quadro ${alvo.toLocaleString('pt-BR')} · ${tempoMs} ms` +
     (rotulo ? ` · ${rotulo}` : '');
@@ -545,10 +256,8 @@ async function carregarPacote(arquivo) {
   if (renderizadorAtual) renderizadorAtual.fechar();
   renderizadorAtual = null;
   pacoteAtual = null;
-  relatorioPrevia.geradoEm = new Date().toISOString();
-  relatorioPrevia.pacote = null;
-  relatorioPrevia.conferencias = [];
-  relatorioPrevia.quadrosDesenhados = [];
+  conferenciasPacote = [];
+  previaDesenhada = false;
   mostrarEtapa(1);
   $('progresso-pacote').hidden = false;
   $('progresso-pacote').value = 0;
@@ -568,15 +277,6 @@ async function carregarPacote(arquivo) {
         }
       }
     });
-    relatorioPrevia.pacote = {
-      arquivo: arquivo.name, pacoteId: pacoteAtual.manifesto.pacote_id,
-      portal: pacoteAtual.manifesto.producao.portal,
-      manchete: pacoteAtual.manifesto.producao.manchete,
-      duracaoQuadros: pacoteAtual.manifesto.duracao_quadros,
-      duracaoSegundos: pacoteAtual.manifesto.duracao_segundos,
-      hashPacote: pacoteAtual.manifesto.hash_pacote,
-      bytesDescompactados: pacoteAtual.relatorio.bytesDescompactados,
-    };
     statusPacote('Preparando…');
     renderizadorAtual = await new Renderizador(pacoteAtual).preparar();
     registrarConferencia('decodificadores', 'Decodificadores',
@@ -590,17 +290,8 @@ async function carregarPacote(arquivo) {
     $('resumo-pauta').textContent =
       `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s · ` +
       `${pacoteAtual.manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros · 1080 × 1920 · 30 fps`;
-    const manifesto = pacoteAtual.manifesto;
-    const tamanhoEstimadoMb = manifesto.duracao_segundos * (11 + 0.128) / 8;
-    $('especificacoes-pauta').innerHTML = [
-      ['Duração', `${manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s · ${manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros`],
-      ['Vídeo', '1080 × 1920 · 30 fps · 10–12 Mbps'],
-      ['Áudio', 'AAC dual-mono · 48 kHz · 128 kbps'],
-      ['Tamanho estimado', `~${tamanhoEstimadoMb.toFixed(0)} MB`],
-    ].map(([nome, valor]) => `<li><strong>${nome}:</strong> ${escaparHtml(valor)}</li>`).join('');
     const controle = $('quadro-controle');
     controle.max = pacoteAtual.linha.duracao_quadros - 1;
-    $('quadro-escolhido').max = pacoteAtual.linha.duracao_quadros - 1;
     const caixaQuadros = $('quadros-declarados');
     caixaQuadros.innerHTML = '';
     for (const declarado of quadrosDeclarados(pacoteAtual.linha)) {
@@ -632,7 +323,7 @@ async function carregarPacote(arquivo) {
     $('progresso-pacote').hidden = true;
     if (erro instanceof ErroPacote) {
       for (const d of erro.defeitos) {
-        relatorioPrevia.conferencias.push({ id: d.item, titulo: d.item, ok: false,
+        conferenciasPacote.push({ id: d.item, titulo: d.item, ok: false,
           detalhe: `Medido: ${JSON.stringify(d.medido)}. Vigente: ${JSON.stringify(d.vigente)}. Rota: ${d.rota}.` });
       }
       statusPacote('Pacote recusado. Veja abaixo.');
@@ -641,25 +332,6 @@ async function carregarPacote(arquivo) {
     }
     desenharConferencias();
     $('status-pacote').scrollIntoView({ behavior: comportamentoRolagem(), block: 'center' });
-  }
-}
-async function compartilharRelatorioPrevia() {
-  relatorioPrevia.geradoEm = new Date().toISOString();
-  desenharConferencias();
-  const arquivo = new File([JSON.stringify(relatorioPrevia, null, 2)],
-    'relatorio-previa-renderizador.json', { type: 'application/json' });
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
-      await navigator.share({ files: [arquivo], title: 'Relatório da prévia do Renderizador Editorial' });
-      return;
-    }
-    throw new Error('sem compartilhamento de arquivo');
-  } catch (erro) {
-    if (erro && erro.name === 'AbortError') return;
-    const url = URL.createObjectURL(arquivo);
-    const a = document.createElement('a');
-    a.href = url; a.download = arquivo.name; a.click();
-    URL.revokeObjectURL(url);
   }
 }
 // Mecanismo de entrada do pacote: um único botão com múltiplas
@@ -1031,20 +703,7 @@ $('btn-diagnostico-entrada').addEventListener('click', async () => {
     eventos: lerDiagnosticoEntrada() };
   const arquivo = new File([JSON.stringify(relatorio, null, 2)],
     'diagnostico-entrada-renderizador.json', { type: 'application/json' });
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
-      await navigator.share({ files: [arquivo],
-        title: 'Diagnóstico da entrada do Renderizador Editorial' });
-      return;
-    }
-    throw new Error('sem compartilhamento de arquivo');
-  } catch (erro) {
-    if (erro && erro.name === 'AbortError') return;
-    const url = URL.createObjectURL(arquivo);
-    const a = document.createElement('a');
-    a.href = url; a.download = arquivo.name; a.click();
-    URL.revokeObjectURL(url);
-  }
+  await compartilharArquivo(arquivo, 'Diagnóstico da entrada do Renderizador Editorial');
 });
 $('btn-limpar-diagnostico-entrada').addEventListener('click', () => {
   try { localStorage.removeItem(CHAVE_DIAGNOSTICO_ENTRADA); } catch { /* segue */ }
@@ -1062,14 +721,11 @@ if (window.matchMedia('(display-mode: standalone)').matches || navigator.standal
 }
 $('caixa-previa')?.addEventListener('toggle', (evento) => {
   if (evento.target.open && pacoteAtual && renderizadorAtual &&
-      !relatorioPrevia.quadrosDesenhados.length) {
+      !previaDesenhada) {
     enfileirarDesenho(0, 'Abertura');
   }
 });
-$('btn-desenhar').addEventListener('click', () => enfileirarDesenho($('quadro-escolhido').value));
 $('quadro-controle').addEventListener('change', (evento) => enfileirarDesenho(evento.target.value));
-$('quadro-escolhido').addEventListener('change', (evento) => enfileirarDesenho(evento.target.value));
-$('btn-relatorio-pacote').addEventListener('click', compartilharRelatorioPrevia);
 
 
 // Histórico de textos: título, matéria e legenda guardados
@@ -1200,12 +856,12 @@ function desenharHistorico() {
     : 'Nenhuma pauta guardada.';
   lista.innerHTML = '';
   if (!visiveis.length) {
-    const item = document.createElement('li');
-    item.className = 'vazio';
-    item.textContent = registrosHistorico.length
-      ? 'Nada encontrado.'
-      : 'Sem registros.';
-    lista.appendChild(item);
+    if (registrosHistorico.length) {
+      const item = document.createElement('li');
+      item.className = 'vazio';
+      item.textContent = 'Nada encontrado.';
+      lista.appendChild(item);
+    }
     return;
   }
   for (const registro of visiveis) {
@@ -1271,21 +927,9 @@ async function exportarHistorico() {
   const nome = `historico-renderizador-editorial-${agora.toISOString().slice(0, 10)}.zip`;
   const arquivo = new File([historicoParaZip(registrosHistorico, agora)], nome,
     { type: 'application/zip' });
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
-      await navigator.share({ files: [arquivo], title: 'Histórico do Renderizador Editorial' });
-    } else {
-      const url = URL.createObjectURL(arquivo);
-      const a = document.createElement('a');
-      a.href = url; a.download = nome; a.click();
-      URL.revokeObjectURL(url);
-    }
-  } catch (erro) {
-    if (erro && erro.name === 'AbortError') {
-      statusHistorico('Exportação cancelada.');
-      return;
-    }
-    statusHistorico('Não foi possível exportar: ' + (erro.message || erro));
+  const desfecho = await compartilharArquivo(arquivo, 'Histórico do Renderizador Editorial');
+  if (desfecho === 'cancelado') {
+    statusHistorico('Exportação cancelada.');
     return;
   }
   const quando = agora.toISOString();
@@ -1385,7 +1029,7 @@ async function renderizar(opcoes = {}) {
   $('quadro-render').textContent = 'Preparando…';
   let travaTela = null;
   try {
-    if (preferencias.telaAcesa && navigator.wakeLock) travaTela = await navigator.wakeLock.request('screen').catch(() => null);
+    if (navigator.wakeLock) travaTela = await navigator.wakeLock.request('screen').catch(() => null);
     const etapas = { preparando: 'Preparando…',
       renderizando: 'Renderizando vídeo…', finalizando: 'Finalizando…',
       conferindo: 'Conferindo…', concluido: 'Concluído' };
@@ -1398,7 +1042,6 @@ async function renderizar(opcoes = {}) {
         // renderização: copiar o quadro inteiro 1080 × 1920 para um
         // canvas escondido só rouba tempo do codificador. A cópia
         // acontece somente com a prévia de fato visível na tela.
-        if (!preferencias.previa) return;
         const previa = $('previa');
         if (!previa || previa.offsetParent === null) return;
         previa.getContext('2d').drawImage(canvas, 0, 0);
@@ -1492,42 +1135,18 @@ async function salvarEmFotos() {
   if (!resultadoRender) return;
   const { arquivo, nomeArquivo } = resultadoRender;
   const paraCompartilhar = new File([arquivo], nomeArquivo, { type: 'video/mp4' });
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [paraCompartilhar] })) {
-      await navigator.share({ files: [paraCompartilhar], title: resultadoRender.relatorio.pacote.manchete });
-      $('status-salvar').textContent = 'Confira em Fotos.';
-      return;
-    }
-    throw new Error('sem compartilhamento de arquivo');
-  } catch (erro) {
-    if (erro && erro.name === 'AbortError') {
-      $('status-salvar').textContent = 'Cancelado. O vídeo continua aqui.';
-      return;
-    }
-    const url = URL.createObjectURL(arquivo);
-    const a = document.createElement('a');
-    a.href = url; a.download = nomeArquivo; a.click();
-    $('status-salvar').textContent = 'Download iniciado.';
-    URL.revokeObjectURL(url);
-  }
+  const desfecho = await compartilharArquivo(paraCompartilhar,
+    resultadoRender.relatorio.pacote.manchete);
+  $('status-salvar').textContent = desfecho === 'compartilhado'
+    ? 'Confira em Fotos.'
+    : desfecho === 'cancelado' ? 'Cancelado. O vídeo continua aqui.'
+    : 'Download iniciado.';
 }
 async function compartilharRelatorioRender() {
   if (!resultadoRender) return;
   const arquivo = new File([JSON.stringify(resultadoRender.relatorio, null, 2)],
     'relatorio-renderizacao.json', { type: 'application/json' });
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
-      await navigator.share({ files: [arquivo], title: 'Relatório da renderização' });
-      return;
-    }
-    throw new Error('sem compartilhamento de arquivo');
-  } catch (erro) {
-    if (erro && erro.name === 'AbortError') return;
-    const url = URL.createObjectURL(arquivo);
-    const a = document.createElement('a');
-    a.href = url; a.download = arquivo.name; a.click();
-    URL.revokeObjectURL(url);
-  }
+  await compartilharArquivo(arquivo, 'Relatório da renderização');
 }
 $('btn-renderizar').addEventListener('click', () => renderizar());
 $('btn-renderizar-topo').addEventListener('click', () => renderizar());
@@ -1574,73 +1193,19 @@ window.__renderizador = {
   resultadoRender: () => resultadoRender && resultadoRender.relatorio,
   historico: () => registrosHistorico,
   carregarHistorico,
-  estado: () => ({ pacote: relatorioPrevia.pacote,
-    conferencias: relatorioPrevia.conferencias,
-    quadrosDesenhados: relatorioPrevia.quadrosDesenhados }),
+  estado: () => ({ conferencias: conferenciasPacote }),
 };
 
 
-// Interface completa: navegação entre passos, preferências mínimas,
-// espaço e limpeza dos temporários.
-const preferencias = { previa: true, telaAcesa: true };
-try {
-  const salvas = JSON.parse(localStorage.getItem('renderizador-preferencias') || '{}');
-  if (typeof salvas.previa === 'boolean') preferencias.previa = salvas.previa;
-  if (typeof salvas.telaAcesa === 'boolean') preferencias.telaAcesa = salvas.telaAcesa;
-} catch (_) { /* preferências padrão */ }
-$('config-previa').checked = preferencias.previa;
-$('config-tela-acesa').checked = preferencias.telaAcesa;
-function guardarPreferencias() {
-  try { localStorage.setItem('renderizador-preferencias', JSON.stringify(preferencias)); } catch (_) {}
-}
-$('config-previa').addEventListener('change', (e) => { preferencias.previa = e.target.checked; guardarPreferencias(); });
-$('config-tela-acesa').addEventListener('change', (e) => { preferencias.telaAcesa = e.target.checked; guardarPreferencias(); });
+// Navegação entre etapas.
 $('versao-app').textContent = VERSAO;
-$('versao-configuracoes').textContent = VERSAO;
 function irParaPasso(idCartao, idTitulo) {
   $(idCartao).scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
   $(idTitulo).focus({ preventScroll: true });
 }
-$('btn-comecar').addEventListener('click', () => irParaPasso('cartao-passo1', 'passo1'));
-$('btn-ajuda-inicio').addEventListener('click', () => irParaPasso('cartao-ajuda', 'titulo-ajuda'));
 $('btn-trocar-pacote').addEventListener('click', () => { mostrarEtapa(1); irParaPasso('cartao-passo1', 'passo1'); });
 $('btn-outro-pacote').addEventListener('click', () => { mostrarEtapa(1); irParaPasso('cartao-passo1', 'passo1'); });
 $('btn-voltar-pauta')?.addEventListener('click', () => { mostrarEtapa(2); irParaPasso('cartao-pauta', 'passo2'); });
-$('btn-compartilhar-video').addEventListener('click', salvarEmFotos);
-async function atualizarEspacoTemporarios() {
-  try {
-    if (!navigator.storage || !navigator.storage.estimate) throw new Error('sem estimativa');
-    const e = await navigator.storage.estimate();
-    const usoMb = ((e.usage || 0) / 1048576).toFixed(1).replace('.', ',');
-    const cotaGb = e.quota ? (e.quota / 1073741824).toFixed(1).replace('.', ',') : null;
-    $('espaco-temporarios').textContent =
-      `Temporários: ${usoMb} MB` + (cotaGb ? ` de ${cotaGb} GB` : '');
-  } catch (_) {
-    $('espaco-temporarios').textContent = 'Temporários: indisponível.';
-  }
-}
-atualizarEspacoTemporarios();
-$('btn-limpar-temporarios').addEventListener('click', async () => {
-  if (sinalRender) {
-    $('status-limpeza').textContent = 'Renderização em andamento. Aguarde terminar.';
-    return;
-  }
-  if (!confirm('Limpar temporários? Pacote extraído e vídeo no aplicativo serão apagados. ZIP original e vídeo em Fotos ficam.')) return;
-  try {
-    const r = await limparTemporarios();
-    if (renderizadorAtual) renderizadorAtual.fechar();
-    renderizadorAtual = null; pacoteAtual = null; resultadoRender = null;
-    mostrarEtapa(1);
-    const liberado = (r.usoAntesBytes != null && r.usoDepoisBytes != null)
-      ? Math.max(0, (r.usoAntesBytes - r.usoDepoisBytes) / 1048576) : null;
-    $('status-limpeza').textContent = 'Temporários limpos' +
-      (liberado != null ? ` · ${liberado.toFixed(1).replace('.', ',')} MB liberados.` : '.');
-    statusPacote('');
-    atualizarEspacoTemporarios();
-  } catch (erro) {
-    $('status-limpeza').textContent = 'Não foi possível limpar os temporários: ' + (erro.message || erro);
-  }
-});
 
 // Abertura concluída: a vigia da página recolhe o cartão de recuperação.
 window.__renderizadorPronto = true;
@@ -1727,6 +1292,4 @@ if ($('cartao-recuperacao')) $('cartao-recuperacao').hidden = true;
       }
     });
   }
-  // "Adicionar pacote" dentro do menu fecha a gaveta e cai no passo 1.
-  $('btn-comecar')?.addEventListener('click', () => fecharMenu(false), true);
 })();

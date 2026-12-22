@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.6.2';
+export const VERSAO_APLICATIVO = '0.6.3';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -248,18 +248,6 @@ export async function obterRaizArmazenamento() {
   modoArmazenamentoAtual = 'memoria';
   return raizArmazenamento;
 }
-export async function sondarArmazenamento() {
-  const raiz = await obterRaizArmazenamento();
-  const bytes = await provarRaiz(raiz);
-  let estimativa = null;
-  if (modoArmazenamentoAtual === 'armazenamento-privado' &&
-      typeof navigator !== 'undefined' && navigator.storage &&
-      navigator.storage.estimate) {
-    try { estimativa = await navigator.storage.estimate(); } catch (_) { /* sem estimativa */ }
-  }
-  return { ok: true, bytes, estimativa, ...infoArmazenamento() };
-}
-
 // SHA-256 incremental: o hash de cada arquivo é medido enquanto ele
 // atravessa a leitura em fluxo, sem guardar o arquivo inteiro na memória.
 const K_SHA256 = new Uint32Array([
@@ -3153,47 +3141,6 @@ export async function limparSaidasAnteriores() {
       () => raiz.removeEntry('saida', { recursive: true }), 2);
     return true;
   } catch (_) { return false; }
-}
-
-// Limpeza dos arquivos temporários do trabalho: pacote extraído e
-// vídeo em formação ou já gerado no armazenamento privado. O ZIP
-// original do editor e o vídeo salvo em Fotos ficam como estão.
-export async function limparTemporarios() {
-  const estimar = async () => {
-    try {
-      if (typeof navigator !== 'undefined' && navigator.storage &&
-          navigator.storage.estimate) return await navigator.storage.estimate();
-    } catch (_) { /* sem estimativa */ }
-    return {};
-  };
-  const antes = await estimar();
-  const removidos = [];
-  const limparRaiz = async (raiz) => {
-    for (const nome of ['pacote-atual', 'saida']) {
-      try {
-        await comNovasTentativas(() => raiz.removeEntry(nome, { recursive: true }));
-        if (!removidos.includes(nome)) removidos.push(nome);
-      } catch (e) {
-        if (!e || e.name !== 'NotFoundError') throw e;
-      }
-    }
-  };
-  await limparRaiz(await obterRaizArmazenamento());
-  // Se a rota vigente é a memória, temporários antigos do
-  // armazenamento privado também saem quando ele responder.
-  if (modoArmazenamentoAtual === 'memoria' &&
-      typeof navigator !== 'undefined' && navigator.storage &&
-      navigator.storage.getDirectory) {
-    try {
-      const raizPrivada = await comNovasTentativas(
-        () => navigator.storage.getDirectory(), 2);
-      await limparRaiz(raizPrivada);
-    } catch (_) { /* rota em memória já limpa */ }
-  }
-  const depois = await estimar();
-  return { removidos, armazenamento: infoArmazenamento(),
-    usoAntesBytes: antes.usage ?? null, usoDepoisBytes: depois.usage ?? null,
-    cotaBytes: depois.quota ?? antes.quota ?? null };
 }
 
 // ---------------------------------------------------------------------

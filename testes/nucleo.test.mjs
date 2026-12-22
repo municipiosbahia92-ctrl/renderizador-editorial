@@ -214,7 +214,7 @@ test('calibração mede trechos reais e entra na faixa vigente', async () => {
 });
 
 import { ArquivoMemoria, DiretorioMemoria, comNovasTentativas,
-  erroTransitorioArmazenamento, sondarArmazenamento } from '../nucleo.js';
+  erroTransitorioArmazenamento } from '../nucleo.js';
 
 test('rota em memória escreve posicionado, trunca e aborta sem commitar', async () => {
   const raiz = new DiretorioMemoria('');
@@ -263,13 +263,6 @@ test('erro transitório do armazenamento ganha nova tentativa', async () => {
     const erro = new Error('ausente'); erro.name = 'NotFoundError'; throw erro;
   }));
   assert.equal(semRetry, 1);
-});
-
-test('sondagem de armazenamento aprova na rota disponível', async () => {
-  const r = await sondarArmazenamento();
-  assert.equal(r.ok, true);
-  assert.equal(r.bytes, 1024 * 1024);
-  assert.ok(['armazenamento-privado', 'memoria'].includes(r.modo));
 });
 
 import { renderizarPacote } from '../nucleo.js';
