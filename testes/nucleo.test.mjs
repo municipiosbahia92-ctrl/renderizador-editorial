@@ -150,67 +150,17 @@ test('ordem de decodificação com quadros B preserva a apresentação', async (
   assert.deepEqual(analise.video.quadrosApresentacao, ordem);
 });
 
-test('configurações candidatas declaram a calibragem vigente', () => {
+test('configurações candidatas declaram a solicitação calibrada vigente', () => {
   const video = configuracoesVideoCandidatas()[0];
   assert.equal(video.width, 1080);
   assert.equal(video.height, 1920);
-  assert.equal(video.bitrate, 11000000);
+  assert.equal(video.bitrate, 29000000);
   assert.equal(video.framerate, 30);
   assert.equal(video.avc.format, 'avc');
   assert.equal(video.colorSpace.fullRange, false);
   const audio = configuracoesAudioCandidatas()[0];
   assert.deepEqual(audio, { codec: 'mp4a.40.2', sampleRate: 48000,
     numberOfChannels: 2, bitrate: 128000, bitrateMode: 'constant' });
-});
-
-import { calibrarConfiguracaoAudio, escolherTentativaCalibracaoAudio,
-  proximaTaxaAudioSolicitada, selecionarTrechosCalibracaoAudio } from '../nucleo.js';
-
-test('calibração corrige a taxa solicitada na proporção do medido', () => {
-  // O caso do aparelho: 128 kbps solicitados entregaram 79,0 kbps.
-  assert.equal(proximaTaxaAudioSolicitada(128000, 79.0), 207000);
-  assert.equal(proximaTaxaAudioSolicitada(128000, 180), 91000);
-  assert.equal(proximaTaxaAudioSolicitada(320000, 79.0), 320000);
-  const escolhida = escolherTentativaCalibracaoAudio([
-    { taxaMedidaKbps: 79.0 }, { taxaMedidaKbps: 131.5 }, { taxaMedidaKbps: 160 }]);
-  assert.equal(escolhida.taxaMedidaKbps, 131.5);
-  const trechos = selecionarTrechosCalibracaoAudio(48000 * 100);
-  assert.equal(trechos.length, 4);
-  assert.ok(trechos.every((t) => t.quantidade === 96000));
-  assert.deepEqual(selecionarTrechosCalibracaoAudio(48000),
-    [{ inicioAmostras: 0, quantidade: 48000 }]);
-});
-
-test('calibração mede trechos reais e entra na faixa vigente', async () => {
-  // Codificador simulado com o comportamento do Safari no caso
-  // medido: entrega cerca de 62% da taxa solicitada.
-  class CodificadorSimulado {
-    constructor({ output }) { this.output = output; this.encodeQueueSize = 0; }
-    configure(config) { this.config = config; }
-    encode(dados) { this.amostras = (this.amostras || 0) + dados.numberOfFrames; }
-    async flush() {
-      const bytes = Math.round(this.config.bitrate * 0.617 *
-        (this.amostras / 48000) / 8);
-      this.output({ byteLength: bytes });
-    }
-    close() {}
-  }
-  const trecho = new Uint8Array(48000 * 4); // 1 s de s16 dual-mono
-  const resultado = await calibrarConfiguracaoAudio({
-    configInicial: configuracoesAudioCandidatas()[0],
-    trechos: [trecho, trecho],
-    ClasseAudioEncoder: CodificadorSimulado,
-    criarAudioData: (opcoes) => ({ ...opcoes, close() {} }),
-    sondarConfig: async (taxa) => configuracoesAudioCandidatas(taxa)[0],
-  });
-  assert.equal(resultado.tentativas.length, 2);
-  assert.ok(resultado.tentativas[0].taxaMedidaKbps < 110);
-  assert.equal(resultado.tentativas[1].taxaSolicitadaBps, 207000);
-  assert.equal(resultado.tentativas[1].bitrateMode, 'constant');
-  assert.equal(resultado.dentroDaFaixa, true);
-  assert.ok(resultado.taxaMedidaKbps >= 110 && resultado.taxaMedidaKbps <= 145);
-  assert.equal(resultado.config.bitrate, 207000);
-  assert.equal(resultado.config.bitrateMode, 'constant');
 });
 
 import { ArquivoMemoria, DiretorioMemoria, comNovasTentativas,
@@ -287,15 +237,13 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
     static async isConfigSupported(config) { return { supported: true, config }; }
     constructor({ output }) {
       this.output = output; this.encodeQueueSize = 0;
-      this.instancia = ++instanciasAudio; this.amostras = 0;
+      instanciasAudio++; this.amostras = 0;
     }
     configure(config) { this.config = config; }
     encode(dados) { this.amostras += dados.numberOfFrames; }
     async flush() {
-      // Calibração (2ª instância) na faixa; renderização (1ª, criada antes) entrega
-      // taxa baixa, como no aparelho, para a conferência reprovar.
-      const bytes = this.instancia === 2
-        ? Math.round(this.amostras / 48000 * 16000) : 1000;
+      // Taxa baixa entregue, como no aparelho, para a conferência reprovar.
+      const bytes = 1000;
       const dados = new Uint8Array(bytes);
       this.output({ byteLength: bytes, timestamp: 0, duration: 1000000,
         copyTo: (destino) => destino.set(dados) },
@@ -338,16 +286,16 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
       (c) => c.id === 'taxa-audio' && !c.ok));
     assert.equal(resultado.relatorio.renderizacao.configuracaoAudio.bitrateMode,
       'constant');
-    assert.equal(resultado.relatorio.renderizacao.calibracaoAudio.dentroDaFaixa, true);
+    assert.equal(instanciasAudio, 1);
     assert.equal(resultado.relatorio.renderizacao.configuracaoVideo.bitrateMode,
       'constant');
-    assert.equal(resultado.relatorio.renderizacao.calibracaoVideo.dentroDaFaixa, true);
-    assert.deepEqual(resultado.relatorio.renderizacao.calibracaoVideo.faixaVigenteMbps,
+    assert.equal(resultado.relatorio.renderizacao.configuracaoVideo.taxaSolicitadaBps,
+      29000000);
+    assert.equal(resultado.relatorio.renderizacao.calibracaoVideo, undefined);
+    assert.equal(resultado.relatorio.renderizacao.calibracaoAudio, undefined);
+    assert.deepEqual(resultado.relatorio.renderizacao.taxaVideo.faixaVigenteMbps,
       [10, 12]);
-    assert.deepEqual(resultado.relatorio.renderizacao.calibracaoVideo.margemCalibracaoMbps,
-      [10.5, 11.5]);
     assert.equal(resultado.relatorio.renderizacao.passadasTaxaVideo, undefined);
-    assert.equal(resultado.relatorio.renderizacao.calibracaoVideo.janelas.quadrosAmostrados, 30);
     assert.ok(resultado.relatorio.conferencias.some(
       (c) => c.id === 'taxa-video' && c.ok));
   } finally {
@@ -358,79 +306,32 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
   }
 });
 
-import { calibrarConfiguracaoVideo, escolherTentativaCalibracaoVideo,
-  proximaTaxaVideoSolicitada, selecionarQuadrosCalibracaoVideo } from '../nucleo.js';
+import { taxaVideoSolicitadaCalibrada } from '../nucleo.js';
 
-test('calibração de vídeo corrige a taxa solicitada na proporção do medido', () => {
-  // O caso do aparelho instalado: 12 Mbps solicitados entregaram
-  // 5,42 Mbps em 29 s, a 104,5 quadros/s, arquivo de 67,2 MB. A
-  // correção mira 11 Mbps, meio da faixa vigente de 10 a 12 Mbps.
-  assert.equal(proximaTaxaVideoSolicitada(12000000, 5.42), 24400000);
-  assert.equal(proximaTaxaVideoSolicitada(12000000, 20), 6600000);
-  assert.equal(proximaTaxaVideoSolicitada(46000000, 16.61), 30500000);
-  assert.equal(proximaTaxaVideoSolicitada(50000000, 5.42), 50000000);
-  const escolhida = escolherTentativaCalibracaoVideo([
-    { taxaMedidaMbps: 5.42 }, { taxaMedidaMbps: 11.8 }, { taxaMedidaMbps: 12.4 }]);
-  assert.equal(escolhida.taxaMedidaMbps, 11.8);
-  // Fora da faixa, ficar abaixo de 10 pesa menos que passar de 12.
-  const abaixo = escolherTentativaCalibracaoVideo([
-    { taxaMedidaMbps: 9.8 }, { taxaMedidaMbps: 12.2 }]);
-  assert.equal(abaixo.taxaMedidaMbps, 9.8);
-  const quadros = selecionarQuadrosCalibracaoVideo(3083);
-  assert.equal(quadros.length, 480);
-  assert.equal(quadros[0], 0);
-  assert.equal(quadros[quadros.length - 1], 3082);
-  assert.ok(quadros.every((q, i) => i === 0 || q > quadros[i - 1]));
-  assert.deepEqual(selecionarQuadrosCalibracaoVideo(30),
-    Array.from({ length: 30 }, (_, i) => i));
-  const candidatas = configuracoesVideoCandidatas();
-  assert.equal(candidatas[0].bitrateMode, 'constant');
-  assert.equal(candidatas[0].bitrate, 11000000);
-  assert.ok(candidatas.findIndex((c) => c.bitrateMode === 'variable') >= 10);
+test('solicitação calibrada nasce das medições reais e aprende com a última', () => {
+  // Sem medição guardada, vale a calibrada das medições reais do
+  // aparelho: 30,9 Mbps solicitados entregaram 11,43 Mbps e 31,1
+  // entregaram 11,19 Mbps na peça inteira.
+  assert.equal(taxaVideoSolicitadaCalibrada(), 29000000);
+  assert.equal(taxaVideoSolicitadaCalibrada(null), 29000000);
+  assert.equal(taxaVideoSolicitadaCalibrada(
+    { taxaSolicitadaBps: 30900000, taxaMedidaMbps: 11.432 }), 29700000);
+  // Acima do teto de 12, a próxima solicitação cai na proporção;
+  // abaixo de 10, sobe, sempre com passo limitado a 15%.
+  assert.equal(taxaVideoSolicitadaCalibrada(
+    { taxaSolicitadaBps: 29000000, taxaMedidaMbps: 12.4 }), 25700000);
+  assert.equal(taxaVideoSolicitadaCalibrada(
+    { taxaSolicitadaBps: 29000000, taxaMedidaMbps: 8 }), 33300000);
+  assert.equal(taxaVideoSolicitadaCalibrada(
+    { taxaSolicitadaBps: 46000000, taxaMedidaMbps: 16.61 }), 34000000);
 });
 
-test('calibração de vídeo mede quadros reais e entra na faixa vigente', async () => {
-  // Codificador simulado com o comportamento do Safari no caso
-  // medido: entrega cerca de 45% da taxa solicitada.
-  class CodificadorSimulado {
-    constructor({ output }) { this.output = output; this.encodeQueueSize = 0; }
-    configure(config) { this.config = config; }
-    encode() { this.quadros = (this.quadros || 0) + 1; }
-    async flush() {
-      const bytes = Math.round(this.config.bitrate * (5.42 / 12) *
-        (this.quadros / 30) / 8);
-      this.output({ byteLength: bytes });
-    }
-    close() {}
-  }
-  let desenhados = 0;
-  const resultado = await calibrarConfiguracaoVideo({
-    configInicial: configuracoesVideoCandidatas()[0],
-    quadros: selecionarQuadrosCalibracaoVideo(3083),
-    desenharQuadro: async () => { desenhados++; },
-    canvas: {},
-    ClasseVideoEncoder: CodificadorSimulado,
-    criarVideoFrame: (_canvas, opcoes) => ({ ...opcoes, close() {} }),
-    sondarConfig: async (taxa) => configuracoesVideoCandidatas(taxa)[0],
-  });
-  assert.equal(desenhados, 960);
-  assert.equal(resultado.tentativas.length, 2);
-  assert.equal(resultado.tentativas[0].taxaSolicitadaBps, 44000000);
-  assert.ok(Math.abs(resultado.tentativas[0].taxaMedidaMbps - 19.87) < 0.01);
-  assert.equal(resultado.tentativas[1].taxaSolicitadaBps, 24400000);
-  assert.equal(resultado.tentativas[1].bitrateMode, 'constant');
-  assert.equal(resultado.dentroDaFaixa, true);
-  assert.equal(resultado.dentroDaMargem, true);
-  assert.ok(resultado.taxaMedidaMbps >= 10.5 && resultado.taxaMedidaMbps <= 11.5);
-  assert.equal(resultado.config.bitrate, 24400000);
-  assert.equal(resultado.config.bitrateMode, 'constant');
-});
-
-test('calibração pelas janelas antecede uma única renderização da peça', async () => {
-  // Codificador simulado entregando cerca de 45% da taxa solicitada,
-  // como medido no aparelho: a calibração codifica só as oito janelas
-  // de sessenta quadros, corrige a solicitação e a peça inteira é
-  // desenhada e codificada uma única vez, já calibrada.
+test('renderização única começa ao tocar, sem calibragem prévia', async () => {
+  // Codificador simulado entregando cerca de 37% da taxa solicitada,
+  // como medido no aparelho: nenhum quadro é codificado só para
+  // medir antes; a peça inteira é desenhada e codificada uma única
+  // vez, já com a solicitação calibrada, e o progresso acompanha os
+  // quadros desde o primeiro.
   const quadrosPorCodificador = [];
   class VideoEncoderSimulado {
     static async isConfigSupported(config) { return { supported: true, config }; }
@@ -443,7 +344,7 @@ test('calibração pelas janelas antecede uma única renderização da peça', a
       this.quadros.push({ timestamp: quadro.timestamp, keyFrame });
     }
     async flush() {
-      const bytes = Math.round(this.config.bitrate * (5.42 / 12) / 30 / 8);
+      const bytes = Math.round(this.config.bitrate * 0.37 / 30 / 8);
       for (const quadro of this.quadros) {
         const dados = new Uint8Array(bytes);
         this.output({ byteLength: bytes, timestamp: quadro.timestamp,
@@ -502,20 +403,30 @@ test('calibração pelas janelas antecede uma única renderização da peça', a
     const progressos = [];
     const resultado = await renderizarPacote(pacote, { desenhar: async () => {} },
       { aoProgresso: (p) => progressos.push(p) });
-    // Um único codificador com os 1.800 quadros da peça inteira e
-    // dois codificadores de calibração com as 480 amostras das janelas.
+    // Um único codificador, com os 1.800 quadros da peça inteira:
+    // nenhum quadro codificado só para medir antes de começar.
     assert.deepEqual(quadrosPorCodificador.map((q) => q.length),
-      [totalQuadros, 480, 480]);
+      [totalQuadros]);
     assert.ok(progressos.every((p) => !('passada' in p)));
     assert.equal(resultado.relatorio.renderizacao.passadasTaxaVideo, undefined);
-    const calibracao = resultado.relatorio.renderizacao.calibracaoVideo;
-    assert.deepEqual(calibracao.janelas, { quantidade: 8, quadrosPorJanela: 60,
-      quadrosAmostrados: 480, duracaoAmostradaSegundos: 16 });
-    assert.equal(calibracao.tentativas.length, 2);
-    assert.equal(calibracao.tentativas[0].taxaSolicitadaBps, 44000000);
-    assert.equal(calibracao.tentativas[1].taxaSolicitadaBps, 24400000);
-    assert.equal(calibracao.dentroDaMargem, true);
-    assert.deepEqual(calibracao.faixaVigenteMbps, [10, 12]);
+    assert.equal(resultado.relatorio.renderizacao.calibracaoVideo, undefined);
+    assert.equal(resultado.relatorio.renderizacao.desempenho.calibracaoMs,
+      undefined);
+    assert.equal(resultado.relatorio.renderizacao.configuracaoVideo.taxaSolicitadaBps,
+      29000000);
+    assert.deepEqual(resultado.relatorio.renderizacao.taxaVideo.faixaVigenteMbps,
+      [10, 12]);
+    // Progresso honesto: zero preparando e fração dos quadros já
+    // renderizados, avançando desde o primeiro quadro.
+    assert.deepEqual([progressos[0].etapa, progressos[0].fracao],
+      ['preparando', 0]);
+    const renderizando = progressos.filter((p) => p.etapa === 'renderizando');
+    assert.ok(renderizando.length > 0);
+    assert.equal(renderizando[0].quadro, 1);
+    assert.ok(Math.abs(renderizando[0].fracao - 0.97 / totalQuadros) < 1e-9);
+    assert.ok(renderizando.every((p, i) => i === 0 ||
+      p.fracao > renderizando[i - 1].fracao));
+    assert.equal(progressos[progressos.length - 1].fracao, 1);
     assert.equal(resultado.nomeArquivo, 'video-teste-renderizacao-unica.mp4');
     assert.ok(resultado.relatorio.especificacoes.video.taxaMbps >= 10 &&
       resultado.relatorio.especificacoes.video.taxaMbps <= 12);
