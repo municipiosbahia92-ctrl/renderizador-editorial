@@ -1445,3 +1445,156 @@ test('monitor do aparelho registra térmico e memória quando expostos', async (
     ['termico', 'memoria', 'bateria', 'armazenamento']);
   assert.deepEqual(resumoVazio.amostras, []);
 });
+
+import { faixaVinhetaDaLinha, taxaSolicitadaVinhetaDaCalibracao }
+  from '../nucleo.js';
+
+test('vinheta medida na calibragem, limitada pelo alvo, subida tardia contida', () => {
+  const bytesDe = (mbps, quadros) =>
+    Math.round(mbps * 1000000 / 8 * (quadros / 30));
+  // Faixa da vinheta fechando a peça, como nas amostras da 0.7.4:
+  // chuva com vinheta dos quadros 2.910 a 3.060.
+  const linha = { camadas: [
+    { id: 'cena', tipo: 'segmento-video', inicio_quadro: 0,
+      fim_quadro: 2910 },
+    { id: 'vinheta', tipo: 'vinheta', arquivo: 'midia/vinheta.mp4',
+      inicio_quadro: 2910, fim_quadro: 3060 },
+  ] };
+  const vinheta = faixaVinhetaDaLinha(linha, 3060);
+  assert.deepEqual([vinheta.inicioQuadro, vinheta.fimQuadro], [2910, 3060]);
+  assert.equal(faixaVinhetaDaLinha({ camadas: [] }, 3060), null);
+  // Uma janela cai dentro da vinheta e representa exatamente os
+  // 150 quadros dela; as de conteúdo representam a narração.
+  const janelas = janelasCalibracaoTaxaVideo(3060, vinheta);
+  assert.equal(janelas.length, 8);
+  assert.equal(janelas[0].inicio, 0);
+  const janelaVinheta = janelas[7];
+  assert.equal(janelaVinheta.tipo, 'vinheta');
+  assert.ok(janelaVinheta.inicio >= 2910 &&
+    janelaVinheta.inicio + janelaVinheta.quadros <= 3060);
+  assert.deepEqual([janelaVinheta.representaInicio,
+    janelaVinheta.representaFim], [2910, 3060]);
+  assert.equal(janelas.slice(0, 7).reduce((t, j) =>
+    t + j.representaFim - j.representaInicio, 0), 2910);
+  assert.ok(janelas[6].inicio + janelas[6].quadros <= 2910);
+  // Limite da vinheta pela curva dela: entregando 12 Mbps a 16
+  // pedidos e 30 a 48, a solicitação que entrega o alvo fica bem
+  // abaixo da subida tardia das amostras, sem depender de déficit.
+  const limite = taxaSolicitadaVinhetaDaCalibracao({
+    quadros: 24, bytes: [bytesDe(12, 24), bytesDe(30, 24)],
+    bytesChave: [bytesDe(2, 24), bytesDe(4, 24)] });
+  assert.ok(limite.taxaSolicitadaLimiteBps >= 12000000 &&
+    limite.taxaSolicitadaLimiteBps <= 17000000,
+    `limite=${limite.taxaSolicitadaLimiteBps}`);
+  // Vinheta que entrega muito sob pedido baixo pede pouco.
+  const limiteBaixo = taxaSolicitadaVinhetaDaCalibracao({
+    quadros: 24, bytes: [bytesDe(20, 24), bytesDe(49.6, 24)],
+    bytesChave: [0, 0] });
+  assert.equal(limiteBaixo.taxaSolicitadaLimiteBps, 8000000);
+  // Distribuição enxerga a vinheta no restante: antes dela, a
+  // projeção do restante já conta o fecho movimentado, em vez de
+  // perseguir o déficit sem saber o que vem.
+  const janelaConteudo = (i) => ({ inicio: i * 400, quadros: 24,
+    tipo: 'conteudo', representaInicio: Math.round(i * 2910 / 7),
+    representaFim: Math.round((i + 1) * 2910 / 7),
+    bytes: [bytesDe(6.9, 24), bytesDe(19.1, 24)],
+    bytesChave: [bytesDe(1, 24), bytesDe(2, 24)] });
+  const calibracao = { expoenteResposta: 0.93,
+    medicoes: [
+      { taxaSolicitadaBps: 16000000, taxaEntregueMbps: 7.4 },
+      { taxaSolicitadaBps: 48000000, taxaEntregueMbps: 20.4 }],
+    janelasDetalhe: [...Array.from({ length: 7 }, (_, i) =>
+      janelaConteudo(i)),
+    { inicio: 2973, quadros: 24, tipo: 'vinheta',
+      representaInicio: 2910, representaFim: 3060,
+      bytes: [bytesDe(14, 24), bytesDe(38, 24)],
+      bytesChave: [bytesDe(2, 24), bytesDe(5, 24)] }] };
+  const distribuicaoSemLimite = distribuicaoCalibracaoTaxaVideo(
+    calibracao, 2760, 3060, 25900000);
+  assert.ok(distribuicaoSemLimite.restanteMbps >
+    distribuicaoSemLimite.decorridaMbps + 1,
+    `distribuicao=${distribuicaoSemLimite.decorridaMbps}/` +
+    `${distribuicaoSemLimite.restanteMbps}`);
+  // Com o limite medido, a projeção conta a vinheta já limitada
+  // ao alvo: o restante projetado cai, e o controle corrige o
+  // conteúdo antes em vez de contar com a explosão do fecho.
+  const distribuicao = distribuicaoCalibracaoTaxaVideo(
+    { ...calibracao, vinheta: { inicioQuadro: 2910, fimQuadro: 3060,
+        taxaSolicitadaLimiteBps: 21000000 } },
+    2760, 3060, 25900000);
+  assert.ok(distribuicao.restanteMbps <
+    distribuicaoSemLimite.restanteMbps - 1,
+    `limitada=${distribuicao.restanteMbps} ` +
+    `semLimite=${distribuicaoSemLimite.restanteMbps}`);
+  // Subida tardia contida: mesmo déficit, passo pequeno com
+  // menos de um quarto restante e projeção perto do piso; só a
+  // projeção muito abaixo do piso mantém passo largo.
+  const estadoTardio = { quadrosFeitos: 2520, totalQuadros: 3060,
+    bytesVideoFeitos: bytesDe(9.2, 2520), quadrosTrecho: 240,
+    bytesTrecho: bytesDe(8, 240), taxaSolicitadaTrechoBps: 34000000,
+    taxaSolicitadaMediaBps: 34000000, taxaEsperadaRestanteMbps: 8,
+    ajustesFeitos: 5, expoenteResposta: 0.8 };
+  const contida = taxaVideoSolicitadaAjustada(
+    { ...estadoTardio, projecaoMbps: 9.9 });
+  assert.ok(contida > 34000000 && contida / 34000000 <= 1.13,
+    `contida=${contida}`);
+  const larga = taxaVideoSolicitadaAjustada(
+    { ...estadoTardio, projecaoMbps: 9.4 });
+  assert.ok(larga / 34000000 > 1.2, `larga=${larga}`);
+});
+
+test('relatório nomeia o caminho direto por cena, com o motivo do canvas', async () => {
+  const quadroFonte = { displayWidth: 1080, displayHeight: 1920,
+    codedWidth: 1080, codedHeight: 1920, rotation: 0 };
+  const pacote = {
+    linha: { duracao_quadros: 240, fundo: '#06132b', camadas: [
+      { id: 'vinheta', tipo: 'vinheta', ordem: 1,
+        arquivo: 'midia/vinheta.mp4', fonte_quadro_inicial: 0,
+        inicio_quadro: 90, fim_quadro: 240,
+        destino: { x: 0, y: 0, largura: 1080, altura: 1920 } },
+    ] },
+    imagens: new Map(), videos: new Map(),
+    arquivo: async () => { throw new Error('sem leitura'); },
+  };
+  const { Renderizador } = await import('../nucleo.js');
+  const renderizador = new Renderizador(pacote);
+  renderizador.fontes.set('midia/vinheta.mp4', {
+    quadro: async () => quadroFonte });
+  const direto = await renderizador.quadroDiretoDetalhado(120);
+  assert.equal(direto.motivo, 'direto');
+  assert.equal(direto.quadroFonte, quadroFonte);
+  pacote.linha.camadas.push({ id: 'marca', tipo: 'marca-dagua', ordem: 2,
+    arquivo: 'marca.png', inicio_quadro: 90, fim_quadro: 240,
+    destino: { x: 900, y: 60, largura: 100, altura: 101 } });
+  const comMarca = new Renderizador(pacote);
+  comMarca.fontes.set('midia/vinheta.mp4', {
+    quadro: async () => quadroFonte });
+  const detalhe = await comMarca.quadroDiretoDetalhado(120);
+  assert.equal(detalhe.quadroFonte, null);
+  assert.equal(detalhe.motivo, 'outras-camadas-ativas');
+  assert.deepEqual(detalhe.camadasAtivas.map((c) => c.tipo),
+    ['vinheta', 'marca-dagua']);
+  const { cenas } = montarTrechosECenasRelatorio({
+    linha: pacote.linha, totalQuadros: 240,
+    amostrasVideo: Array.from({ length: 240 }, (_, quadro) => ({
+      quadro, chave: quadro % 60 === 0, tamanho: 45000 })),
+    cenasMedidas: [{ indice: 0, quadrosRenderizados: 90, paredeMs: 900,
+        taxaSolicitadaPonderada: 30000000 * 90,
+        caminhoDiretoQuadros: 0, caminhoCanvasQuadros: 90,
+        motivosCanvas: { 'camada-nao-vinheta': 90 },
+        fases: { desenhoEDecodificacaoMs: 300, codificacaoMs: 300,
+          esperaFilaVideoMs: 0, esperaEscritaMs: 0, ajusteTaxaMs: 0,
+          retomadaMs: 0 } },
+      { indice: 1, quadrosRenderizados: 150, paredeMs: 1000,
+        taxaSolicitadaPonderada: 20000000 * 150,
+        caminhoDiretoQuadros: 145, caminhoCanvasQuadros: 5,
+        motivosCanvas: { 'previa-na-tela': 5 },
+        fases: { desenhoEDecodificacaoMs: 200, codificacaoMs: 100,
+          esperaFilaVideoMs: 500, esperaEscritaMs: 0, ajusteTaxaMs: 0,
+          retomadaMs: 0 } }] });
+  const vinhetaCena = cenas.find((cena) => cena.tipo === 'vinheta');
+  assert.equal(vinhetaCena.caminho.predominante, 'direto');
+  assert.equal(vinhetaCena.caminho.diretoQuadros, 145);
+  assert.deepEqual(vinhetaCena.caminho.motivosCanvas,
+    { 'previa-na-tela': 5 });
+});
