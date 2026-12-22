@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios } from './nucleo.js';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -65,25 +65,23 @@ async function sondarAudio() {
 }
 async function sondarArmazenamento() {
   try {
-    if (!navigator.storage || !navigator.storage.getDirectory) throw new Error('Armazenamento privado do navegador indisponível.');
-    const raiz = await navigator.storage.getDirectory();
-    const nome = 'sondagem-renderizador.bin';
-    const handle = await raiz.getFileHandle(nome, { create: true });
-    const escrita = await handle.createWritable();
-    const bloco = new Uint8Array(1024 * 1024).fill(7);
-    for (let i = 0; i < 8; i++) await escrita.write(bloco);
-    await escrita.close();
-    const arquivo = await handle.getFile();
-    const ok = arquivo.size === 8 * 1024 * 1024;
-    await raiz.removeEntry(nome);
-    let espaco = '';
-    if (navigator.storage.estimate) {
-      const e = await navigator.storage.estimate();
-      relatorio.aparelho.armazenamento = e;
-      if (e.quota) espaco = ` Cota estimada do navegador: ${(e.quota / 1073741824).toFixed(1)} GB.`;
+    const r = await sondarArmazenamentoNucleo();
+    relatorio.aparelho.armazenamentoModo = r.modo;
+    if (r.estimativa) relatorio.aparelho.armazenamento = r.estimativa;
+    const mb = (r.bytes / 1048576).toFixed(0);
+    if (r.modo === 'armazenamento-privado') {
+      let espaco = '';
+      if (r.estimativa && r.estimativa.quota) {
+        espaco = ` Cota estimada do navegador: ${(r.estimativa.quota / 1073741824).toFixed(1)} GB.`;
+      }
+      registrar('opfs', 'Escrita em fluxo no armazenamento do navegador', true,
+        `${mb} MB gravados em blocos, lidos de volta e apagados.${espaco}`);
+    } else {
+      registrar('opfs', 'Escrita em fluxo no armazenamento do navegador', true,
+        `Armazenamento privado indisponível nesta sessão (${r.erroArmazenamentoPrivado || 'sem detalhe'}); ` +
+        `rota alternativa em memória ativa e provada com ${mb} MB gravados e lidos de volta. ` +
+        'O pacote e o vídeo vivem na memória até salvar em Fotos; mantenha o aplicativo aberto.');
     }
-    registrar('opfs', 'Escrita em fluxo no armazenamento do navegador', ok,
-      ok ? `8 MB gravados, lidos de volta e apagados.${espaco}` : `Tamanho lido divergente: ${arquivo.size} bytes.`);
   } catch (e) { registrar('opfs', 'Escrita em fluxo no armazenamento do navegador', false, String(e)); }
 }
 function sondarCompartilhar() {

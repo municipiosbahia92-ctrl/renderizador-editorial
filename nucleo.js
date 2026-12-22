@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.4.2';
+export const VERSAO_APLICATIVO = '0.4.3';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.0';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -57,6 +57,206 @@ function compararVersao(a, b) {
   return 0;
 }
 
+// Armazenamento de trabalho robusto. O Safari pode devolver
+// UnknownError transitório ao abrir ou escrever no armazenamento
+// privado (OPFS), sobretudo reaproveitando arquivo de uma escrita
+// anterior interrompida. Cada abertura e escrita tenta de novo com
+// espera crescente; persistindo a falha, o trabalho segue numa rota
+// alternativa em memória com a mesma interface de pastas e arquivos,
+// nomeada no relatório. Pacote e vídeo usam a mesma raiz na sessão.
+const esperarMs = (ms) => new Promise((r) => setTimeout(r, ms));
+const ERROS_TRANSITORIOS_ARMAZENAMENTO = new Set(['UnknownError',
+  'AbortError', 'InvalidStateError', 'NoModificationAllowedError',
+  'NotReadableError']);
+export function erroTransitorioArmazenamento(erro) {
+  return !!erro && (ERROS_TRANSITORIOS_ARMAZENAMENTO.has(erro.name) ||
+    /unknown transient|out of memory/i.test(String(erro.message || erro)));
+}
+export async function comNovasTentativas(operacao, tentativas = 4) {
+  let ultimo = null;
+  for (let i = 0; i < tentativas; i++) {
+    try { return await operacao(i); } catch (erro) {
+      ultimo = erro;
+      if (!erroTransitorioArmazenamento(erro) || i === tentativas - 1) throw erro;
+      await esperarMs([150, 450, 1200][i] || 1200);
+    }
+  }
+  throw ultimo;
+}
+function erroNomeado(nome, mensagem) {
+  const erro = new Error(mensagem); erro.name = nome; return erro;
+}
+async function bytesDeDados(dados) {
+  if (dados instanceof Uint8Array) return new Uint8Array(dados);
+  if (ArrayBuffer.isView(dados)) {
+    return new Uint8Array(dados.buffer, dados.byteOffset, dados.byteLength).slice();
+  }
+  if (dados instanceof ArrayBuffer) return new Uint8Array(dados.slice(0));
+  if (typeof Blob !== 'undefined' && dados instanceof Blob) {
+    return new Uint8Array(await dados.arrayBuffer());
+  }
+  return new TextEncoder().encode(String(dados));
+}
+export class ArquivoMemoria {
+  constructor(nome) {
+    this.kind = 'file'; this.name = nome; this.partes = []; this.tamanho = 0;
+  }
+  async createWritable(opcoes = {}) {
+    const arquivo = this;
+    let partes = opcoes.keepExistingData ? arquivo.partes.slice() : [];
+    let tamanho = opcoes.keepExistingData ? arquivo.tamanho : 0;
+    let posicao = 0; let encerrada = false;
+    return {
+      async write(dados) {
+        if (encerrada) throw erroNomeado('InvalidStateError', 'escrita encerrada');
+        let pos = posicao; let conteudo = dados;
+        if (dados && typeof dados === 'object' && dados.type) {
+          if (dados.type === 'seek') { posicao = dados.position; return; }
+          if (dados.type === 'truncate') {
+            tamanho = dados.size;
+            partes = partes.filter((p) => p.pos < tamanho);
+            return;
+          }
+          if (dados.type === 'write') {
+            if (dados.position != null) pos = dados.position;
+            conteudo = dados.data;
+          }
+        }
+        const bytes = await bytesDeDados(conteudo);
+        partes.push({ pos, bytes });
+        tamanho = Math.max(tamanho, pos + bytes.length);
+        posicao = pos + bytes.length;
+      },
+      async seek(pos) { posicao = pos; },
+      async truncate(novoTamanho) {
+        tamanho = novoTamanho;
+        partes = partes.filter((p) => p.pos < tamanho);
+      },
+      async close() {
+        if (encerrada) return;
+        encerrada = true;
+        arquivo.partes = partes; arquivo.tamanho = tamanho;
+      },
+      async abort() { encerrada = true; partes = []; },
+    };
+  }
+  async getFile() {
+    const junto = new Uint8Array(this.tamanho);
+    for (const parte of this.partes) {
+      const fim = Math.min(parte.pos + parte.bytes.length, this.tamanho);
+      if (fim > parte.pos) junto.set(parte.bytes.subarray(0, fim - parte.pos), parte.pos);
+    }
+    if (typeof File !== 'undefined') return new File([junto], this.name);
+    const blob = new Blob([junto]); blob.name = this.name; return blob;
+  }
+}
+export class DiretorioMemoria {
+  constructor(nome) {
+    this.kind = 'directory'; this.name = nome; this.entradas = new Map();
+  }
+  async getDirectoryHandle(nome, opcoes = {}) {
+    let entrada = this.entradas.get(nome);
+    if (!entrada) {
+      if (!opcoes.create) throw erroNomeado('NotFoundError', `pasta ausente: ${nome}`);
+      entrada = new DiretorioMemoria(nome); this.entradas.set(nome, entrada);
+    }
+    if (entrada.kind !== 'directory') {
+      throw erroNomeado('TypeMismatchError', `${nome} é arquivo`);
+    }
+    return entrada;
+  }
+  async getFileHandle(nome, opcoes = {}) {
+    let entrada = this.entradas.get(nome);
+    if (!entrada) {
+      if (!opcoes.create) throw erroNomeado('NotFoundError', `arquivo ausente: ${nome}`);
+      entrada = new ArquivoMemoria(nome); this.entradas.set(nome, entrada);
+    }
+    if (entrada.kind !== 'file') {
+      throw erroNomeado('TypeMismatchError', `${nome} é pasta`);
+    }
+    return entrada;
+  }
+  async removeEntry(nome, opcoes = {}) {
+    const entrada = this.entradas.get(nome);
+    if (!entrada) throw erroNomeado('NotFoundError', `ausente: ${nome}`);
+    if (entrada.kind === 'directory' && entrada.entradas.size && !opcoes.recursive) {
+      throw erroNomeado('InvalidModificationError', `pasta não vazia: ${nome}`);
+    }
+    this.entradas.delete(nome);
+  }
+}
+let raizArmazenamento = null;
+let modoArmazenamentoAtual = null;
+let erroArmazenamentoPrivado = null;
+export function infoArmazenamento() {
+  return { modo: modoArmazenamentoAtual,
+    erroArmazenamentoPrivado: erroArmazenamentoPrivado
+      ? String(erroArmazenamentoPrivado) : null };
+}
+async function escreverArquivoProva(raiz, nome, bytesTotal) {
+  try { await raiz.removeEntry(nome); } catch (_) { /* nome novo */ }
+  const handle = await raiz.getFileHandle(nome, { create: true });
+  const escrita = await handle.createWritable();
+  try {
+    const bloco = new Uint8Array(256 * 1024).fill(7);
+    for (let gravados = 0; gravados < bytesTotal; gravados += bloco.length) {
+      await escrita.write(bloco.subarray(0, Math.min(bloco.length, bytesTotal - gravados)));
+    }
+    await escrita.close();
+  } catch (erro) {
+    try { await escrita.abort(); } catch (_) { /* já encerrada */ }
+    throw erro;
+  }
+  const arquivo = await handle.getFile();
+  if (arquivo.size !== bytesTotal) {
+    throw new Error(`prova de escrita leu ${arquivo.size} de ${bytesTotal} bytes`);
+  }
+  return arquivo.size;
+}
+async function provarRaiz(raiz, bytesTotal = 1024 * 1024) {
+  const nome = `sondagem-renderizador-${Date.now()}-` +
+    `${Math.floor(Math.random() * 1e9)}.bin`;
+  try {
+    return await comNovasTentativas(() => escreverArquivoProva(raiz, nome, bytesTotal));
+  } finally {
+    try { await raiz.removeEntry(nome); } catch (_) { /* prova já removida */ }
+  }
+}
+export async function obterRaizArmazenamento() {
+  if (raizArmazenamento) return raizArmazenamento;
+  if (typeof navigator !== 'undefined' && navigator.storage &&
+      navigator.storage.getDirectory) {
+    try {
+      try {
+        if (navigator.storage.persist) await navigator.storage.persist();
+      } catch (_) { /* persistência é reforço, não requisito */ }
+      const raiz = await comNovasTentativas(() => navigator.storage.getDirectory());
+      await provarRaiz(raiz);
+      raizArmazenamento = raiz;
+      modoArmazenamentoAtual = 'armazenamento-privado';
+      return raiz;
+    } catch (erro) {
+      erroArmazenamentoPrivado = erro;
+    }
+  } else {
+    erroArmazenamentoPrivado = new Error('armazenamento privado indisponível');
+  }
+  raizArmazenamento = new DiretorioMemoria('');
+  modoArmazenamentoAtual = 'memoria';
+  return raizArmazenamento;
+}
+export async function sondarArmazenamento() {
+  const raiz = await obterRaizArmazenamento();
+  const bytes = await provarRaiz(raiz);
+  let estimativa = null;
+  if (modoArmazenamentoAtual === 'armazenamento-privado' &&
+      typeof navigator !== 'undefined' && navigator.storage &&
+      navigator.storage.estimate) {
+    try { estimativa = await navigator.storage.estimate(); } catch (_) { /* sem estimativa */ }
+  }
+  return { ok: true, bytes, estimativa, ...infoArmazenamento() };
+}
+
 // SHA-256 incremental: o hash de cada arquivo é medido enquanto ele
 // atravessa a leitura em fluxo, sem guardar o arquivo inteiro na memória.
 const K_SHA256 = new Uint32Array([
@@ -70,6 +270,11 @@ const K_SHA256 = new Uint32Array([
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 export class Sha256 {
+  reiniciar() {
+    const novo = new Sha256();
+    this.estado = novo.estado; this.resto = novo.resto;
+    this.total = 0; this.w = novo.w;
+  }
   constructor() {
     this.estado = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
       0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
@@ -544,29 +749,36 @@ async function lerJsonEntrada(arquivo, entrada) {
   }
 }
 
-async function diretorioOpfs(caminho, criar = false) {
-  if (!navigator.storage || !navigator.storage.getDirectory) {
-    throw new ErroPacote([defeito('armazenamento do navegador', 'OPFS indisponível',
-      'armazenamento privado do navegador', 'abrir o aplicativo no Safari atualizado ou renderizar no servidor')]);
-  }
-  let dir = await navigator.storage.getDirectory();
+async function diretorioArmazenamento(caminho, criar = false) {
+  let dir = await obterRaizArmazenamento();
   for (const parte of caminho.split('/').filter(Boolean)) {
-    dir = await dir.getDirectoryHandle(parte, { create: criar });
+    const atual = dir;
+    dir = await comNovasTentativas(
+      () => atual.getDirectoryHandle(parte, { create: criar }));
   }
   return dir;
 }
 async function limparPastaPacote() {
-  const raiz = await navigator.storage.getDirectory();
-  try { await raiz.removeEntry('pacote-atual', { recursive: true }); } catch (e) {
+  const raiz = await obterRaizArmazenamento();
+  try {
+    await comNovasTentativas(
+      () => raiz.removeEntry('pacote-atual', { recursive: true }));
+  } catch (e) {
     if (e && e.name !== 'NotFoundError') throw e;
   }
-  return raiz.getDirectoryHandle('pacote-atual', { create: true });
+  return comNovasTentativas(
+    () => raiz.getDirectoryHandle('pacote-atual', { create: true }));
 }
-async function handleArquivoOpfs(raizPacote, caminho, criar = false) {
+async function handleArquivoArmazenamento(raizPacote, caminho, criar = false) {
   const partes = caminho.split('/');
   let dir = raizPacote;
-  for (const parte of partes.slice(0, -1)) dir = await dir.getDirectoryHandle(parte, { create: criar });
-  return dir.getFileHandle(partes[partes.length - 1], { create: criar });
+  for (const parte of partes.slice(0, -1)) {
+    const atual = dir;
+    dir = await comNovasTentativas(
+      () => atual.getDirectoryHandle(parte, { create: criar }));
+  }
+  return comNovasTentativas(
+    () => dir.getFileHandle(partes[partes.length - 1], { create: criar }));
 }
 
 // Abre, valida e extrai o pacote em fluxo para o OPFS, conferindo
@@ -617,7 +829,10 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
     (SAIDA.taxa_video_mbps_alvo * 1000000 / 8 + SAIDA.audio_taxa_kbps * 1000 / 8));
   relatorio.bytesDescompactados = bytesDescompactados;
   relatorio.bytesSaidaEstimados = bytesSaidaEstimados;
-  if (navigator.storage && navigator.storage.estimate) {
+  await obterRaizArmazenamento();
+  relatorio.armazenamentoModo = infoArmazenamento();
+  if (relatorio.armazenamentoModo.modo === 'armazenamento-privado' &&
+      navigator.storage && navigator.storage.estimate) {
     const estimativa = await navigator.storage.estimate();
     relatorio.armazenamento = estimativa;
     if (estimativa.quota) {
@@ -641,31 +856,38 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
     if (entrada.tamanho !== esperadoBytes) {
       throw new ErroPacote([defeito(`tamanho de ${entrada.caminho}`, entrada.tamanho, esperadoBytes)]);
     }
-    const handle = await handleArquivoOpfs(raizPacote, entrada.caminho, true);
-    const escrita = await handle.createWritable();
+    const handle = await handleArquivoArmazenamento(raizPacote, entrada.caminho, true);
     const resumo = new Sha256();
     let bytes = 0;
-    try {
-      const leitor = (await fluxoEntrada(arquivoZip, entrada)).getReader();
-      for (;;) {
-        const { done, value } = await leitor.read();
-        if (done) break;
-        resumo.atualizar(value);
-        bytes += value.length;
-        if (bytes > esperadoBytes) {
-          throw new ErroPacote([defeito(`tamanho de ${entrada.caminho}`, bytes, esperadoBytes)]);
+    const lidosAntes = lidos;
+    const extrair = async () => {
+      resumo.reiniciar();
+      bytes = 0;
+      lidos = lidosAntes;
+      const escrita = await comNovasTentativas(() => handle.createWritable());
+      try {
+        const leitor = (await fluxoEntrada(arquivoZip, entrada)).getReader();
+        for (;;) {
+          const { done, value } = await leitor.read();
+          if (done) break;
+          resumo.atualizar(value);
+          bytes += value.length;
+          if (bytes > esperadoBytes) {
+            throw new ErroPacote([defeito(`tamanho de ${entrada.caminho}`, bytes, esperadoBytes)]);
+          }
+          await escrita.write(value);
+          lidos += value.length;
+          aoProgresso({ etapa: 'extracao', arquivo: entrada.caminho,
+            bytesLidos: lidos, bytesTotal: bytesDescompactados,
+            fracao: bytesDescompactados ? lidos / bytesDescompactados : 1 });
         }
-        await escrita.write(value);
-        lidos += value.length;
-        aoProgresso({ etapa: 'extracao', arquivo: entrada.caminho,
-          bytesLidos: lidos, bytesTotal: bytesDescompactados,
-          fracao: bytesDescompactados ? lidos / bytesDescompactados : 1 });
+        await escrita.close();
+      } catch (erro) {
+        try { await escrita.abort(); } catch (_) { /* escrita já encerrada */ }
+        throw erro;
       }
-      await escrita.close();
-    } catch (erro) {
-      try { await escrita.abort(); } catch (_) { /* escrita já encerrada */ }
-      throw erro;
-    }
+    };
+    await comNovasTentativas(extrair, 3);
     if (bytes !== esperadoBytes) {
       throw new ErroPacote([defeito(`tamanho de ${entrada.caminho}`, bytes, esperadoBytes)]);
     }
@@ -678,7 +900,7 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
 
   const pacote = { manifesto, linha, relatorio, raiz: raizPacote,
     async arquivo(caminho) {
-      const handle = await handleArquivoOpfs(raizPacote, caminho, false);
+      const handle = await handleArquivoArmazenamento(raizPacote, caminho, false);
       return handle.getFile();
     } };
   await validarMidiaPacote(pacote, registrar);
@@ -1878,13 +2100,20 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     codec: configAudio.codec, taxaAlvoBps: configAudio.bitrate || null };
 
   const nomeArquivo = `video-${pacote.manifesto.producao.slug}.mp4`;
-  const raiz = await navigator.storage.getDirectory();
-  const pastaSaida = await raiz.getDirectoryHandle('saida', { create: true });
+  const raiz = await obterRaizArmazenamento();
+  relatorio.renderizacao.armazenamento = infoArmazenamento();
+  const pastaSaida = await comNovasTentativas(
+    () => raiz.getDirectoryHandle('saida', { create: true }));
   try { await pastaSaida.removeEntry(nomeArquivo); } catch (_) { /* primeira renderização */ }
-  const handle = await pastaSaida.getFileHandle(nomeArquivo, { create: true });
-  const escrita = await handle.createWritable();
+  const handle = await comNovasTentativas(
+    () => pastaSaida.getFileHandle(nomeArquivo, { create: true }));
+  const escrita = await comNovasTentativas(() => handle.createWritable());
   montador = new MontadorMp4(async (posicao, bytes) => {
-    await escrita.write({ type: 'write', position: posicao, data: bytes });
+    // Escrita posicionada é idempotente: repetir o mesmo trecho na
+    // mesma posição reproduz o arquivo, então erro transitório do
+    // armazenamento ganha nova tentativa sem corromper a montagem.
+    await comNovasTentativas(
+      () => escrita.write({ type: 'write', position: posicao, data: bytes }));
   });
 
   let erroCodificacao = null;
@@ -2027,19 +2256,39 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
 // vídeo em formação ou já gerado no armazenamento privado. O ZIP
 // original do editor e o vídeo salvo em Fotos ficam como estão.
 export async function limparTemporarios() {
-  if (!navigator.storage || !navigator.storage.getDirectory) {
-    throw new ErroPacote([defeito('armazenamento do navegador', 'OPFS indisponível',
-      'armazenamento privado do navegador', 'abrir o aplicativo no Safari atualizado')]);
-  }
-  const antes = navigator.storage.estimate ? await navigator.storage.estimate() : {};
-  const raiz = await navigator.storage.getDirectory();
+  const estimar = async () => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.storage &&
+          navigator.storage.estimate) return await navigator.storage.estimate();
+    } catch (_) { /* sem estimativa */ }
+    return {};
+  };
+  const antes = await estimar();
   const removidos = [];
-  for (const nome of ['pacote-atual', 'saida']) {
-    try { await raiz.removeEntry(nome, { recursive: true }); removidos.push(nome); }
-    catch (e) { if (!e || e.name !== 'NotFoundError') throw e; }
+  const limparRaiz = async (raiz) => {
+    for (const nome of ['pacote-atual', 'saida']) {
+      try {
+        await comNovasTentativas(() => raiz.removeEntry(nome, { recursive: true }));
+        if (!removidos.includes(nome)) removidos.push(nome);
+      } catch (e) {
+        if (!e || e.name !== 'NotFoundError') throw e;
+      }
+    }
+  };
+  await limparRaiz(await obterRaizArmazenamento());
+  // Se a rota vigente é a memória, temporários antigos do
+  // armazenamento privado também saem quando ele responder.
+  if (modoArmazenamentoAtual === 'memoria' &&
+      typeof navigator !== 'undefined' && navigator.storage &&
+      navigator.storage.getDirectory) {
+    try {
+      const raizPrivada = await comNovasTentativas(
+        () => navigator.storage.getDirectory(), 2);
+      await limparRaiz(raizPrivada);
+    } catch (_) { /* rota em memória já limpa */ }
   }
-  const depois = navigator.storage.estimate ? await navigator.storage.estimate() : {};
-  return { removidos,
+  const depois = await estimar();
+  return { removidos, armazenamento: infoArmazenamento(),
     usoAntesBytes: antes.usage ?? null, usoDepoisBytes: depois.usage ?? null,
     cotaBytes: depois.quota ?? antes.quota ?? null };
 }

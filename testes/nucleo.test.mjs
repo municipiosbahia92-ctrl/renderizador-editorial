@@ -162,3 +162,62 @@ test('configurações candidatas declaram a calibragem vigente', () => {
   assert.deepEqual(audio, { codec: 'mp4a.40.2', sampleRate: 48000,
     numberOfChannels: 2, bitrate: 128000 });
 });
+
+import { ArquivoMemoria, DiretorioMemoria, comNovasTentativas,
+  erroTransitorioArmazenamento, sondarArmazenamento } from '../nucleo.js';
+
+test('rota em memória escreve posicionado, trunca e aborta sem commitar', async () => {
+  const raiz = new DiretorioMemoria('');
+  const pasta = await raiz.getDirectoryHandle('saida', { create: true });
+  const handle = await pasta.getFileHandle('video.mp4', { create: true });
+  const escrita = await handle.createWritable();
+  await escrita.write({ type: 'write', position: 4, data: new Uint8Array([9, 9]) });
+  await escrita.write({ type: 'write', position: 0, data: new Uint8Array([1, 2, 3, 4]) });
+  await escrita.write({ type: 'write', position: 4, data: new Uint8Array([8]) });
+  await escrita.close();
+  assert.deepEqual([...new Uint8Array(await (await handle.getFile()).arrayBuffer())],
+    [1, 2, 3, 4, 8, 9]);
+  const abortada = await handle.createWritable();
+  await abortada.write(new Uint8Array([0]));
+  await abortada.abort();
+  assert.equal((await handle.getFile()).size, 6);
+  await raiz.removeEntry('saida', { recursive: true });
+  await assert.rejects(() => raiz.getDirectoryHandle('saida'),
+    (e) => e.name === 'NotFoundError');
+  const solto = new ArquivoMemoria('x.bin');
+  const w = await solto.createWritable();
+  await w.write(new Uint8Array([1, 2, 3]));
+  await w.truncate(2);
+  await w.close();
+  assert.equal((await solto.getFile()).size, 2);
+});
+
+test('erro transitório do armazenamento ganha nova tentativa', async () => {
+  let tentativas = 0;
+  const valor = await comNovasTentativas(async () => {
+    tentativas++;
+    if (tentativas < 3) {
+      const erro = new Error('The operation failed for an unknown transient reason (e.g. out of memory).');
+      erro.name = 'UnknownError';
+      throw erro;
+    }
+    return 'ok';
+  });
+  assert.equal(valor, 'ok');
+  assert.equal(tentativas, 3);
+  assert.equal(erroTransitorioArmazenamento({ name: 'UnknownError' }), true);
+  assert.equal(erroTransitorioArmazenamento({ name: 'NotFoundError' }), false);
+  let semRetry = 0;
+  await assert.rejects(() => comNovasTentativas(async () => {
+    semRetry++;
+    const erro = new Error('ausente'); erro.name = 'NotFoundError'; throw erro;
+  }));
+  assert.equal(semRetry, 1);
+});
+
+test('sondagem de armazenamento aprova na rota disponível', async () => {
+  const r = await sondarArmazenamento();
+  assert.equal(r.ok, true);
+  assert.equal(r.bytes, 1024 * 1024);
+  assert.ok(['armazenamento-privado', 'memoria'].includes(r.modo));
+});
