@@ -122,10 +122,3 @@ summary { font-weight: 700; padding: 10px 0; }
   .pauta img { width: 84px; }
   .quadros-declarados { grid-template-columns: 1fr; }
 }
-
-.percentual { font-size: 2.6rem; font-weight: 800; margin: 8px 0 0; }
-#status-render, #resumo-pronto { color: var(--muted); min-height: 1.6em; }
-#video-pronto {
-  display: block; width: min(100%, 420px); height: auto; aspect-ratio: 9 / 16;
-  margin: 16px auto; background: #000; border: 1px solid var(--line); border-radius: 16px;
-}

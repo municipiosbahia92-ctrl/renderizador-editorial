@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote } from './nucleo.js';
+import { VERSAO_APLICATIVO, ErroPacote, abrirPacote, Renderizador, quadrosDeclarados } from './nucleo.js';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -382,8 +382,6 @@ async function carregarPacote(arquivo) {
   relatorioPrevia.conferencias = [];
   relatorioPrevia.quadrosDesenhados = [];
   $('cartao-pauta').hidden = true;
-  $('cartao-render').hidden = true;
-  $('cartao-pronto').hidden = true;
   $('progresso-pacote').hidden = false;
   $('progresso-pacote').value = 0;
   statusPacote(`Lendo ${arquivo.name} em fluxo e conferindo o pacote…`);
@@ -437,7 +435,6 @@ async function carregarPacote(arquivo) {
       caixaQuadros.appendChild(botao);
     }
     $('cartao-pauta').hidden = false;
-    $('cartao-render').hidden = false;
     $('progresso-pacote').value = 1;
     statusPacote('Pacote pronto. Confira a pauta e os quadros desenhados abaixo.');
     await enfileirarDesenho(0, 'Abertura');
@@ -493,150 +490,12 @@ $('quadro-controle').addEventListener('change', (evento) => enfileirarDesenho(ev
 $('quadro-escolhido').addEventListener('change', (evento) => enfileirarDesenho(evento.target.value));
 $('btn-relatorio-pacote').addEventListener('click', compartilharRelatorioPrevia);
 
-
-// Passo 3 e 4: renderização completa, progresso, cancelamento,
-// conferência do arquivo gerado e salvamento em Fotos.
-let sinalRender = null;
-let resultadoRender = null;
-let urlVideoPronto = null;
-function formatarTempo(ms) {
-  if (ms == null) return 'estimando…';
-  const segundos = Math.round(ms / 1000);
-  if (segundos < 60) return `${segundos} s`;
-  return `${Math.floor(segundos / 60)} min ${String(segundos % 60).padStart(2, '0')} s`;
-}
-function statusRender(texto) { $('status-render').textContent = texto; }
-async function renderizar(opcoes = {}) {
-  if (!pacoteAtual || !renderizadorAtual || sinalRender) return null;
-  sinalRender = { cancelado: false };
-  resultadoRender = null;
-  $('cartao-pronto').hidden = true;
-  $('btn-renderizar').disabled = true;
-  $('btn-cancelar-render').hidden = false;
-  $('progresso-render').hidden = false;
-  $('percentual-render').hidden = false;
-  $('progresso-render').value = 0;
-  $('percentual-render').textContent = '0%';
-  let travaTela = null;
-  try {
-    if (navigator.wakeLock) travaTela = await navigator.wakeLock.request('screen').catch(() => null);
-    const etapas = { preparando: 'Preparando codificadores',
-      renderizando: 'Desenhando e codificando', finalizando: 'Finalizando áudio e arquivo',
-      conferindo: 'Conferindo o arquivo gerado', concluido: 'Concluído' };
-    let ultimoStatus = 0;
-    resultadoRender = await renderizarPacote(pacoteAtual, renderizadorAtual, {
-      sinal: sinalRender,
-      limiteQuadros: opcoes.limiteQuadros,
-      aoQuadro: (canvas) => {
-        const ctx = $('previa').getContext('2d');
-        ctx.drawImage(canvas, 0, 0);
-      },
-      aoProgresso: (progresso) => {
-        $('progresso-render').value = progresso.fracao;
-        $('percentual-render').textContent = `${Math.floor(progresso.fracao * 100)}%`;
-        const agora = performance.now();
-        if (agora - ultimoStatus >= 250 || progresso.etapa === 'concluido') {
-          ultimoStatus = agora;
-          statusRender(
-            `${etapas[progresso.etapa] || progresso.etapa} · quadro ` +
-            `${progresso.quadro.toLocaleString('pt-BR')} de ${progresso.totalQuadros.toLocaleString('pt-BR')} · ` +
-            `${formatarTempo(progresso.decorridoMs)} decorridos` +
-            (progresso.restanteMs != null ? ` · cerca de ${formatarTempo(progresso.restanteMs)} restantes` : '') +
-            ` · ${(progresso.bytesEscritos / 1048576).toFixed(1).replace('.', ',')} MB gravados.`);
-        }
-      },
-    });
-    const { arquivo, relatorio } = resultadoRender;
-    if (urlVideoPronto) URL.revokeObjectURL(urlVideoPronto);
-    urlVideoPronto = URL.createObjectURL(arquivo);
-    $('video-pronto').src = urlVideoPronto;
-    const esp = relatorio.especificacoes;
-    $('resumo-pronto').textContent =
-      `${relatorio.pacote.manchete} · ${esp.duracaoSegundos.toFixed(2).replace('.', ',')} s · ` +
-      `${esp.video.largura} × ${esp.video.altura} · ${esp.video.quadros.toLocaleString('pt-BR')} quadros · ` +
-      `${esp.video.taxaMbps.toFixed(2).replace('.', ',')} Mbps · AAC dual-mono ` +
-      `${esp.audio.taxaKbps.toFixed(1).replace('.', ',')} kbps · ` +
-      `${(arquivo.size / 1048576).toFixed(1).replace('.', ',')} MB · renderizado em ` +
-      `${formatarTempo(relatorio.renderizacao.tempoMs)} ` +
-      `(${String(relatorio.renderizacao.quadrosPorSegundo).replace('.', ',')} quadros/s).`;
-    $('conferencias-pronto').innerHTML = relatorio.conferencias.map((x) =>
-      `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓' : '✗'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
-    $('cartao-pronto').hidden = false;
-    statusRender('Renderização concluída e arquivo conferido. Salve o vídeo em Fotos abaixo.');
-    $('cartao-pronto').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    return resultadoRender;
-  } catch (erro) {
-    if (erro instanceof ErroCancelamento || (erro && erro.cancelado)) {
-      statusRender('Renderização cancelada. O arquivo parcial foi apagado; o pacote segue pronto para renderizar de novo.');
-    } else if (erro instanceof ErroPacote) {
-      statusRender('A renderização parou na conferência: ' +
-        erro.defeitos.map((d) => `${d.item} — medido ${JSON.stringify(d.medido)}, vigente ${JSON.stringify(d.vigente)}. Rota: ${d.rota}.`).join(' '));
-    } else {
-      statusRender('Não foi possível renderizar: ' + (erro.message || erro) +
-        ' Você pode tentar de novo ou renderizar no servidor pela rota vigente.');
-    }
-    return null;
-  } finally {
-    if (travaTela) travaTela.release().catch(() => {});
-    sinalRender = null;
-    $('btn-renderizar').disabled = false;
-    $('btn-cancelar-render').hidden = true;
-  }
-}
-async function salvarEmFotos() {
-  if (!resultadoRender) return;
-  const { arquivo, nomeArquivo } = resultadoRender;
-  const paraCompartilhar = new File([arquivo], nomeArquivo, { type: 'video/mp4' });
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [paraCompartilhar] })) {
-      await navigator.share({ files: [paraCompartilhar], title: resultadoRender.relatorio.pacote.manchete });
-      return;
-    }
-    throw new Error('sem compartilhamento de arquivo');
-  } catch (erro) {
-    if (erro && erro.name === 'AbortError') return;
-    const url = URL.createObjectURL(arquivo);
-    const a = document.createElement('a');
-    a.href = url; a.download = nomeArquivo; a.click();
-    URL.revokeObjectURL(url);
-  }
-}
-async function compartilharRelatorioRender() {
-  if (!resultadoRender) return;
-  const arquivo = new File([JSON.stringify(resultadoRender.relatorio, null, 2)],
-    'relatorio-renderizacao.json', { type: 'application/json' });
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
-      await navigator.share({ files: [arquivo], title: 'Relatório da renderização' });
-      return;
-    }
-    throw new Error('sem compartilhamento de arquivo');
-  } catch (erro) {
-    if (erro && erro.name === 'AbortError') return;
-    const url = URL.createObjectURL(arquivo);
-    const a = document.createElement('a');
-    a.href = url; a.download = arquivo.name; a.click();
-    URL.revokeObjectURL(url);
-  }
-}
-$('btn-renderizar').addEventListener('click', () => renderizar());
-$('btn-cancelar-render').addEventListener('click', () => {
-  if (sinalRender && confirm('Cancelar a renderização? O arquivo parcial será apagado.')) {
-    sinalRender.cancelado = true;
-    statusRender('Cancelando…');
-  }
-});
-$('btn-salvar-fotos').addEventListener('click', salvarEmFotos);
-$('btn-relatorio-render').addEventListener('click', compartilharRelatorioRender);
-
 // Superfície de conferência automatizada do núcleo, sem efeito na
 // interface do editor.
 window.__renderizador = {
   versao: VERSAO,
   carregarPacote,
   desenharQuadro: (quadro) => enfileirarDesenho(quadro),
-  renderizar,
-  resultadoRender: () => resultadoRender && resultadoRender.relatorio,
   estado: () => ({ pacote: relatorioPrevia.pacote,
     conferencias: relatorioPrevia.conferencias,
     quadrosDesenhados: relatorioPrevia.quadrosDesenhados }),
