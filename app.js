@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.6';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.7';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -654,19 +654,83 @@ async function compartilharRelatorioPrevia() {
     URL.revokeObjectURL(url);
   }
 }
-$('arquivo-pacote').addEventListener('change', (evento) => {
-  const arquivo = evento.target.files[0];
-  evento.target.value = '';
-  if (!arquivo) return;
-  if (!/\.zip$/i.test(arquivo.name)) {
-    statusPacote(`Arquivo inválido: “${arquivo.name}” não é o pacote ZIP da pauta. Toque em Escolher arquivo ZIP e selecione o arquivo .zip recebido.`);
+// Mecanismo de entrada do pacote. O seletor nativo do iOS é acionado
+// por toque direto, em formas independentes: o rótulo ligado ao campo
+// visível, o próprio campo e botões que criam um campo novo a cada
+// toque, um abrindo o Arquivos restrito a ZIP e outro sem restrição.
+// Campo novo a cada toque evita o estado preso de um campo reutilizado
+// depois de uma folha que abriu branca ou foi cancelada. Todas as
+// formas caem na mesma conferência, com leitura local do ZIP.
+let seletorAberto = false;
+let carregandoPacote = false;
+function tratarEscolha(arquivos) {
+  seletorAberto = false;
+  const lista = arquivos ? [...arquivos] : [];
+  if (!lista.length) {
+    statusPacote('Nenhum arquivo escolhido. O estado segue como estava: toque em Escolher o pacote ZIP e selecione o pacote em Recentes ou Downloads.');
     return;
   }
-  carregarPacote(arquivo);
+  const arquivo = lista.find((a) => /\.zip$/i.test(a.name)) || lista[0];
+  if (!/\.zip$/i.test(arquivo.name)) {
+    statusPacote(`Arquivo inválido: “${arquivo.name}” não é o pacote ZIP da pauta. Nada foi alterado: escolha o arquivo .zip recebido.`);
+    return;
+  }
+  if (carregandoPacote) return;
+  carregandoPacote = true;
+  Promise.resolve(carregarPacote(arquivo))
+    .finally(() => { carregandoPacote = false; });
+}
+function vigiarRetornoDoSeletor() {
+  // Se a folha fechar sem escolha e sem cancelamento declarado — o
+  // caso da folha branca no aplicativo instalado — a tela avisa e
+  // aponta a outra forma de escolher, sem travar nem perder estado.
+  const aoVoltar = () => {
+    setTimeout(() => {
+      if (!seletorAberto) return;
+      seletorAberto = false;
+      statusPacote('A folha de arquivos fechou sem escolha. Use a outra forma de escolher logo acima: Abrir pelo Arquivos, só ZIP, ou Escolher qualquer arquivo. Nada se perdeu.');
+    }, 700);
+  };
+  window.addEventListener('focus', aoVoltar, { once: true });
+  const aoMudarVisibilidade = () => {
+    if (document.visibilityState === 'visible') {
+      document.removeEventListener('visibilitychange', aoMudarVisibilidade);
+      aoVoltar();
+    }
+  };
+  document.addEventListener('visibilitychange', aoMudarVisibilidade);
+}
+function abrirSeletorNovo({ accept = null, multiple = false } = {}) {
+  const campo = document.createElement('input');
+  campo.type = 'file';
+  if (accept) campo.accept = accept;
+  if (multiple) campo.multiple = true;
+  campo.className = 'seletor-temporario';
+  campo.setAttribute('aria-label', 'Escolher arquivo ZIP do pacote');
+  const limpar = () => setTimeout(() => campo.remove(), 0);
+  campo.addEventListener('change', () => { tratarEscolha(campo.files); limpar(); });
+  campo.addEventListener('cancel', () => { tratarEscolha(null); limpar(); });
+  document.body.appendChild(campo);
+  seletorAberto = true;
+  vigiarRetornoDoSeletor();
+  // Acionamento síncrono dentro do toque: é a interação direta do
+  // editor que autoriza o iOS a apresentar o seletor nativo.
+  campo.click();
+}
+$('arquivo-pacote').addEventListener('click', () => {
+  seletorAberto = true;
+  vigiarRetornoDoSeletor();
 });
-$('arquivo-pacote').addEventListener('cancel', () => {
-  statusPacote('Nenhum arquivo escolhido. Toque em Escolher arquivo ZIP e selecione o pacote em Recentes ou Downloads.');
+$('arquivo-pacote').addEventListener('change', (evento) => {
+  const arquivos = evento.target.files;
+  evento.target.value = '';
+  tratarEscolha(arquivos);
 });
+$('arquivo-pacote').addEventListener('cancel', () => tratarEscolha(null));
+$('btn-escolher-documentos').addEventListener('click', () =>
+  abrirSeletorNovo({ accept: '.zip,application/zip', multiple: true }));
+$('btn-escolher-livre').addEventListener('click', () =>
+  abrirSeletorNovo({ multiple: false }));
 // Rotas alternativas de entrada do pacote, para quando a folha de
 // arquivos do iOS abre branca no aplicativo instalado: colar o ZIP
 // copiado no Arquivos e arrastar o arquivo para a tela. As duas caem
