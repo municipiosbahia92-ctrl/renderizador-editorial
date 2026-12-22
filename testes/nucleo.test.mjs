@@ -554,7 +554,7 @@ test('montador coalesce amostras em blocos de escrita com contrafluxo', async ()
   assert.ok(montagem.bytesPendentesMaximo > 0);
 });
 
-test('fonte de vídeo antecipa quadros, lê em janela e salta pelo custo', async () => {
+test('fonte de vídeo lê em janela e salta pelo custo', async () => {
   const total = 300;
   const amostras = Array.from({ length: total }, (_, i) => ({
     indiceDecodificacao: i, quadro: i, deslocamento: i * 100,
@@ -617,10 +617,9 @@ test('fonte de vídeo antecipa quadros, lê em janela e salta pelo custo', async
 test('fim de segmento com quadros B reordenados entrega os quadros finais', async () => {
   // Ordem de decodificação real de um segmento de 68 quadros: o
   // último quadro de apresentação (67) é decodificado antes dos
-  // quadros 65 e 66. O teto de alimentação da antecipação nunca
-  // pode ficar abaixo da amostra do quadro pedido, senão os
-  // quadros finais nunca são alimentados e a decodificação vence
-  // o prazo sem entregar.
+  // quadros 65 e 66. A alimentação serial vai até a última amostra
+  // e o flush entrega os quadros finais reordenados, sem vencer o
+  // prazo sem entregar.
   const ordemDecodificacao = [0, 4, 2, 1, 3, 8, 6, 5, 7, 12, 10, 9, 11,
     16, 14, 13, 15, 20, 18, 17, 19, 24, 22, 21, 23, 28, 26, 25, 27,
     32, 30, 29, 31, 36, 34, 33, 35, 40, 38, 37, 39, 44, 42, 41, 43,
@@ -667,5 +666,96 @@ test('fim de segmento com quadros B reordenados entrega os quadros finais', asyn
   } finally {
     globalThis.VideoDecoder = decodificadorAnterior;
     globalThis.EncodedVideoChunk = trechoAnterior;
+  }
+});
+
+test('fila do codificador drena sem depender do evento de saída', async () => {
+  // Aparelho que declara o evento de saída da fila mas não o
+  // dispara: a espera pela fila não pode ficar presa ao prazo de
+  // reserva de centenas de milissegundos a cada poucos quadros,
+  // senão a renderização anda quantizada e perde a velocidade.
+  class VideoEncoderSimulado {
+    static async isConfigSupported(config) { return { supported: true, config }; }
+    constructor({ output }) {
+      this.output = output; this.encodeQueueSize = 0; this.ondequeue = null;
+    }
+    configure(config) { this.config = config; }
+    encode(quadro, { keyFrame }) {
+      this.encodeQueueSize++;
+      const bytes = Math.round(this.config.bitrate * 0.37 / 30 / 8);
+      setTimeout(() => {
+        this.encodeQueueSize--;
+        const dados = new Uint8Array(bytes);
+        this.output({ byteLength: bytes, timestamp: quadro.timestamp,
+          type: keyFrame ? 'key' : 'delta',
+          copyTo: (destino) => destino.set(dados) },
+        { decoderConfig: { description: new Uint8Array(
+          [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
+      }, 5);
+    }
+    async flush() {
+      while (this.encodeQueueSize > 0) {
+        await new Promise((r) => setTimeout(r, 2));
+      }
+    }
+    close() {}
+  }
+  class AudioEncoderSimulado {
+    static async isConfigSupported(config) { return { supported: true, config }; }
+    constructor({ output }) {
+      this.output = output; this.encodeQueueSize = 0; this.amostras = 0;
+      this.ondequeue = null;
+    }
+    configure(config) { this.config = config; }
+    encode(dados) { this.amostras += dados.numberOfFrames; }
+    async flush() {
+      const bytes = Math.round(this.amostras / 48000 * 16000);
+      const dados = new Uint8Array(bytes);
+      this.output({ byteLength: bytes, timestamp: 0,
+        duration: this.amostras / 48000 * 1000000,
+        copyTo: (destino) => destino.set(dados) },
+      { decoderConfig: { description: new Uint8Array([0x11, 0x90]) } });
+    }
+    close() {}
+  }
+  const anteriores = {};
+  for (const nome of ['VideoEncoder', 'AudioEncoder', 'AudioData',
+    'VideoFrame', 'OffscreenCanvas']) anteriores[nome] = globalThis[nome];
+  globalThis.VideoEncoder = VideoEncoderSimulado;
+  globalThis.AudioEncoder = AudioEncoderSimulado;
+  globalThis.AudioData = class { constructor(opcoes) { Object.assign(this, opcoes); } close() {} };
+  globalThis.VideoFrame = class { constructor(_canvas, opcoes) { Object.assign(this, opcoes); } close() {} };
+  globalThis.OffscreenCanvas = class {
+    constructor(largura, altura) { this.width = largura; this.height = altura; }
+    getContext() { return {}; }
+  };
+  try {
+    const totalQuadros = 120;
+    const amostras = totalQuadros * 1600;
+    const wav = new Uint8Array(44 + amostras * 4);
+    const vista = new DataView(wav.buffer);
+    const texto = (pos, valor) => wav.set(new TextEncoder().encode(valor), pos);
+    texto(0, 'RIFF'); texto(8, 'WAVE'); texto(12, 'fmt '); texto(36, 'data');
+    vista.setUint32(16, 16, true); vista.setUint16(20, 1, true);
+    vista.setUint16(22, 2, true); vista.setUint32(24, 48000, true);
+    vista.setUint16(34, 16, true); vista.setUint32(40, amostras * 4, true);
+    const pacote = {
+      manifesto: { pacote_id: 'teste-fila', hash_pacote: 'a'.repeat(64),
+        producao: { portal: 'municipios-bahia', manchete: 'Teste',
+          slug: 'teste-fila-codificador', hash_montagem: 'b'.repeat(64) } },
+      linha: { duracao_quadros: totalQuadros, audio: { arquivo: 'audio/audio-master.wav' } },
+      arquivo: async () => new Blob([wav]),
+    };
+    const inicio = Date.now();
+    const resultado = await renderizarPacote(pacote,
+      { desenhar: async () => {} });
+    const decorrido = Date.now() - inicio;
+    assert.equal(resultado.relatorio.conferenciaAprovada, true);
+    assert.ok(decorrido < 2000, `decorrido=${decorrido} ms`);
+  } finally {
+    for (const [nome, valor] of Object.entries(anteriores)) {
+      if (valor === undefined) delete globalThis[nome];
+      else globalThis[nome] = valor;
+    }
   }
 });

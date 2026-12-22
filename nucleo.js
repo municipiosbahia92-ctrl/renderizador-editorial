@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.6.5';
+export const VERSAO_APLICATIVO = '0.6.6';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -1313,12 +1313,6 @@ export class FonteVideo {
     // contíguas no mdat, então uma leitura de até 1 MB serve dezenas
     // de amostras, em vez de uma leitura por amostra no armazenamento.
     this.janela = null;
-    this.avisosSaida = [];
-    // Quadros decodificados à frente do pedido: o decodificador
-    // trabalha enquanto o desenho e a codificação acontecem, com
-    // teto pequeno para a memória — vinheta em 1080 × 1920 guarda
-    // menos quadros que o segmento em 720 × 934.
-    this.antecipacao = info.largura * info.altura > 720 * 934 ? 4 : 8;
   }
   configuracao() {
     return this.configuracaoEscolhida || { codec: this.info.codec,
@@ -1345,17 +1339,6 @@ export class FonteVideo {
       `${this.info.codec} ${this.info.largura} × ${this.info.altura}`,
       'configuração H.264 aceita pelo aparelho', ROTA_SERVIDOR)]);
   }
-  _avisarSaida() {
-    const avisos = this.avisosSaida;
-    this.avisosSaida = [];
-    for (const resolver of avisos) resolver();
-  }
-  _esperarSaida() {
-    return new Promise((resolver) => {
-      const limite = setTimeout(resolver, 250);
-      this.avisosSaida.push(() => { clearTimeout(limite); resolver(); });
-    });
-  }
   _abrir() {
     this.fecharDecodificador();
     if (this.quadroGuardado) this.quadroGuardado.close();
@@ -1367,9 +1350,8 @@ export class FonteVideo {
         const indice = Math.round(quadro.timestamp * QUADROS_POR_SEGUNDO / 1000000);
         if (this.saidas.has(indice)) this.saidas.get(indice).close();
         this.saidas.set(indice, quadro);
-        this._avisarSaida();
       },
-      error: (erro) => { this.erro = erro; this._avisarSaida(); },
+      error: (erro) => { this.erro = erro; },
     });
     this.decodificador.configure(this.configuracao());
   }
@@ -1380,7 +1362,6 @@ export class FonteVideo {
     }
     for (const quadro of this.saidas.values()) quadro.close();
     this.saidas.clear();
-    this._avisarSaida();
   }
   fechar() {
     this.fecharDecodificador();
@@ -1437,36 +1418,25 @@ export class FonteVideo {
     }
     this.ultimoPedido = indice;
     const limite = Date.now() + 30000;
-    // Alimenta até a antecipação declarada além do pedido, para o
-    // próximo quadro já estar decodificado quando o desenho pedir.
-    const tetoAlimentacao = Math.min(this.info.totalQuadros - 1,
-      indice + this.antecipacao);
-    // O teto de alimentação é um índice de decodificação, e a ordem
-    // de decodificação não acompanha a de apresentação no fim do
-    // segmento: com quadros B reordenados, o último quadro de
-    // apresentação pode ser decodificado antes dos quadros pedidos
-    // logo antes dele. O teto nunca fica abaixo da amostra do
-    // próprio quadro pedido, e alcançando o fim do segmento a
-    // alimentação vai até a última amostra, para o flush que
-    // entrega os quadros finais reordenados ser alcançado.
-    const indiceTeto = Math.max(
-      this.indiceDecodificacaoPorQuadro.get(tetoAlimentacao) ?? -1,
-      alvoDecodificacao ?? -1,
-      tetoAlimentacao >= this.info.totalQuadros - 1
-        ? this.info.amostras.length - 1 : -1);
+    // Alimentação serial, uma amostra por vez, cedendo a vez para a
+    // saída do decodificador chegar: é o ritmo que o aparelho
+    // sustenta em velocidade plena. Alimentar em rajada à frente do
+    // pedido e esperar a saída com prazo longo quantizava a
+    // renderização em esperas de centenas de milissegundos e
+    // segurava quadros decodificados parados na memória. No fim do
+    // segmento, todas as amostras são alimentadas e o flush entrega
+    // os quadros finais reordenados pelos quadros B.
     while (!this.saidas.has(indice)) {
       if (this.erro) throw this.erro;
       if (Date.now() > limite) {
         throw new ErroPacote([defeito('decodificação do segmento', `quadro ${indice} não entregue em 30 s`,
           'quadro decodificado pelo aparelho', ROTA_SERVIDOR)]);
       }
-      let alimentou = false;
-      while (this.proximaAmostra < this.info.amostras.length &&
-          (indiceTeto == null || this.proximaAmostra <= indiceTeto) &&
-          this.decodificador.decodeQueueSize <= 8 &&
-          (alvoDecodificacao == null ||
-            this.proximaAmostra <= alvoDecodificacao ||
-            this.saidas.size <= this.antecipacao + 4)) {
+      if (this.proximaAmostra < this.info.amostras.length) {
+        if (this.decodificador.decodeQueueSize > 8) {
+          await esperarMs(2);
+          continue;
+        }
         const amostra = this.info.amostras[this.proximaAmostra++];
         const dados = await this._dadosAmostra(amostra);
         this.decodificador.decode(new EncodedVideoChunk({
@@ -1475,14 +1445,8 @@ export class FonteVideo {
           duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
           data: dados,
         }));
-        alimentou = true;
-        if (this.saidas.has(indice)) break;
-      }
-      for (const [saidaIndice, quadroSaida] of this.saidas) {
-        if (saidaIndice < indice) { quadroSaida.close(); this.saidas.delete(saidaIndice); }
-      }
-      if (this.saidas.has(indice)) break;
-      if (this.proximaAmostra >= this.info.amostras.length) {
+        await esperarMs(0);
+      } else {
         // Flush com prazo: decodificador que não entrega nem no
         // flush vira defeito nomeado, nunca espera sem fim.
         await Promise.race([this.decodificador.flush(),
@@ -1498,10 +1462,9 @@ export class FonteVideo {
           throw new ErroPacote([defeito('decodificação do segmento', `quadro ${indice} ausente na saída`,
             'quadro decodificado pelo aparelho', ROTA_SERVIDOR)]);
         }
-        break;
       }
-      if (!alimentou || this.decodificador.decodeQueueSize > 8) {
-        await this._esperarSaida();
+      for (const [saidaIndice, quadroSaida] of this.saidas) {
+        if (saidaIndice < indice) { quadroSaida.close(); this.saidas.delete(saidaIndice); }
       }
     }
     const quadro = this.saidas.get(indice);
@@ -1533,7 +1496,6 @@ export class Renderizador {
       .sort((a, b) => a.ordem - b.ordem);
     this.gradientes = new Map();
     this.suportesConferidos = new Map();
-    this.assinaturaAtiva = null;
   }
   async _conferirSuporte(fonte) {
     // Segmentos da mesma peça dividem codec e dimensões: a sondagem
@@ -1597,38 +1559,6 @@ export class Renderizador {
       if (bitmap && bitmap.close) bitmap.close();
     }
     this.imagens.clear();
-    this.assinaturaAtiva = null;
-  }
-  // Libera decodificadores, quadros guardados e fotografias fora da
-  // janela ativa: numa peça de dezenas de segmentos, manter tudo
-  // aberto até o fim acumula sessões de decodificação e quadros em
-  // memória. A fonte liberada reabre no quadro-chave se o desenho
-  // voltar a ela, como na prévia declarada.
-  _liberarInativas(camadas) {
-    const videosAtivos = new Set();
-    const fotosAtivas = new Set();
-    for (const camada of camadas) {
-      if (camada.tipo === 'segmento-video' || camada.tipo === 'vinheta') {
-        videosAtivos.add(camada.arquivo);
-      } else if (camada.tipo === 'fotografia') {
-        fotosAtivas.add(camada.arquivo);
-      }
-    }
-    const assinatura = [...videosAtivos, '|', ...fotosAtivas].join(',');
-    if (assinatura === this.assinaturaAtiva) return;
-    this.assinaturaAtiva = assinatura;
-    for (const [arquivo, fonte] of this.fontes) {
-      if (!videosAtivos.has(arquivo) && fonte.decodificador) fonte.fechar();
-    }
-    const arquivosFoto = new Set(this.pacote.linha.camadas
-      .filter((c) => c.tipo === 'fotografia').map((c) => c.arquivo));
-    for (const arquivo of arquivosFoto) {
-      if (!fotosAtivas.has(arquivo) && this.imagens.has(arquivo)) {
-        const bitmap = this.imagens.get(arquivo);
-        if (bitmap && bitmap.close) bitmap.close();
-        this.imagens.delete(arquivo);
-      }
-    }
   }
   async desenhar(ctx, quadro) {
     const { linha } = this.pacote;
@@ -1637,7 +1567,6 @@ export class Renderizador {
     }
     const camadas = this.camadasOrdenadas
       .filter((c) => quadro >= c.inicio_quadro && quadro < c.fim_quadro);
-    this._liberarInativas(camadas);
     ctx.save();
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -2368,9 +2297,12 @@ export class MontadorMp4 {
 }
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
-// Espera a fila do codificador drenar pelo evento de saída da fila
-// quando o aparelho o oferece, sem sondagem por temporizador; a
-// sondagem curta fica como rota para quem não declara o evento.
+// Espera a fila do codificador drenar com sondagem curta: é o
+// ritmo comprovado neste aparelho. Esperar o evento de saída da
+// fila com prazo de reserva longo quantizava a renderização —
+// quando o evento não chega, cada espera só termina no prazo, e a
+// peça inteira anda em passos de centenas de milissegundos. Fila
+// parada além do limite vira defeito nomeado, sem espera sem fim.
 async function aguardarFila(codificador, limite, sinal) {
   let tamanhoAnterior = codificador.encodeQueueSize;
   let ultimoAvanco = Date.now();
@@ -2384,18 +2316,7 @@ async function aguardarFila(codificador, limite, sinal) {
         `fila parada em ${codificador.encodeQueueSize} por 20 s`,
         'fila do codificador drenando', ROTA_SERVIDOR)]);
     }
-    if ('ondequeue' in codificador) {
-      await new Promise((resolver) => {
-        const limiteTempo = setTimeout(resolver, 250);
-        codificador.ondequeue = () => {
-          clearTimeout(limiteTempo);
-          codificador.ondequeue = null;
-          resolver();
-        };
-      });
-    } else {
-      await esperar(2);
-    }
+    await esperar(2);
   }
 }
 
@@ -2675,9 +2596,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     ? new OffscreenCanvas(LARGURA, ALTURA)
     : document.createElement('canvas');
   canvas.width = LARGURA; canvas.height = ALTURA;
-  // Composição opaca em todos os quadros: o contexto sem alfa evita
-  // trabalho de transparência no desenho e na cópia para o codificador.
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const ctx = canvas.getContext('2d');
 
   const audioArquivo = await pacote.arquivo(pacote.linha.audio.arquivo);
   const cabecalhoAudio = analisarCabecalhoWav(

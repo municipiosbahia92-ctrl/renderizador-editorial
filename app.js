@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip } from './nucleo.js?v=0.6.5';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip } from './nucleo.js?v=0.6.6';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1042,8 +1042,9 @@ async function renderizar(opcoes = {}) {
         // renderização: copiar o quadro inteiro 1080 × 1920 para um
         // canvas escondido só rouba tempo do codificador. A cópia
         // acontece somente com a prévia de fato visível na tela.
+        if (document.body.classList.contains('renderizando')) return;
         const previa = $('previa');
-        if (!previa || previa.offsetParent === null) return;
+        if (!previa) return;
         previa.getContext('2d').drawImage(canvas, 0, 0);
       },
       aoProgresso: (progresso) => {
