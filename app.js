@@ -732,6 +732,10 @@ async function renderizar(opcoes = {}) {
       $('aviso-pronto').textContent = '';
       $('aviso-pronto').hidden = true;
     }
+    $('texto-materia').value = pacoteAtual.textos.materia;
+    $('texto-legenda').value = pacoteAtual.textos.legenda;
+    $('status-copiar-materia').textContent = '';
+    $('status-copiar-legenda').textContent = '';
     $('cartao-pronto').hidden = false;
     $('passo4').focus({ preventScroll: true });
     statusRender(defeitos.length
@@ -808,6 +812,24 @@ $('btn-cancelar-render').addEventListener('click', () => {
     statusRender('Cancelando…');
   }
 });
+async function copiarTexto(idTexto, idStatus, nome) {
+  const campo = $(idTexto);
+  try {
+    await navigator.clipboard.writeText(campo.value);
+  } catch (_) {
+    campo.focus();
+    campo.select();
+    if (!document.execCommand('copy')) {
+      $(idStatus).textContent = `Não foi possível copiar automaticamente. Toque no texto da ${nome}, selecione tudo e copie.`;
+      return;
+    }
+  }
+  $(idStatus).textContent = `${nome[0].toUpperCase() + nome.slice(1)} copiada.`;
+}
+$('btn-copiar-materia').addEventListener('click', () =>
+  copiarTexto('texto-materia', 'status-copiar-materia', 'matéria'));
+$('btn-copiar-legenda').addEventListener('click', () =>
+  copiarTexto('texto-legenda', 'status-copiar-legenda', 'legenda'));
 $('btn-salvar-fotos').addEventListener('click', salvarEmFotos);
 $('btn-relatorio-render').addEventListener('click', compartilharRelatorioRender);
 

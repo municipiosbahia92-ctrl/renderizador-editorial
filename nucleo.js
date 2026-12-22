@@ -6,9 +6,9 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.4.6';
+export const VERSAO_APLICATIVO = '0.4.7';
 export const FORMATO_PACOTE = 'pacote-render-celular';
-export const VERSAO_FORMATO = '1.0';
+export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
 export const LARGURA = 1080;
 export const ALTURA = 1920;
@@ -23,7 +23,10 @@ const TIPOS_CAMADA = ['segmento-video', 'fotografia', 'foto-inferior',
   'degrade', 'camada-grafica', 'marca-dagua', 'vinheta'];
 const TIPOS_COM_ARQUIVO = TIPOS_CAMADA.filter((t) => t !== 'degrade');
 const TIPOS_AREA_SUPERIOR = ['segmento-video', 'fotografia'];
+export const TEXTOS_PACOTE = { materia: 'textos/materia.txt',
+  legenda: 'textos/legenda.txt' };
 const ARQUIVOS_OBRIGATORIOS = ['linha-do-tempo.json', 'LEIA-ME.txt',
+  TEXTOS_PACOTE.materia, TEXTOS_PACOTE.legenda,
   'midia/foto-inferior.jpg', 'graficos/titulo-e-selo.png',
   'graficos/marca-dagua.png', 'graficos/miniatura-abertura.jpg',
   'graficos/miniatura-meio.jpg', 'graficos/miniatura-fecho.jpg',
@@ -378,6 +381,12 @@ export function validarManifesto(manifesto) {
   }
   if (!['vinheta', 'falado'].includes(producao.encerramento)) {
     defeitos.push(defeito('produção.encerramento', producao.encerramento, 'vinheta ou falado'));
+  }
+  const textos = manifesto.textos || {};
+  for (const [campo, vigente] of Object.entries(TEXTOS_PACOTE)) {
+    if (textos[campo] !== vigente) {
+      defeitos.push(defeito(`textos.${campo}`, textos[campo], vigente));
+    }
   }
   const saida = manifesto.saida || {};
   for (const [campo, vigente] of Object.entries(SAIDA)) {
@@ -898,11 +907,20 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
   registrar('integridade', 'Integridade dos arquivos',
     `${entradas.length} arquivos extraídos em fluxo, tamanhos e SHA-256 conferindo com o inventário.`);
 
-  const pacote = { manifesto, linha, relatorio, raiz: raizPacote,
+  const pacote = { manifesto, linha, relatorio, raiz: raizPacote, textos: {},
     async arquivo(caminho) {
       const handle = await handleArquivoArmazenamento(raizPacote, caminho, false);
       return handle.getFile();
     } };
+  for (const [campo, caminho] of Object.entries(TEXTOS_PACOTE)) {
+    const texto = await (await pacote.arquivo(caminho)).text();
+    if (!texto.trim()) {
+      throw new ErroPacote([defeito(`texto da ${campo}`, 'vazio', 'texto preenchido')]);
+    }
+    pacote.textos[campo] = texto;
+  }
+  registrar('textos', 'Matéria e legenda da postagem',
+    'Textos completos no pacote, prontos para copiar ao concluir a renderização.');
   await validarMidiaPacote(pacote, registrar);
   return pacote;
 }

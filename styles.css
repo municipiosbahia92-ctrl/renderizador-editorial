@@ -171,3 +171,11 @@ details summary { min-height: 48px; display: flex; align-items: center; cursor: 
   * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
 }
 @media (max-width: 420px) { .medidas { grid-template-columns: 1fr; } }
+
+.textos-postagem { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 6px; }
+.textos-postagem textarea {
+  box-sizing: border-box; width: 100%; resize: vertical;
+  border: 1px solid var(--line); border-radius: 12px;
+  background: #04101f; color: var(--text); padding: 12px;
+  font: inherit; line-height: 1.55;
+}

@@ -5,7 +5,7 @@ import {
   analisarMoovCompleto, caminhoSeguro, conferirArquivoGerado,
   configuracoesAudioCandidatas, configuracoesVideoCandidatas, hashPacote,
   movimentoCamada, opacidadeCamada, quadrosDeclarados, retanguloCover,
-  sha256Texto, validarLinhaDoTempo, validarManifesto,
+  TEXTOS_PACOTE, sha256Texto, validarLinhaDoTempo, validarManifesto,
 } from '../nucleo.js';
 
 test('SHA-256 incremental confere com o valor conhecido', () => {
@@ -528,4 +528,12 @@ test('taxa fora da faixa na peça inteira ganha passagem de ajuste', async () =>
       else globalThis[nome] = valor;
     }
   }
+});
+
+test('textos da postagem têm caminhos declarados no pacote', () => {
+  assert.deepEqual(TEXTOS_PACOTE, { materia: 'textos/materia.txt',
+    legenda: 'textos/legenda.txt' });
+  const defeitos = validarManifesto({ textos: { materia: TEXTOS_PACOTE.materia } });
+  assert.ok(defeitos.some((d) => d.item === 'textos.legenda' &&
+    d.vigente === 'textos/legenda.txt'));
 });
