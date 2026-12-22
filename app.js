@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.0';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.1';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -493,6 +493,11 @@ function desenharConferencias() {
     `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
   $('detalhes-pacote').textContent = JSON.stringify(relatorioPrevia, null, 2);
   $('detalhes-pacote-caixa').hidden = false;
+  const caixaConferencias = $('conferencias-pacote-caixa');
+  if (caixaConferencias) {
+    caixaConferencias.hidden = relatorioPrevia.conferencias.length === 0;
+    if (relatorioPrevia.conferencias.some((x) => !x.ok)) caixaConferencias.open = true;
+  }
 }
 function registrarConferencia(id, titulo, detalhe) {
   const item = { id, titulo, ok: true, detalhe };
@@ -750,6 +755,8 @@ async function renderizar(opcoes = {}) {
     $('conferencias-pronto').innerHTML = relatorio.conferencias.map((x) =>
       `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
     const defeitos = relatorio.defeitos || resultadoRender.defeitos || [];
+    const caixaPronto = $('conferencias-pronto-caixa');
+    if (caixaPronto) caixaPronto.open = defeitos.length > 0;
     if (defeitos.length) {
       $('aviso-pronto').textContent =
         'A conferência final nomeou defeito: ' +
@@ -983,4 +990,43 @@ if ($('cartao-recuperacao')) $('cartao-recuperacao').hidden = true;
     observador.observe($(id), { attributes: true, attributeFilter: ['hidden'] });
   }
   sincronizar();
+})();
+
+// Menu (somente apresentação): ajuda, configurações, diagnóstico, estado
+// e atualização recolhidos na gaveta; a tela principal fica só com o
+// fluxo diário das quatro etapas, sem tocar no motor.
+(function menu() {
+  const painel = $('menu-painel'), fundo = $('menu-fundo'), abrir = $('btn-menu');
+  if (!painel || !fundo || !abrir) return;
+  function abrirMenu() {
+    painel.hidden = false; fundo.hidden = false;
+    document.body.classList.add('menu-aberto');
+    abrir.setAttribute('aria-expanded', 'true');
+    $('btn-fechar-menu').focus({ preventScroll: true });
+  }
+  function fecharMenu(devolverFoco = true) {
+    if (painel.hidden) return;
+    painel.hidden = true; fundo.hidden = true;
+    document.body.classList.remove('menu-aberto');
+    abrir.setAttribute('aria-expanded', 'false');
+    if (devolverFoco) abrir.focus({ preventScroll: true });
+  }
+  abrir.addEventListener('click', abrirMenu);
+  $('btn-fechar-menu').addEventListener('click', () => fecharMenu());
+  fundo.addEventListener('click', () => fecharMenu());
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') fecharMenu();
+  });
+  for (const atalho of painel.querySelectorAll('[data-menu-alvo]')) {
+    atalho.addEventListener('click', () => {
+      const alvo = $(atalho.dataset.menuAlvo);
+      if (alvo) {
+        alvo.scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
+        alvo.setAttribute('tabindex', '-1');
+        alvo.focus({ preventScroll: true });
+      }
+    });
+  }
+  // "Adicionar pacote" dentro do menu fecha a gaveta e cai no passo 1.
+  $('btn-comecar')?.addEventListener('click', () => fecharMenu(false), true);
 })();

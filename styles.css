@@ -246,3 +246,51 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--inset);border:1p
   html{scroll-behavior:auto}
   *,*::before,*::after{transition:none!important;animation:none!important}
 }
+
+/* ---------- Refino 0.5.1: tela principal só com o fluxo diário ----------
+   Ajuda, configurações, diagnóstico, estado e atualização vivem no
+   menu (três tracinhos); a tela principal mostra as quatro etapas. */
+header{padding:14px 2px 2px}
+.marca{align-items:flex-start}
+.marca>div{flex:1;min-width:0}
+.marca-icone{width:46px;height:46px;border-radius:14px}
+.marca-icone svg{width:26px;height:26px}
+h1{font-size:clamp(1.45rem,6vw,2rem)}
+.versao-cabecalho{margin:4px 0 0;color:var(--faint);font-size:.85rem;font-weight:650}
+.btn-menu{flex:0 0 auto;width:52px;height:52px;min-height:52px;margin:0;padding:0;
+  display:grid;place-items:center;border-radius:16px;background:var(--surface-2);
+  border:1px solid var(--line-strong);color:var(--text)}
+.btn-menu svg{width:26px;height:26px}
+.trilha{margin-top:14px}
+.card{margin:14px 0}
+.previa-caixa>summary,.menu-painel details>summary{min-height:52px}
+#conferencias-pacote-caixa,#conferencias-pronto-caixa{margin-top:14px}
+
+/* Gaveta do menu */
+body.menu-aberto{overflow:hidden}
+.menu-fundo{position:fixed;inset:0;z-index:40;background:rgba(2,7,18,.66);
+  -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.menu-painel{position:fixed;z-index:41;top:0;right:0;bottom:0;width:min(92vw,480px);
+  overflow-y:auto;overscroll-behavior:contain;
+  background:linear-gradient(180deg,#0a1e40,#050f24);
+  border-left:1px solid var(--line-strong);box-shadow:-24px 0 60px rgba(0,0,0,.55);
+  padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right))
+          max(28px,env(safe-area-inset-bottom)) 16px;
+  animation:menu-entra .24s ease}
+@keyframes menu-entra{from{transform:translateX(24px);opacity:.4}to{transform:none;opacity:1}}
+.menu-topo{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.menu-topo h2{margin:0}
+.btn-fechar-menu{flex:0 0 auto;width:52px;height:52px;min-height:52px;margin:0;padding:0;
+  display:grid;place-items:center;border-radius:16px;background:var(--surface-2);
+  border:1px solid var(--line-strong);color:var(--text)}
+.btn-fechar-menu svg{width:24px;height:24px}
+.menu-atalhos{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0 4px}
+.menu-atalhos button{margin:0;min-height:52px;padding:10px 12px;font-size:.98rem;
+  background:var(--surface);border:1px solid var(--line);color:var(--text);border-radius:14px}
+.menu-estado{margin:16px 0 4px;padding:16px;border:1px solid var(--line);
+  border-radius:20px;background:var(--surface)}
+.menu-estado .linha-estado{margin:0}
+.menu-painel .card{margin:14px 0;padding:20px 16px;scroll-margin-top:16px}
+.menu-painel .rodape{padding-bottom:0}
+.menu-estado .pilula{border-radius:16px;align-items:flex-start;line-height:1.45}
+.menu-estado .pilula .ponto{margin-top:7px}
