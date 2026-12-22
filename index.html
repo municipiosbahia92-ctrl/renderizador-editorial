@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#06132B}body{background:#06132B;color:#FFFFFF}</style>
-<link rel="stylesheet" href="styles.css?v=0.5.8">
+<link rel="stylesheet" href="styles.css?v=0.5.9">
 </head>
 <body>
 <a class="pular" href="#passo1">Pular para adicionar o pacote</a>
@@ -21,7 +21,7 @@
       <span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10 9.2v5.6L15 12z" fill="currentColor" stroke="none"/></svg></span>
       <div>
         <h1>Renderizador Editorial</h1>
-        <p class="versao-cabecalho">Versão <span id="versao-app">0.5.8</span></p>
+        <p class="versao-cabecalho">Versão <span id="versao-app">0.5.9</span></p>
       </div>
       <button id="btn-menu" class="btn-menu" type="button" aria-label="Abrir menu: ajuda, configurações e diagnóstico" aria-haspopup="true" aria-expanded="false" aria-controls="menu-painel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
@@ -67,7 +67,14 @@
       <input id="arquivo-pacote" type="file" tabindex="-1" aria-hidden="true">
     </div>
     <p class="dica-arquivo">O pacote costuma estar em <strong>Recentes</strong> ou <strong>Downloads</strong> — toque no arquivo <strong>.zip</strong> da pauta. Se a folha abrir branca ou voltar sem escolha, toque de novo no mesmo botão: ele tenta outra forma de abrir os arquivos, automaticamente, sem perder nada. A leitura do ZIP acontece neste aparelho, sem envio para servidor.</p>
-    <p class="dica-arquivo" id="rota-safari" hidden>Se a folha de arquivos abrir branca neste aplicativo instalado, <a id="link-abrir-safari" href="./index.html" target="_blank" rel="noopener">abra o Renderizador no Safari</a> e escolha o pacote por lá; a renderização é a mesma.</p>
+    <details id="alternativa-importacao" class="alternativa-importacao">
+      <summary>Outra forma de importar o pacote</summary>
+      <p>Se a folha de arquivos não entregar o pacote neste aplicativo, importe pelo link direto do ZIP ou abra no Safari. O processamento continua neste aparelho.</p>
+      <label class="campo-link" for="link-pacote">Link direto do pacote ZIP</label>
+      <input id="link-pacote" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://…/pacote.zip">
+      <button id="btn-importar-link" class="secondary" type="button">Importar pelo link</button>
+      <p class="dica-arquivo" id="rota-safari" hidden>Também dá para <a id="link-abrir-safari" href="./index.html" target="_blank" rel="noopener">abrir o Renderizador no Safari</a> e escolher o pacote por lá; a renderização é a mesma.</p>
+    </details>
     <progress id="progresso-pacote" max="1" value="0" hidden aria-label="Progresso da leitura e conferência do pacote"></progress>
     <p id="status-pacote" role="status" aria-live="polite"></p>
     <details id="conferencias-pacote-caixa" hidden>
@@ -188,7 +195,7 @@
       <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Estado offline: conferindo…</span></span>
       <button id="btn-buscar-atualizacao" class="secondary">Buscar atualização</button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.5.8. Toque em Buscar atualização para conferir se há uma versão nova.</p>  </section>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.5.9. Toque em Buscar atualização para conferir se há uma versão nova.</p>  </section>
   <section class="card" aria-labelledby="titulo-inicio">
     <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/></svg>Fluxo da peça</p>
     <h2 id="titulo-inicio">Como funciona</h2>
@@ -252,7 +259,7 @@
     <p id="espaco-temporarios" role="status" aria-live="polite">Espaço dos temporários: conferindo…</p>
     <button id="btn-limpar-temporarios" class="secondary">Limpar arquivos temporários</button>
     <p id="status-limpeza" role="status" aria-live="polite"></p>
-    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.5.8</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
+    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.5.9</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
   </section>
   <section class="card" id="cartao-sondagem">
     <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg>Diagnóstico</p>
@@ -262,6 +269,13 @@
     <button id="btn-teste" class="secondary" disabled>Teste curto de codificação</button>
     <button id="btn-share-video" class="secondary" disabled>Salvar vídeo de prova em Fotos</button>
     <button id="btn-relatorio" class="secondary" disabled>Compartilhar relatório da sondagem</button>
+    <details id="diagnostico-entrada-caixa">
+      <summary>Diagnóstico da entrada do pacote</summary>
+      <p>Registro técnico das tentativas de abrir a folha de arquivos: forma acionada, abertura, foco, escolha, entrega e etapa da falha. Sem nomes de arquivos e sem conteúdo pessoal.</p>
+      <ul id="diagnostico-entrada" class="resultados"></ul>
+      <button id="btn-diagnostico-entrada" class="secondary" type="button">Compartilhar diagnóstico da entrada</button>
+      <button id="btn-limpar-diagnostico-entrada" class="secondary discreto" type="button">Limpar diagnóstico</button>
+    </details>
     <p id="status" role="status" aria-live="polite">Pronto para começar.</p>
     <ul id="resultados" class="resultados"></ul>
     <details>
@@ -329,6 +343,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.5.8"></script>
+<script type="module" src="app.js?v=0.5.9"></script>
 </body>
 </html>

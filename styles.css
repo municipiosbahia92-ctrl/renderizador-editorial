@@ -355,3 +355,13 @@ body.renderizando *,body.renderizando *::before,body.renderizando *::after{
 .botao-arquivo:focus-visible{outline:3px solid #ffa25e;outline-offset:3px}
 .seletor-temporario{position:fixed;left:0;right:0;bottom:0;height:1px;
   opacity:0;pointer-events:none}
+
+/* ---------- Alternativa de importação e diagnóstico da entrada ---------- */
+.alternativa-importacao{margin:12px 0 4px}
+.alternativa-importacao p{color:var(--muted);line-height:1.55}
+.campo-link{display:block;font-weight:750;margin:10px 0 6px}
+#link-pacote{display:block;width:100%;min-height:52px;padding:12px 14px;
+  border:1px solid var(--line-strong);border-radius:14px;background:var(--surface);
+  color:var(--text);font-family:inherit;font-size:16px}
+#btn-importar-link{margin:10px auto 4px}
+#diagnostico-entrada li{font-size:.9rem;overflow-wrap:anywhere}

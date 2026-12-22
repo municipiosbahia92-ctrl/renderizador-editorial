@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.8';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.9';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -612,6 +612,7 @@ async function carregarPacote(arquivo) {
       botao.addEventListener('click', () => enfileirarDesenho(declarado.quadro, declarado.rotulo));
       caixaQuadros.appendChild(botao);
     }
+    registrarDiagnosticoEntrada('entrega-conferida', { resultado: 'pacote-aprovado' });
     mostrarEtapa(2);
     $('progresso-pacote').value = 1;
     statusPacote('Pacote pronto. Confira a pauta e toque em Começar renderização.');
@@ -621,6 +622,9 @@ async function carregarPacote(arquivo) {
     $('btn-renderizar-topo').focus({ preventScroll: true });
     enfileirarDesenho(0, 'Abertura');
   } catch (erro) {
+    registrarDiagnosticoEntrada('entrega-conferida', {
+      resultado: erro instanceof ErroPacote ? 'pacote-recusado' : 'falha-ao-abrir',
+      excecao: erro && erro.name ? erro.name : 'Error' });
     $('progresso-pacote').hidden = true;
     if (erro instanceof ErroPacote) {
       for (const d of erro.defeitos) {
@@ -670,6 +674,55 @@ async function compartilharRelatorioPrevia() {
 // memorizada neste aparelho e passa a ser a primeira nas próximas
 // vezes. Todas as formas caem na mesma conferência, com leitura local
 // do ZIP, sem envio para servidor.
+
+// Diagnóstico da entrada do pacote: registro técnico das tentativas
+// de abrir a folha de arquivos, para isolar a origem da falha no
+// iPhone instalado. Guarda somente mecanismo acionado, abertura,
+// foco, escolha, entrega, exceções e etapa da falha — sem nomes de
+// arquivos, sem endereços e sem conteúdo pessoal. Fica neste aparelho
+// e sai somente quando o editor compartilha o diagnóstico.
+const CHAVE_DIAGNOSTICO_ENTRADA = 'renderizador-diagnostico-entrada';
+function modoInstalado() {
+  return window.matchMedia('(display-mode: standalone)').matches ||
+    navigator.standalone === true;
+}
+function lerDiagnosticoEntrada() {
+  try {
+    const lista = JSON.parse(localStorage.getItem(CHAVE_DIAGNOSTICO_ENTRADA) || '[]');
+    return Array.isArray(lista) ? lista : [];
+  } catch { return []; }
+}
+function registrarDiagnosticoEntrada(evento, dados = {}) {
+  const registro = { em: new Date().toISOString(), versao: VERSAO,
+    instalado: modoInstalado(), evento, ...dados };
+  try {
+    const lista = lerDiagnosticoEntrada();
+    lista.push(registro);
+    localStorage.setItem(CHAVE_DIAGNOSTICO_ENTRADA,
+      JSON.stringify(lista.slice(-60)));
+  } catch { /* diagnóstico nunca interrompe a entrada */ }
+  desenharDiagnosticoEntrada();
+  return registro;
+}
+function desenharDiagnosticoEntrada() {
+  const caixa = $('diagnostico-entrada');
+  if (!caixa) return;
+  const lista = lerDiagnosticoEntrada().slice(-12).reverse();
+  caixa.innerHTML = lista.length ? lista.map((r) => {
+    const detalhes = Object.entries(r)
+      .filter(([k]) => !['em', 'versao', 'instalado', 'evento'].includes(k))
+      .map(([k, v]) => `${k}: ${v}`).join(' · ');
+    return `<li><b>${escaparHtml(r.evento)}</b>${r.instalado ? 'aplicativo instalado' : 'navegador'}` +
+      `${detalhes ? ' · ' + escaparHtml(detalhes) : ''}<br>${escaparHtml(r.em)}</li>`;
+  }).join('') : '<li>Nenhuma tentativa registrada ainda neste aparelho.</li>';
+}
+function faixaTamanho(bytes) {
+  if (!Number.isFinite(bytes)) return 'desconhecida';
+  if (bytes < 1024 * 1024) return 'menos-de-1-mb';
+  if (bytes < 10 * 1024 * 1024) return '1-a-10-mb';
+  if (bytes < 100 * 1024 * 1024) return '10-a-100-mb';
+  return 'mais-de-100-mb';
+}
 const FORMAS_ENTRADA = [
   { id: 'arquivos-zip', abrir: (tentativa) =>
       abrirSeletorNovo(tentativa, { accept: '.zip,application/zip', multiple: true }) },
@@ -694,6 +747,7 @@ let indiceFormaEntrada = (() => {
 })();
 let tentativaEntrada = null;
 let carregandoPacote = false;
+let falhasSeguidasEntrada = 0;
 function avancarFormaEntrada() {
   indiceFormaEntrada = (indiceFormaEntrada + 1) % FORMAS_ENTRADA.length;
 }
@@ -711,6 +765,11 @@ function tratarEscolha(arquivos, tentativa) {
     if (tentativaEntrada === tentativa) tentativaEntrada = null;
   }
   const lista = arquivos ? [...arquivos] : [];
+  registrarDiagnosticoEntrada(lista.length ? 'change' : 'cancel-ou-vazio', {
+    forma: tentativa ? tentativa.forma.id : 'colar-ou-arrastar',
+    quantidade: lista.length,
+    zip: lista.some((a) => /\.zip$/i.test(a.name)) ? 'sim' : 'nao',
+    faixaTamanho: lista.length ? faixaTamanho(lista[0].size) : 'sem-arquivo' });
   if (!lista.length) {
     if (tentativa) memorizarFormaEntrada(tentativa.forma);
     statusPacote('Nenhum arquivo escolhido. Nada se perdeu: toque de novo em Escolher o pacote ZIP e selecione o pacote em Recentes ou Downloads.');
@@ -723,6 +782,10 @@ function tratarEscolha(arquivos, tentativa) {
     return;
   }
   if (tentativa) memorizarFormaEntrada(tentativa.forma);
+  registrarDiagnosticoEntrada('entrega', {
+    forma: tentativa ? tentativa.forma.id : 'colar-ou-arrastar',
+    faixaTamanho: faixaTamanho(arquivo.size) });
+  falhasSeguidasEntrada = 0;
   if (carregandoPacote) return;
   carregandoPacote = true;
   Promise.resolve(carregarPacote(arquivo))
@@ -740,7 +803,21 @@ function vigiarRetornoDoSeletor(tentativa) {
       tentativa.resolvida = true;
       if (tentativaEntrada === tentativa) tentativaEntrada = null;
       avancarFormaEntrada();
-      statusPacote('A folha de arquivos fechou sem escolha. Nada se perdeu: toque de novo em Escolher o pacote ZIP — o botão tenta outra forma de abrir os arquivos, automaticamente.');
+      falhasSeguidasEntrada += 1;
+      registrarDiagnosticoEntrada('retorno-sem-escolha', {
+        forma: tentativa.forma.id,
+        etapaProvavel: tentativa.aberturaRegistrada
+          ? 'folha-abriu-sem-entrega' : 'acionamento-sem-abertura-registrada',
+        falhasSeguidas: falhasSeguidasEntrada });
+      if (falhasSeguidasEntrada >= FORMAS_ENTRADA.length) {
+        const alternativa = $('alternativa-importacao');
+        if (alternativa) alternativa.open = true;
+        const rota = $('rota-safari');
+        if (rota && modoInstalado()) rota.hidden = false;
+        statusPacote('A folha de arquivos voltou sem escolha em todas as formas de abertura. Nada se perdeu: use Outra forma de importar o pacote, logo abaixo — pelo link direto do ZIP ou abrindo no Safari. O diagnóstico da entrada, no menu, guarda o registro técnico desta falha.');
+      } else {
+        statusPacote('A folha de arquivos fechou sem escolha. Nada se perdeu: toque de novo em Escolher o pacote ZIP — o botão tenta outra forma de abrir os arquivos, automaticamente.');
+      }
     }, 700);
   };
   window.addEventListener('focus', aoVoltar, { once: true });
@@ -766,7 +843,14 @@ function abrirSeletorNovo(tentativa, { accept = null, multiple = false } = {}) {
   campo.addEventListener('cancel', () => { tratarEscolha(null, tentativa); limpar(); });
   document.body.appendChild(campo);
   tentativa.campo = campo;
-  campo.click();
+  registrarDiagnosticoEntrada('acionamento', { forma: tentativa.forma.id,
+    accept: accept || 'sem-filtro', multiple: multiple ? 'sim' : 'nao',
+    campo: 'novo-a-cada-toque' });
+  try { campo.click(); } catch (erro) {
+    registrarDiagnosticoEntrada('excecao', { forma: tentativa.forma.id,
+      etapa: 'acionamento', excecao: erro && erro.name ? erro.name : 'Error' });
+    throw erro;
+  }
 }
 $('arquivo-pacote').addEventListener('change', (evento) => {
   const arquivos = evento.target.files;
@@ -784,12 +868,37 @@ $('btn-escolher-pacote').addEventListener('click', () => {
     avancarFormaEntrada();
   }
   const forma = FORMAS_ENTRADA[indiceFormaEntrada];
-  const tentativa = { forma, resolvida: false, campo: null };
+  const tentativa = { forma, resolvida: false, campo: null, aberturaRegistrada: false };
   tentativaEntrada = tentativa;
+  registrarDiagnosticoEntrada('toque', { forma: forma.id });
+  const registrarAbertura = (sinal) => {
+    if (tentativa.resolvida || tentativa.aberturaRegistrada) return;
+    tentativa.aberturaRegistrada = true;
+    registrarDiagnosticoEntrada('abertura-registrada', { forma: forma.id, sinal });
+  };
+  window.addEventListener('blur', () => registrarAbertura('blur'), { once: true });
+  const aoOcultar = () => {
+    if (document.visibilityState === 'hidden') {
+      document.removeEventListener('visibilitychange', aoOcultar);
+      registrarAbertura('visibilidade-oculta');
+    }
+  };
+  document.addEventListener('visibilitychange', aoOcultar);
   vigiarRetornoDoSeletor(tentativa);
   // Acionamento síncrono dentro do toque: é a interação direta do
   // editor que autoriza o iOS a apresentar o seletor nativo.
-  forma.abrir(tentativa);
+  try {
+    forma.abrir(tentativa);
+    if (forma.id === 'campo-persistente') {
+      registrarDiagnosticoEntrada('acionamento', { forma: forma.id,
+        accept: 'sem-filtro', multiple: 'nao', campo: 'persistente' });
+    }
+  } catch (erro) {
+    tentativa.resolvida = true;
+    if (tentativaEntrada === tentativa) tentativaEntrada = null;
+    avancarFormaEntrada();
+    statusPacote('Não foi possível abrir a folha de arquivos agora. Nada se perdeu: toque de novo em Escolher o pacote ZIP — o botão tenta outra forma de abertura — ou use Outra forma de importar o pacote, logo abaixo.');
+  }
 });
 // Rotas alternativas de entrada do pacote, para quando a folha de
 // arquivos do iOS abre branca no aplicativo instalado: colar o ZIP
@@ -813,6 +922,121 @@ document.addEventListener('drop', (evento) => {
   evento.preventDefault();
   const arquivos = evento.dataTransfer && evento.dataTransfer.files;
   if (arquivos && arquivos.length) receberArquivoSolto(arquivos[0]);
+});
+
+// Alternativa de importação funcional, sem depender da folha de
+// arquivos, de arrastar ou de colar o arquivo: o editor informa o
+// link direto do ZIP, o aplicativo baixa neste aparelho e entrega o
+// arquivo à mesma conferência do seletor. O processamento segue
+// local; o endereço informado não entra no diagnóstico.
+let importandoPorLink = false;
+async function importarPacotePorLink() {
+  if (importandoPorLink || carregandoPacote) return;
+  const campo = $('link-pacote');
+  const endereco = (campo.value || '').trim();
+  let url;
+  try { url = new URL(endereco); } catch {
+    statusPacote('Link inválido: informe o endereço direto do arquivo ZIP do pacote, começando com https://.');
+    campo.focus();
+    return;
+  }
+  if (url.protocol !== 'https:') {
+    statusPacote('Link recusado: por segurança, a importação aceita somente endereço https:// direto do pacote ZIP.');
+    campo.focus();
+    return;
+  }
+  importandoPorLink = true;
+  const botao = $('btn-importar-link');
+  botao.disabled = true;
+  registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'inicio' });
+  try {
+    $('progresso-pacote').hidden = false;
+    $('progresso-pacote').value = 0;
+    statusPacote('Baixando o pacote pelo link neste aparelho…');
+    const resposta = await fetch(url.href, { credentials: 'omit' });
+    if (!resposta.ok) throw new Error('resposta ' + resposta.status);
+    const total = Number(resposta.headers.get('content-length')) || 0;
+    const limite = 600 * 1024 * 1024;
+    if (total > limite) throw new Error('pacote acima do limite de importação');
+    const partes = [];
+    let recebidos = 0;
+    if (resposta.body && resposta.body.getReader) {
+      const leitor = resposta.body.getReader();
+      for (;;) {
+        const { done, value } = await leitor.read();
+        if (done) break;
+        recebidos += value.byteLength;
+        if (recebidos > limite) { await leitor.cancel(); throw new Error('pacote acima do limite de importação'); }
+        partes.push(value);
+        if (total) {
+          $('progresso-pacote').value = recebidos / total;
+          statusPacote(`Baixando o pacote pelo link neste aparelho · ${Math.round(recebidos / total * 100)}%`);
+        }
+      }
+    } else {
+      const buffer = await resposta.arrayBuffer();
+      recebidos = buffer.byteLength;
+      partes.push(new Uint8Array(buffer));
+    }
+    const blob = new Blob(partes, { type: 'application/zip' });
+    const cabeca = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+    if (cabeca[0] !== 0x50 || cabeca[1] !== 0x4b) {
+      registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'conteudo-nao-zip',
+        faixaTamanho: faixaTamanho(blob.size) });
+      $('progresso-pacote').hidden = true;
+      statusPacote('O link não entregou um arquivo ZIP: ele pode apontar para uma página, e não para o pacote. Use o link direto do arquivo .zip ou abra o Renderizador no Safari e escolha o pacote por lá.');
+      return;
+    }
+    registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'entrega',
+      faixaTamanho: faixaTamanho(blob.size) });
+    falhasSeguidasEntrada = 0;
+    carregandoPacote = true;
+    try {
+      await carregarPacote(new File([blob], 'pacote-importado.zip',
+        { type: 'application/zip' }));
+    } finally { carregandoPacote = false; }
+  } catch (erro) {
+    registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'falha',
+      excecao: erro && erro.name ? erro.name : 'Error' });
+    $('progresso-pacote').hidden = true;
+    statusPacote('Não foi possível baixar o pacote por esse link neste aparelho. O servidor do link pode não autorizar a leitura direta pelo aplicativo. Nada se perdeu: confira o link direto do ZIP ou abra o Renderizador no Safari e escolha o pacote por lá.');
+  } finally {
+    importandoPorLink = false;
+    botao.disabled = false;
+  }
+}
+$('btn-importar-link').addEventListener('click', importarPacotePorLink);
+$('link-pacote').addEventListener('keydown', (evento) => {
+  if (evento.key === 'Enter') { evento.preventDefault(); importarPacotePorLink(); }
+});
+$('link-abrir-safari').addEventListener('click', () =>
+  registrarDiagnosticoEntrada('alternativa-safari', { etapa: 'aberta' }));
+desenharDiagnosticoEntrada();
+$('btn-diagnostico-entrada').addEventListener('click', async () => {
+  const relatorio = { aplicativo: 'Renderizador Editorial', versao: VERSAO,
+    geradoEm: new Date().toISOString(), instalado: modoInstalado(),
+    formaMemorizada: FORMAS_ENTRADA[indiceFormaEntrada].id,
+    eventos: lerDiagnosticoEntrada() };
+  const arquivo = new File([JSON.stringify(relatorio, null, 2)],
+    'diagnostico-entrada-renderizador.json', { type: 'application/json' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+      await navigator.share({ files: [arquivo],
+        title: 'Diagnóstico da entrada do Renderizador Editorial' });
+      return;
+    }
+    throw new Error('sem compartilhamento de arquivo');
+  } catch (erro) {
+    if (erro && erro.name === 'AbortError') return;
+    const url = URL.createObjectURL(arquivo);
+    const a = document.createElement('a');
+    a.href = url; a.download = arquivo.name; a.click();
+    URL.revokeObjectURL(url);
+  }
+});
+$('btn-limpar-diagnostico-entrada').addEventListener('click', () => {
+  try { localStorage.removeItem(CHAVE_DIAGNOSTICO_ENTRADA); } catch { /* segue */ }
+  desenharDiagnosticoEntrada();
 });
 // No aplicativo instalado, a rota do Safari fica visível e discreta:
 // lá a folha de arquivos abre normalmente neste aparelho.
