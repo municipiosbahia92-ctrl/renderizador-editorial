@@ -32,7 +32,7 @@ async function sondarVideo() {
   for (const codec of codecs) {
     for (const bitrateMode of ['constant', 'variable']) {
       for (const hardwareAcceleration of ['prefer-hardware', 'no-preference']) {
-        const config = { codec, width: 1080, height: 1920, bitrate: 12_000_000, framerate: 30, bitrateMode, hardwareAcceleration, latencyMode: 'quality', avc: { format: 'avc' } };
+        const config = { codec, width: 1080, height: 1920, bitrate: 11_000_000, framerate: 30, bitrateMode, hardwareAcceleration, latencyMode: 'quality', avc: { format: 'avc' } };
         try {
           const r = await VideoEncoder.isConfigSupported(config);
           tentativas.push({ codec, bitrateMode, hardwareAcceleration, supported: !!r.supported });
@@ -43,7 +43,7 @@ async function sondarVideo() {
     if (melhorVideo) break;
   }
   relatorio.aparelho.videoTentativas = tentativas;
-  registrar('video-encoder', 'Codificação de vídeo H.264 1080×1920, 30 fps, 12 Mbps', !!melhorVideo,
+  registrar('video-encoder', 'Codificação de vídeo H.264 1080×1920, 30 fps, entre 10 e 12 Mbps', !!melhorVideo,
     melhorVideo ? `Configuração aceita: ${melhorVideo.codec}, taxa ${melhorVideo.bitrateMode || 'padrão'}, aceleração ${melhorVideo.hardwareAcceleration || 'padrão'}.`
       : 'Nenhuma configuração H.264 da peça foi aceita neste navegador.');
   if ('VideoDecoder' in window && melhorVideo) {
@@ -553,10 +553,10 @@ async function carregarPacote(arquivo) {
       `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s · ` +
       `${pacoteAtual.manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros · 1080 × 1920 · 30 fps`;
     const manifesto = pacoteAtual.manifesto;
-    const tamanhoEstimadoMb = manifesto.duracao_segundos * (12 + 0.128) / 8;
+    const tamanhoEstimadoMb = manifesto.duracao_segundos * (11 + 0.128) / 8;
     $('especificacoes-pauta').innerHTML = [
       ['Duração', `${manifesto.duracao_segundos.toFixed(2).replace('.', ',')} segundos · ${manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros`],
-      ['Vídeo', '1080 × 1920 · 30 quadros por segundo · cerca de 12 Mbps'],
+      ['Vídeo', '1080 × 1920 · 30 quadros por segundo · entre 10 e 12 Mbps'],
       ['Áudio', 'AAC dual-mono · 48 kHz · 128 kbps · mesmo som nos dois lados'],
       ['Tamanho estimado do vídeo', `cerca de ${tamanhoEstimadoMb.toFixed(0)} MB`],
       ['Aparelho', 'Pacote conferido e decodificadores aceitos neste aparelho'],
@@ -686,7 +686,9 @@ async function renderizar(opcoes = {}) {
           ultimoStatus = agora;
           $('quadro-render').textContent =
             `Quadro ${progresso.quadro.toLocaleString('pt-BR')} de ${progresso.totalQuadros.toLocaleString('pt-BR')}`;
-          $('medida-etapa').textContent = etapas[progresso.etapa] || progresso.etapa;
+          $('medida-etapa').textContent = (progresso.passada > 1
+            ? 'Ajustando a taxa de vídeo · ' : '') +
+            (etapas[progresso.etapa] || progresso.etapa);
           $('medida-decorrido').textContent = formatarTempo(progresso.decorridoMs);
           $('medida-restante').textContent = progresso.restanteMs != null
             ? `cerca de ${formatarTempo(progresso.restanteMs)}` : 'estimando…';
@@ -695,6 +697,7 @@ async function renderizar(opcoes = {}) {
           $('medida-tamanho').textContent =
             `${(progresso.bytesEscritos / 1048576).toFixed(1).replace('.', ',')} MB`;
           statusRender(
+            `${progresso.passada > 1 ? 'Ajustando a taxa de vídeo · ' : ''}` +
             `${etapas[progresso.etapa] || progresso.etapa} · quadro ` +
             `${progresso.quadro.toLocaleString('pt-BR')} de ${progresso.totalQuadros.toLocaleString('pt-BR')} · ` +
             `${formatarTempo(progresso.decorridoMs)} decorridos` +
