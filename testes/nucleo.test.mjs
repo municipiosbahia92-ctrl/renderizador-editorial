@@ -306,9 +306,10 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
   }
 });
 
-import { taxaVideoSolicitadaCalibrada } from '../nucleo.js';
+import { taxaVideoSolicitadaCalibrada,
+  taxaVideoSolicitadaAjustada } from '../nucleo.js';
 
-test('solicitação calibrada nasce das medições reais e aprende com a última', () => {
+test('solicitação inicial nasce das medições reais, aprendizado com passo curto', () => {
   // Sem medição guardada, vale a calibrada das medições reais do
   // aparelho: 30,9 Mbps solicitados entregaram 11,43 Mbps e 31,1
   // entregaram 11,19 Mbps na peça inteira.
@@ -316,14 +317,44 @@ test('solicitação calibrada nasce das medições reais e aprende com a última
   assert.equal(taxaVideoSolicitadaCalibrada(null), 29000000);
   assert.equal(taxaVideoSolicitadaCalibrada(
     { taxaSolicitadaBps: 30900000, taxaMedidaMbps: 11.432 }), 29700000);
-  // Acima do teto de 12, a próxima solicitação cai na proporção;
-  // abaixo de 10, sobe, sempre com passo limitado a 15%.
+  // O aprendizado entre peças só desloca a inicial com passo de
+  // 10% e faixa sã de 26 a 34 Mbps: a fração entregue depende do
+  // conteúdo, e a peça anterior não decide esta. Peça movimentada
+  // que entregou 11,59 com 24,7 solicitados não derruba a inicial
+  // da seguinte para o piso antigo de 24.
   assert.equal(taxaVideoSolicitadaCalibrada(
-    { taxaSolicitadaBps: 29000000, taxaMedidaMbps: 12.4 }), 25700000);
+    { taxaSolicitadaBps: 24700000, taxaMedidaMbps: 11.589 }), 26000000);
   assert.equal(taxaVideoSolicitadaCalibrada(
-    { taxaSolicitadaBps: 29000000, taxaMedidaMbps: 8 }), 33300000);
+    { taxaSolicitadaBps: 29000000, taxaMedidaMbps: 12.4 }), 26100000);
+  assert.equal(taxaVideoSolicitadaCalibrada(
+    { taxaSolicitadaBps: 29000000, taxaMedidaMbps: 8 }), 31900000);
   assert.equal(taxaVideoSolicitadaCalibrada(
     { taxaSolicitadaBps: 46000000, taxaMedidaMbps: 16.61 }), 34000000);
+});
+
+test('ajuste durante a renderização corrige pela fração entregue no conteúdo', () => {
+  // Céu quase parado: 24 Mbps solicitados entregaram 5,80 Mbps na
+  // peça inteira (24%). No primeiro trecho de 160 quadros dessa
+  // peça, a solicitação seguinte sobe para a casa dos 46 Mbps,
+  // para o restante entregar perto de 11 e a peça fechar na faixa.
+  const bytesTrechoCeu = Math.round(5.80 * 1000000 / 8 * (160 / 30));
+  const ajustadaCeu = taxaVideoSolicitadaAjustada({
+    quadrosFeitos: 160, totalQuadros: 2705,
+    bytesVideoFeitos: bytesTrechoCeu, quadrosTrecho: 160,
+    bytesTrecho: bytesTrechoCeu, taxaSolicitadaTrechoBps: 24000000 });
+  assert.ok(ajustadaCeu >= 44000000 && ajustadaCeu <= 48000000,
+    `ajustadaCeu=${ajustadaCeu}`);
+  // Peça movimentada entregando fração grande: a solicitação
+  // seguinte cai, para o restante não passar do teto de 12.
+  const bytesTrechoMovimento = Math.round(15.95 * 1000000 / 8 * (160 / 30));
+  const ajustadaMovimento = taxaVideoSolicitadaAjustada({
+    quadrosFeitos: 160, totalQuadros: 2705,
+    bytesVideoFeitos: bytesTrechoMovimento, quadrosTrecho: 160,
+    bytesTrecho: bytesTrechoMovimento,
+    taxaSolicitadaTrechoBps: 29000000 });
+  assert.ok(ajustadaMovimento >= 17000000 &&
+    ajustadaMovimento <= 22000000,
+    `ajustadaMovimento=${ajustadaMovimento}`);
 });
 
 test('renderização única começa ao tocar, sem calibragem prévia', async () => {
@@ -406,10 +437,11 @@ test('renderização única começa ao tocar, sem calibragem prévia', async () 
     const progressos = [];
     const resultado = await renderizarPacote(pacote, { desenhar: async () => {} },
       { aoProgresso: (p) => progressos.push(p) });
-    // Um único codificador, com os 1.800 quadros da peça inteira:
-    // nenhum quadro codificado só para medir antes de começar.
-    assert.deepEqual(quadrosPorCodificador.map((q) => q.totalQuadros),
-      [totalQuadros]);
+    // Os 1.800 quadros da peça inteira, cada um uma única vez:
+    // nenhum quadro codificado só para medir antes de começar, e o
+    // ajuste de taxa durante a renderização não recodifica nada.
+    assert.equal(quadrosPorCodificador
+      .reduce((total, q) => total + q.totalQuadros, 0), totalQuadros);
     assert.ok(progressos.every((p) => !('passada' in p)));
     assert.equal(resultado.relatorio.renderizacao.passadasTaxaVideo, undefined);
     assert.equal(resultado.relatorio.renderizacao.calibracaoVideo, undefined);
@@ -433,6 +465,102 @@ test('renderização única começa ao tocar, sem calibragem prévia', async () 
     assert.equal(resultado.nomeArquivo, 'video-teste-renderizacao-unica.mp4');
     assert.ok(resultado.relatorio.especificacoes.video.taxaMbps >= 10 &&
       resultado.relatorio.especificacoes.video.taxaMbps <= 12);
+    assert.equal(resultado.relatorio.conferenciaAprovada, true);
+  } finally {
+    for (const [nome, valor] of Object.entries(anteriores)) {
+      if (valor === undefined) delete globalThis[nome];
+      else globalThis[nome] = valor;
+    }
+  }
+});
+
+test('peça fácil de comprimir fecha na faixa pelo ajuste durante a renderização', async () => {
+  // Codificador simulado entregando 24% da solicitação, como o céu
+  // quase parado medido no aparelho (24 solicitados, 5,80
+  // entregues): sem ajuste, a peça fecharia perto de 7 Mbps. Com o
+  // ajuste a cada 160 quadros, a solicitação sobe e a peça inteira
+  // fecha entre 10 e 12, cada quadro codificado uma única vez.
+  const codificadores = [];
+  class VideoEncoderSimulado {
+    static async isConfigSupported(config) { return { supported: true, config }; }
+    constructor({ output }) {
+      this.output = output; this.encodeQueueSize = 0; this.pendentes = [];
+      this.totalQuadros = 0; codificadores.push(this);
+    }
+    configure(config) { this.config = config; }
+    encode(quadro, { keyFrame }) {
+      this.totalQuadros++;
+      this.pendentes.push({ timestamp: quadro.timestamp, keyFrame });
+    }
+    async flush() {
+      const bytes = Math.round(this.config.bitrate * 0.24 / 30 / 8);
+      for (const quadro of this.pendentes.splice(0)) {
+        const dados = new Uint8Array(bytes);
+        this.output({ byteLength: bytes, timestamp: quadro.timestamp,
+          type: quadro.keyFrame ? 'key' : 'delta',
+          copyTo: (destino) => destino.set(dados) },
+        { decoderConfig: { description: new Uint8Array(
+          [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
+      }
+    }
+    close() {}
+  }
+  class AudioEncoderSimulado {
+    static async isConfigSupported(config) { return { supported: true, config }; }
+    constructor({ output }) {
+      this.output = output; this.encodeQueueSize = 0; this.amostras = 0;
+    }
+    configure(config) { this.config = config; }
+    encode(dados) { this.amostras += dados.numberOfFrames; }
+    async flush() {
+      const bytes = Math.round(this.amostras / 48000 * 16000);
+      const dados = new Uint8Array(bytes);
+      this.output({ byteLength: bytes, timestamp: 0,
+        duration: this.amostras / 48000 * 1000000,
+        copyTo: (destino) => destino.set(dados) },
+      { decoderConfig: { description: new Uint8Array([0x11, 0x90]) } });
+    }
+    close() {}
+  }
+  const anteriores = {};
+  for (const nome of ['VideoEncoder', 'AudioEncoder', 'AudioData',
+    'VideoFrame', 'OffscreenCanvas']) anteriores[nome] = globalThis[nome];
+  globalThis.VideoEncoder = VideoEncoderSimulado;
+  globalThis.AudioEncoder = AudioEncoderSimulado;
+  globalThis.AudioData = class { constructor(opcoes) { Object.assign(this, opcoes); } close() {} };
+  globalThis.VideoFrame = class { constructor(_canvas, opcoes) { Object.assign(this, opcoes); } close() {} };
+  globalThis.OffscreenCanvas = class {
+    constructor(largura, altura) { this.width = largura; this.height = altura; }
+    getContext() { return {}; }
+  };
+  try {
+    const totalQuadros = 1800;
+    const amostras = totalQuadros * 1600;
+    const wav = new Uint8Array(44 + amostras * 4);
+    const vista = new DataView(wav.buffer);
+    const texto = (pos, valor) => wav.set(new TextEncoder().encode(valor), pos);
+    texto(0, 'RIFF'); texto(8, 'WAVE'); texto(12, 'fmt '); texto(36, 'data');
+    vista.setUint32(16, 16, true); vista.setUint16(20, 1, true);
+    vista.setUint16(22, 2, true); vista.setUint32(24, 48000, true);
+    vista.setUint16(34, 16, true); vista.setUint32(40, amostras * 4, true);
+    const pacote = {
+      manifesto: { pacote_id: 'teste-ceu', hash_pacote: 'a'.repeat(64),
+        producao: { portal: 'municipios-bahia', manchete: 'Teste',
+          slug: 'teste-ceu-parado', hash_montagem: 'b'.repeat(64) } },
+      linha: { duracao_quadros: totalQuadros, audio: { arquivo: 'audio/audio-master.wav' } },
+      arquivo: async () => new Blob([wav]),
+    };
+    const resultado = await renderizarPacote(pacote,
+      { desenhar: async () => {} }, { medicaoTaxaVideo: null });
+    // Cada quadro uma única vez, somando todos os codificadores.
+    assert.equal(codificadores.reduce((t, c) => t + c.totalQuadros, 0),
+      totalQuadros);
+    assert.ok(resultado.relatorio.renderizacao.taxaVideo.ajustes.length > 0);
+    assert.ok(resultado.relatorio.renderizacao.taxaVideo
+      .taxaSolicitadaFinalBps > 40000000);
+    assert.ok(resultado.relatorio.especificacoes.video.taxaMbps >= 10 &&
+      resultado.relatorio.especificacoes.video.taxaMbps <= 12,
+      `taxa=${resultado.relatorio.especificacoes.video.taxaMbps}`);
     assert.equal(resultado.relatorio.conferenciaAprovada, true);
   } finally {
     for (const [nome, valor] of Object.entries(anteriores)) {
