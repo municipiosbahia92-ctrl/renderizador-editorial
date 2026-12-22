@@ -316,18 +316,18 @@ import { taxaVideoSolicitadaAjustada, projecaoFechamentoTaxaVideo,
 test('curva de resposta medida neste conteúdo calibra qualquer arquivo', () => {
   const janelas = janelasCalibracaoTaxaVideo(2647);
   assert.equal(janelas.length, 8);
-  assert.equal(janelas.reduce((t, j) => t + j.quadros, 0), 288);
+  assert.equal(janelas.reduce((t, j) => t + j.quadros, 0), 192);
   assert.ok(janelas[0].inicio > 0);
   assert.ok(janelas[7].inicio + janelas[7].quadros < 2647);
   // Dois pontos medidos em resolução cheia, sem tradução entre
   // resoluções e sem fator de outra peça: a razão baixa/cheia
   // mediu 0,41–0,52 no céu parado e 0,68–0,72 na peça
   // movimentada, então quem decide é a curva deste conteúdo.
-  const bytesDe = (mbps) => Math.round(mbps * 1000000 / 8 * (288 / 30));
+  const bytesDe = (mbps) => Math.round(mbps * 1000000 / 8 * (192 / 30));
   const medicao = (d16, d48) => ({ medicoes: [
-    { bytesCalibracao: bytesDe(d16), quadrosCalibracao: 288, janelas: 8,
+    { bytesCalibracao: bytesDe(d16), quadrosCalibracao: 192, janelas: 8,
       taxaSolicitadaCalibracaoBps: 16000000 },
-    { bytesCalibracao: bytesDe(d48), quadrosCalibracao: 288, janelas: 8,
+    { bytesCalibracao: bytesDe(d48), quadrosCalibracao: 192, janelas: 8,
       taxaSolicitadaCalibracaoBps: 48000000 }] });
   // Céu quase parado: entrega satura, pedir muito rende pouco —
   // a solicitação nasce alta, na casa dos 60 Mbps.
@@ -497,7 +497,7 @@ test('calibragem pela curva deste conteúdo antes, renderização completa uma �
     const progressos = [];
     const resultado = await renderizarPacote(pacote, { desenhar: async () => {} },
       { aoProgresso: (p) => progressos.push(p) });
-    // Amostra de 288 quadros desenhados uma vez e codificados nas
+    // Amostra enxuta de 192 quadros desenhados uma vez e codificados nas
     // duas taxas da curva; os 1.800 quadros da peça inteira uma
     // única vez, em 1080 × 1920.
     const calibragem = quadrosPorCodificador
@@ -507,7 +507,7 @@ test('calibragem pela curva deste conteúdo antes, renderização completa uma �
       .filter((q) => q.config &&
         ![16000000, 48000000].includes(q.config.bitrate));
     assert.equal(calibragem.length, 2);
-    assert.equal(calibragem.reduce((t, q) => t + q.totalQuadros, 0), 576);
+    assert.equal(calibragem.reduce((t, q) => t + q.totalQuadros, 0), 384);
     assert.equal(completos.reduce((t, q) => t + q.totalQuadros, 0),
       totalQuadros);
     assert.ok(progressos.every((p) => !('passada' in p)));
@@ -516,8 +516,10 @@ test('calibragem pela curva deste conteúdo antes, renderização completa uma �
     assert.equal(resultado.relatorio.renderizacao.taxaVideo.calibracao
       .medicoes.length, 2);
     assert.equal(resultado.relatorio.renderizacao.taxaVideo.calibracao
-      .quadrosAmostra, 288);
+      .quadrosAmostra, 192);
     assert.ok(resultado.relatorio.renderizacao.desempenho.calibracaoMs >= 0);
+    assert.ok(resultado.relatorio.renderizacao.desempenho.codificacaoMs >= 0);
+    assert.ok(resultado.relatorio.renderizacao.desempenho.retomadaMs >= 0);
     assert.ok(resultado.relatorio.renderizacao.configuracaoVideo
       .taxaSolicitadaBps >= 58000000 &&
       resultado.relatorio.renderizacao.configuracaoVideo
@@ -643,7 +645,7 @@ test('conteúdo heterogêneo fecha na faixa pela curva e pelo orçamento', async
     assert.equal(codificadores
       .filter((c) => c.config &&
         [16000000, 48000000].includes(c.config.bitrate))
-      .reduce((t, c) => t + c.totalQuadros, 0), 576);
+      .reduce((t, c) => t + c.totalQuadros, 0), 384);
     assert.equal(codificadores
       .filter((c) => c.config &&
         ![16000000, 48000000].includes(c.config.bitrate))
@@ -1098,5 +1100,77 @@ test('interrupção retoma do ponto guardado, sem recodificar o feito', async ()
       if (valor === undefined) delete globalThis[nome];
       else globalThis[nome] = valor;
     }
+  }
+});
+
+import { Renderizador } from '../nucleo.js';
+
+test('camadas estáticas são pré-escaladas uma vez e copiadas 1:1', async () => {
+  // Foto inferior, degradê e título não mudam entre quadros:
+  // reamostrar as três imagens com suavização alta a cada quadro
+  // custava desenho sem mudar pixel nenhum. A escala acontece
+  // uma vez, no tamanho do destino, e cada quadro copia 1:1.
+  const desenhosEstaticos = [];
+  class CanvasFalso {
+    constructor(largura, altura) {
+      this.width = largura; this.height = altura;
+      this.ctx = {
+        imageSmoothingEnabled: true, imageSmoothingQuality: 'high',
+        globalAlpha: 1, fillStyle: null,
+        save() {}, restore() {}, beginPath() {}, rect() {}, clip() {},
+        fillRect() {},
+        createLinearGradient: () => ({ addColorStop() {} }),
+        drawImage: (fonte, ...args) => desenhosEstaticos.push([fonte, ...args]),
+      };
+    }
+    getContext() { return this.ctx; }
+  }
+  const anterior = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = CanvasFalso;
+  try {
+    const foto = { width: 2160, height: 1038 };
+    const titulo = { width: 1772, height: 836 };
+    const pacote = {
+      linha: { duracao_quadros: 90, fundo: '#06132b', camadas: [
+        { id: 'foto', tipo: 'foto-inferior', ordem: 1, arquivo: 'foto.jpg',
+          inicio_quadro: 0, fim_quadro: 90,
+          destino: { x: 0, y: 1401, largura: 1080, altura: 519 } },
+        { id: 'degrade', tipo: 'degrade', ordem: 2, direcao: 'vertical',
+          inicio_quadro: 0, fim_quadro: 90,
+          destino: { x: 0, y: 0, largura: 1080, altura: 500 },
+          cores: [{ posicao: 0, cor: '#06132b', alfa: 0.8 },
+            { posicao: 1, cor: '#06132b', alfa: 0 }] },
+        { id: 'titulo', tipo: 'camada-grafica', ordem: 3,
+          arquivo: 'titulo.png', inicio_quadro: 0, fim_quadro: 90,
+          destino: { x: 72, y: 989, largura: 886, altura: 418 } },
+      ] },
+      imagens: new Map([['foto.jpg', foto], ['titulo.png', titulo]]),
+      videos: new Map(),
+      arquivo: async () => { throw new Error('sem leitura'); },
+    };
+    const renderizador = new Renderizador(pacote);
+    const copias = [];
+    const ctx = {
+      imageSmoothingEnabled: true, imageSmoothingQuality: 'high',
+      globalAlpha: 1, globalCompositeOperation: 'source-over',
+      fillStyle: null,
+      save() {}, restore() {}, beginPath() {}, rect() {}, clip() {},
+      fillRect() {},
+      createLinearGradient: () => ({ addColorStop() {} }),
+      drawImage: (fonte, ...args) => copias.push([fonte, ...args]),
+    };
+    for (let quadro = 0; quadro < 30; quadro++) {
+      await renderizador.desenhar(ctx, quadro);
+    }
+    // As imagens originais foram desenhadas uma única vez, na
+    // pré-escala; os trinta quadros copiaram os caches 1:1.
+    assert.equal(desenhosEstaticos.filter(([f]) => f === foto).length, 1);
+    assert.equal(desenhosEstaticos.filter(([f]) => f === titulo).length, 1);
+    assert.equal(copias.length, 90);
+    assert.ok(copias.every(([f]) => f instanceof CanvasFalso));
+    assert.equal(renderizador.cacheEstatico.size, 3);
+  } finally {
+    if (anterior === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = anterior;
   }
 });

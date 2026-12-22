@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.7.0';
+export const VERSAO_APLICATIVO = '0.7.1';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -1320,6 +1320,7 @@ export class FonteVideo {
     this.decodificador = null;
     this.proximaAmostra = 0;
     this.saidas = new Map();
+    this.avisosSaida = [];
     this.erro = null;
     this.quadroGuardado = null;
     this.indiceGuardado = -1;
@@ -1375,8 +1376,18 @@ export class FonteVideo {
         const indice = Math.round(quadro.timestamp * QUADROS_POR_SEGUNDO / 1000000);
         if (this.saidas.has(indice)) this.saidas.get(indice).close();
         this.saidas.set(indice, quadro);
+        // Quem espera o quadro acorda na chegada dele, sem sondagem
+        // por temporizador quantizando a decodificação quadro a quadro.
+        const avisos = this.avisosSaida;
+        this.avisosSaida = [];
+        for (const avisar of avisos) avisar();
       },
-      error: (erro) => { this.erro = erro; },
+      error: (erro) => {
+        this.erro = erro;
+        const avisos = this.avisosSaida;
+        this.avisosSaida = [];
+        for (const avisar of avisos) avisar();
+      },
     });
     this.decodificador.configure(this.configuracao());
   }
@@ -1443,35 +1454,40 @@ export class FonteVideo {
     }
     this.ultimoPedido = indice;
     const limite = agoraAtivo() + 30000;
-    // Alimentação serial, uma amostra por vez, cedendo a vez para a
-    // saída do decodificador chegar: é o ritmo que o aparelho
-    // sustenta em velocidade plena. Alimentar em rajada à frente do
-    // pedido e esperar a saída com prazo longo quantizava a
-    // renderização em esperas de centenas de milissegundos e
-    // segurava quadros decodificados parados na memória. No fim do
-    // segmento, todas as amostras são alimentadas e o flush entrega
-    // os quadros finais reordenados pelos quadros B.
+    // Alimentação à frente do pedido, com teto curto: o
+    // decodificador de hardware trabalha enquanto o desenho e a
+    // codificação do quadro anterior acontecem, em vez de a peça
+    // inteira andar no ritmo de alimentar uma amostra, esperar o
+    // temporizador e só então pedir a seguinte. Quem espera acorda
+    // no aviso da saída, sem sondagem quantizando o caminho; o
+    // teto nunca fica abaixo da amostra do quadro pedido e, no
+    // fim do segmento, todas as amostras são alimentadas para o
+    // flush entregar os quadros finais reordenados pelos quadros B.
+    let tetoAlimentacao = alvoDecodificacao == null
+      ? this.info.amostras.length
+      : Math.min(this.info.amostras.length, alvoDecodificacao + 9);
     while (!this.saidas.has(indice)) {
       if (this.erro) throw this.erro;
       if (agoraAtivo() > limite) {
         throw new ErroPacote([defeito('decodificação do segmento', `quadro ${indice} não entregue em 30 s`,
           'quadro decodificado pelo aparelho', ROTA_SERVIDOR)]);
       }
-      if (this.proximaAmostra < this.info.amostras.length) {
-        if (this.decodificador.decodeQueueSize > 8) {
-          await esperarMs(2);
-          continue;
-        }
+      let alimentou = false;
+      while (this.proximaAmostra < tetoAlimentacao &&
+          this.decodificador.decodeQueueSize < 8) {
         const amostra = this.info.amostras[this.proximaAmostra++];
         const dados = await this._dadosAmostra(amostra);
+        if (this.saidas.has(indice) && this.proximaAmostra > tetoAlimentacao) break;
         this.decodificador.decode(new EncodedVideoChunk({
           type: amostra.chave ? 'key' : 'delta',
           timestamp: Math.round(amostra.quadro * 1000000 / QUADROS_POR_SEGUNDO),
           duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
           data: dados,
         }));
-        await esperarMs(0);
-      } else {
+        alimentou = true;
+      }
+      if (this.saidas.has(indice)) break;
+      if (this.proximaAmostra >= this.info.amostras.length) {
         // Flush com prazo: decodificador que não entrega nem no
         // flush vira defeito nomeado, nunca espera sem fim.
         await Promise.race([this.decodificador.flush(),
@@ -1487,10 +1503,28 @@ export class FonteVideo {
           throw new ErroPacote([defeito('decodificação do segmento', `quadro ${indice} ausente na saída`,
             'quadro decodificado pelo aparelho', ROTA_SERVIDOR)]);
         }
+        break;
+      }
+      if (!alimentou && this.decodificador.decodeQueueSize === 0 &&
+          tetoAlimentacao < this.info.amostras.length) {
+        // A saída não veio com o que já foi alimentado — reordenação
+        // mais funda que a margem: o teto avança e a alimentação
+        // continua, sem esperar o prazo da vigia.
+        tetoAlimentacao = Math.min(this.info.amostras.length,
+          tetoAlimentacao + 8);
+        continue;
       }
       for (const [saidaIndice, quadroSaida] of this.saidas) {
         if (saidaIndice < indice) { quadroSaida.close(); this.saidas.delete(saidaIndice); }
       }
+      if (this.saidas.has(indice)) break;
+      await new Promise((resolver) => {
+        const prazo = setTimeout(resolver, 250);
+        this.avisosSaida.push(() => { clearTimeout(prazo); resolver(); });
+      });
+    }
+    for (const [saidaIndice, quadroSaida] of this.saidas) {
+      if (saidaIndice < indice) { quadroSaida.close(); this.saidas.delete(saidaIndice); }
     }
     const quadro = this.saidas.get(indice);
     this.saidas.delete(indice);
@@ -1521,6 +1555,15 @@ export class Renderizador {
       .sort((a, b) => a.ordem - b.ordem);
     this.gradientes = new Map();
     this.suportesConferidos = new Map();
+    // Camadas estáticas pré-escaladas uma única vez no tamanho do
+    // destino — foto inferior, degradês, título e selo, marca
+    // d'água e fotografia sem movimento: a cada quadro entra uma
+    // cópia 1:1, em vez de reamostrar as mesmas imagens com
+    // suavização alta milhares de vezes. Os pixels são os mesmos:
+    // a escala acontece uma vez, com a mesma suavização, e a cópia
+    // alinhada ao pixel não reamostra nada.
+    this.cacheEstatico = new Map();
+    this.ativasCache = null;
   }
   async _conferirSuporte(fonte) {
     // Segmentos da mesma peça dividem codec e dimensões: a sondagem
@@ -1584,14 +1627,51 @@ export class Renderizador {
       if (bitmap && bitmap.close) bitmap.close();
     }
     this.imagens.clear();
+    this.cacheEstatico.clear();
+    this.ativasCache = null;
+  }
+  _estatica(camada, desenharUmaVez) {
+    let cache = this.cacheEstatico.get(camada.id);
+    if (cache !== undefined) return cache;
+    cache = null;
+    try {
+      const destino = camada.destino;
+      const canvas = typeof OffscreenCanvas !== 'undefined'
+        ? new OffscreenCanvas(destino.largura, destino.altura)
+        : document.createElement('canvas');
+      canvas.width = destino.largura;
+      canvas.height = destino.altura;
+      const ctxEstatico = canvas.getContext('2d');
+      ctxEstatico.imageSmoothingEnabled = true;
+      ctxEstatico.imageSmoothingQuality = 'high';
+      desenharUmaVez(ctxEstatico);
+      cache = canvas;
+    } catch (_) { cache = null; }
+    this.cacheEstatico.set(camada.id, cache);
+    return cache;
   }
   async desenhar(ctx, quadro) {
     const { linha } = this.pacote;
     if (!inteiro(quadro) || quadro < 0 || quadro >= linha.duracao_quadros) {
       throw new ErroPacote([defeito('quadro da peça', quadro, `entre 0 e ${linha.duracao_quadros - 1}`)]);
     }
-    const camadas = this.camadasOrdenadas
-      .filter((c) => quadro >= c.inicio_quadro && quadro < c.fim_quadro);
+    // O conjunto de camadas ativas só muda nas fronteiras da linha
+    // do tempo: resolvido uma vez por trecho, não filtrado da lista
+    // inteira a cada quadro.
+    let ativas = this.ativasCache;
+    if (!ativas || quadro < ativas.de || quadro >= ativas.ate) {
+      const camadasAtivas = this.camadasOrdenadas
+        .filter((c) => quadro >= c.inicio_quadro && quadro < c.fim_quadro);
+      let ate = linha.duracao_quadros;
+      for (const c of this.camadasOrdenadas) {
+        if (c.fim_quadro > quadro) ate = Math.min(ate, c.fim_quadro);
+        if (c.inicio_quadro > quadro) ate = Math.min(ate, c.inicio_quadro);
+      }
+      ativas = { de: quadro, ate: Math.max(quadro + 1, ate),
+        camadas: camadasAtivas };
+      this.ativasCache = ativas;
+    }
+    const camadas = ativas.camadas;
     ctx.save();
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -1621,21 +1701,39 @@ export class Renderizador {
       if (opacidade <= 0) continue;
       const destino = camada.destino;
       if (camada.tipo === 'degrade') {
-        let gradiente = this.gradientes.get(camada.id);
-        if (!gradiente) {
-          gradiente = camada.direcao === 'horizontal'
-            ? ctx.createLinearGradient(destino.x, destino.y, destino.x + destino.largura, destino.y)
-            : ctx.createLinearGradient(destino.x, destino.y, destino.x, destino.y + destino.altura);
+        const estatica = this._estatica(camada, (ctxEstatico) => {
+          const gradiente = camada.direcao === 'horizontal'
+            ? ctxEstatico.createLinearGradient(0, 0, destino.largura, 0)
+            : ctxEstatico.createLinearGradient(0, 0, 0, destino.altura);
           for (const parada of camada.cores) {
             gradiente.addColorStop(parada.posicao, corComAlfa(parada.cor, parada.alfa == null ? 1 : parada.alfa));
           }
-          this.gradientes.set(camada.id, gradiente);
+          ctxEstatico.fillStyle = gradiente;
+          ctxEstatico.fillRect(0, 0, destino.largura, destino.altura);
+        });
+        if (estatica) {
+          ctx.globalAlpha = opacidade;
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(estatica, destino.x, destino.y);
+          ctx.imageSmoothingEnabled = true;
+          ctx.globalAlpha = 1;
+        } else {
+          let gradiente = this.gradientes.get(camada.id);
+          if (!gradiente) {
+            gradiente = camada.direcao === 'horizontal'
+              ? ctx.createLinearGradient(destino.x, destino.y, destino.x + destino.largura, destino.y)
+              : ctx.createLinearGradient(destino.x, destino.y, destino.x, destino.y + destino.altura);
+            for (const parada of camada.cores) {
+              gradiente.addColorStop(parada.posicao, corComAlfa(parada.cor, parada.alfa == null ? 1 : parada.alfa));
+            }
+            this.gradientes.set(camada.id, gradiente);
+          }
+          ctx.save();
+          ctx.globalAlpha = opacidade;
+          ctx.fillStyle = gradiente;
+          ctx.fillRect(destino.x, destino.y, destino.largura, destino.altura);
+          ctx.restore();
         }
-        ctx.save();
-        ctx.globalAlpha = opacidade;
-        ctx.fillStyle = gradiente;
-        ctx.fillRect(destino.x, destino.y, destino.largura, destino.altura);
-        ctx.restore();
         desenhadas.push({ id: camada.id, tipo: camada.tipo, opacidade });
       } else {
         let fonte;
@@ -1663,7 +1761,23 @@ export class Renderizador {
         const exato = retangulo.x === destino.x && retangulo.y === destino.y &&
           retangulo.largura === destino.largura &&
           retangulo.altura === destino.altura;
-        if (opacidade >= 1 && exato) {
+        const estatica = ['foto-inferior', 'camada-grafica', 'marca-dagua',
+            'fotografia'].includes(camada.tipo) &&
+            movimento.escala === 1 && movimento.deslocamentoX === 0 &&
+            movimento.deslocamentoY === 0
+          ? this._estatica(camada, (ctxEstatico) => {
+              ctxEstatico.drawImage(fonte, retangulo.x - destino.x,
+                retangulo.y - destino.y, retangulo.largura,
+                retangulo.altura);
+            })
+          : null;
+        if (estatica) {
+          ctx.globalAlpha = opacidade;
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(estatica, destino.x, destino.y);
+          ctx.imageSmoothingEnabled = true;
+          ctx.globalAlpha = 1;
+        } else if (opacidade >= 1 && exato) {
           // Sem recorte nem alfa para aplicar: o desenho direto
           // produz os mesmos pixels sem salvar e restaurar o estado.
           ctx.drawImage(fonte, retangulo.x, retangulo.y,
@@ -1767,7 +1881,12 @@ const TAXA_VIDEO_MINIMA_MBPS = 10;
 const TAXA_VIDEO_MAXIMA_MBPS = 12;
 const QUADROS_POR_AJUSTE_TAXA_VIDEO = 120;
 const CALIBRACAO_JANELAS = 8;
-const CALIBRACAO_QUADROS_POR_JANELA = 36;
+// Vinte e quatro quadros por janela bastam para medir a curva
+// deste conteúdo nas oito fatias da peça; amostra maior só
+// repetia o mesmo conteúdo custando desenho e codificação em
+// resolução cheia antes de a peça começar, e o controle de
+// orçamento pelo byte real corrige o resíduo durante a peça.
+const CALIBRACAO_QUADROS_POR_JANELA = 24;
 // As duas solicitações da amostra, cercado a faixa por baixo e por
 // cima: o ponto baixo ancora a curva onde a entrega ainda responde
 // forte ao pedido; o alto mede a saturação deste conteúdo.
@@ -1957,7 +2076,7 @@ export function taxaSolicitadaDaCalibracao(medicao) {
     const janelas = Number.isFinite(m.janelas) && m.janelas > 0
       ? m.janelas : 1;
     // Bytes equivalentes no ritmo de quadro-chave da peça: o
-    // quadro-chave da amostra conta 36/60 do que contaria se cada
+    // quadro-chave da amostra conta 24/60 do que contaria se cada
     // janela fosse um trecho contínuo da peça.
     const porJanela = quadros / janelas;
     const bytesEquivalentes = bytesChave > 0 && porJanela > 1
@@ -2002,15 +2121,13 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
   const janelas = janelasCalibracaoTaxaVideo(totalQuadros);
   const totalAmostra = janelas.reduce((t, j) => t + j.quadros, 0);
   if (!totalAmostra) return null;
-  const sondagens = [];
-  for (const taxa of CALIBRACAO_TAXAS_SOLICITADAS_BPS) {
-    sondagens.push(await sondarConfiguracao(
+  const sondagens = await Promise.all(
+    CALIBRACAO_TAXAS_SOLICITADAS_BPS.map((taxa) => sondarConfiguracao(
       typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined,
       configuracoesVideoCandidatas(taxa),
       'calibragem da taxa de vídeo',
       `H.264 ${LARGURA} × ${ALTURA} para medir a resposta ` +
-        'deste conteúdo à taxa solicitada'));
-  }
+        'deste conteúdo à taxa solicitada')));
   let erroCalibracao = null;
   const medidores = sondagens.map((config) => {
     const medidor = { config, bytes: 0, bytesChave: 0, quadros: 0,
@@ -2051,25 +2168,31 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
         if (erroCalibracao) throw erroCalibracao;
         if (ctx && ctx.setTransform) ctx.setTransform(1, 0, 0, 1, 0, 0);
         await renderizador.desenhar(ctx, janela.inicio + i);
-        // O mesmo quadro desenhado entra nos dois codificadores:
-        // desenhar é o custo, medir duas respostas é quase de graça.
-        for (const medidor of medidores) {
-          const quadroVideo = new VideoFrame(canvas, {
-            timestamp: Math.round(feitos * 1000000 / QUADROS_POR_SEGUNDO),
-            duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
-          });
-          try {
+        // O mesmo quadro desenhado entra nos dois codificadores,
+        // num único VideoFrame: desenhar e fotografar o canvas é
+        // o custo, medir duas respostas do mesmo quadro é quase
+        // de graça. O alfa é descartado porque a composição é
+        // opaca em cada pixel — fundo pintado ou camadas opacas
+        // cobrindo o quadro — e o codificador não precisa
+        // converter um canal que não existe na entrega.
+        const quadroVideo = new VideoFrame(canvas, {
+          timestamp: Math.round(feitos * 1000000 / QUADROS_POR_SEGUNDO),
+          duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
+          alpha: 'discard',
+        });
+        try {
+          for (const medidor of medidores) {
             medidor.codificador.encode(quadroVideo, { keyFrame: i === 0 });
-          } finally {
-            quadroVideo.close();
           }
+        } finally {
+          quadroVideo.close();
         }
         feitos++;
         if (aoProgressoCalibracao) {
           aoProgressoCalibracao(feitos, totalAmostra);
         }
         for (const medidor of medidores) {
-          await aguardarFila(medidor.codificador, 4, sinal);
+          await aguardarFila(medidor.codificador, 6, sinal);
         }
       }
     }
@@ -2620,12 +2743,14 @@ export class MontadorMp4 {
 }
 
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
-// Espera a fila do codificador drenar com sondagem curta: é o
-// ritmo comprovado neste aparelho. Esperar o evento de saída da
-// fila com prazo de reserva longo quantizava a renderização —
-// quando o evento não chega, cada espera só termina no prazo, e a
-// peça inteira anda em passos de centenas de milissegundos. Fila
-// parada além do limite vira defeito nomeado, sem espera sem fim.
+// Espera a fila do codificador drenar acordando no evento de saída
+// da fila quando ele chega, com sondagem curta de reserva: o
+// evento sozinho já quantizou a renderização neste aparelho —
+// quando ele não chega, cada espera só terminava no prazo longo —
+// e a sondagem sozinha acorda o processo centenas de vezes por
+// peça. Os dois juntos acordam no primeiro sinal, nunca depois
+// da sondagem de 2 ms. Fila parada além do limite vira defeito
+// nomeado, sem espera sem fim.
 async function aguardarFila(codificador, limite, sinal) {
   let tamanhoAnterior = codificador.encodeQueueSize;
   let ultimoAvanco = agoraAtivo();
@@ -2639,7 +2764,18 @@ async function aguardarFila(codificador, limite, sinal) {
         `fila parada em ${codificador.encodeQueueSize} por 20 s`,
         'fila do codificador drenando', ROTA_SERVIDOR)]);
     }
-    await esperar(2);
+    await new Promise((resolver) => {
+      const anterior = codificador.ondequeue;
+      const aoDrenar = () => {
+        clearTimeout(prazo);
+        if (codificador.ondequeue === aoDrenar) {
+          codificador.ondequeue = anterior || null;
+        }
+        resolver();
+      };
+      const prazo = setTimeout(aoDrenar, 2);
+      codificador.ondequeue = aoDrenar;
+    });
   }
 }
 
@@ -2930,6 +3066,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   // Medidas por fase para o relatório: onde o tempo da renderização
   // foi gasto neste aparelho, sem custo por quadro além de relógio.
   const desempenho = { calibracaoMs: 0, desenhoEDecodificacaoMs: 0,
+    codificacaoMs: 0, retomadaMs: 0,
     alimentacaoAudioMs: 0, esperaFilaVideoMs: 0, esperaEscritaMs: 0,
     pontosRetomada: 0, montagemArquivoMs: 0 };
   // Progresso honesto desde o início: zero enquanto prepara o
@@ -3219,7 +3356,10 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
           janelaAudio = { inicioAmostras: amostrasAlimentadas,
             fimAmostras: amostrasAlimentadas + Math.floor(bytes.length / 4), bytes };
         }
-        const quantidade = Math.min(AMOSTRAS_POR_QUADRO,
+        // Blocos de um terço de segundo do mesmo PCM: o AAC
+        // codifica as mesmas amostras, com uma chamada a cada
+        // dez quadros de vídeo em vez de uma por quadro.
+        const quantidade = Math.min(AMOSTRAS_POR_QUADRO * 10,
           totalAmostrasAudio - amostrasAlimentadas,
           janelaAudio.fimAmostras - amostrasAlimentadas);
         const desloc = (amostrasAlimentadas - janelaAudio.inicioAmostras) * 4;
@@ -3232,7 +3372,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         try { codificadorAudio.encode(dados); }
         finally { dados.close(); }
         amostrasAlimentadas += quantidade;
-        await aguardarFila(codificadorAudio, 16, sinal);
+        await aguardarFila(codificadorAudio, 8, sinal);
       }
     } finally {
       desempenho.alimentacaoAudioMs += performance.now() - inicioAlimentacao;
@@ -3245,6 +3385,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   // sair do aplicativo, o sistema encerrar o processo ou uma
   // falha nomeada retomam deste quadro, não do zero.
   const guardarPontoRetomada = async (proximoQuadro) => {
+    const inicioRetomada = performance.now();
+    try {
     await codificadorVideo.flush();
     if (erroCodificacao) throw erroCodificacao;
     await montador.drenar();
@@ -3271,6 +3413,9 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     if (opcoes.aoPontoRetomada) opcoes.aoPontoRetomada(estado);
     if (proximoQuadro < totalQuadros) await abrirParte(montador.posicao);
     return estado;
+    } finally {
+      desempenho.retomadaMs += performance.now() - inicioRetomada;
+    }
   };
 
   let handleFinal = null;
@@ -3289,9 +3434,14 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       if (opcoes.aoQuadro && (quadro % 30 === 0 || quadro === totalQuadros - 1)) {
         opcoes.aoQuadro(canvas, quadro);
       }
+      const inicioCodificacao = performance.now();
       const quadroVideo = new VideoFrame(canvas, {
         timestamp: Math.round(quadro * 1000000 / QUADROS_POR_SEGUNDO),
         duration: Math.round(1000000 / QUADROS_POR_SEGUNDO),
+        // Composição opaca em cada pixel: descartar o alfa poupa
+        // o codificador de converter um canal que a entrega não
+        // tem, sem mudar um pixel do quadro.
+        alpha: 'discard',
       });
       try {
         // Quadro-chave na retomada e em cada ponto guardado: o
@@ -3305,8 +3455,14 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       } finally {
         quadroVideo.close();
       }
+      desempenho.codificacaoMs += performance.now() - inicioCodificacao;
       const inicioEsperaFila = performance.now();
-      await aguardarFila(codificadorVideo, 4, sinal);
+      // Fila mais profunda: o desenho dos próximos quadros anda
+      // enquanto o codificador de hardware trabalha nos
+      // anteriores, em vez de o processo inteiro esperar a cada
+      // quatro quadros. O contrafluxo continua: fila cheia espera
+      // o evento de saída, com a sondagem curta de reserva.
+      await aguardarFila(codificadorVideo, 8, sinal);
       desempenho.esperaFilaVideoMs += performance.now() - inicioEsperaFila;
       if (montador.bytesPendentes + montador.blocoBytes > 8 * 1024 * 1024) {
         const inicioEsperaEscrita = performance.now();
@@ -3444,6 +3600,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     relatorio.renderizacao.desempenho = {
       calibracaoMs: desempenho.calibracaoMs,
       desenhoEDecodificacaoMs: Math.round(desempenho.desenhoEDecodificacaoMs),
+      codificacaoMs: Math.round(desempenho.codificacaoMs),
+      retomadaMs: Math.round(desempenho.retomadaMs),
       alimentacaoAudioMs: Math.round(desempenho.alimentacaoAudioMs),
       esperaFilaVideoMs: Math.round(desempenho.esperaFilaVideoMs),
       esperaEscritaMs: Math.round(desempenho.esperaEscritaMs),
