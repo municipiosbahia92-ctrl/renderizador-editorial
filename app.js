@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.3';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.4';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -667,6 +667,35 @@ $('arquivo-pacote').addEventListener('change', (evento) => {
 $('arquivo-pacote').addEventListener('cancel', () => {
   statusPacote('Nenhum arquivo escolhido. Toque em Escolher arquivo ZIP e selecione o pacote em Recentes ou Downloads.');
 });
+// Rotas alternativas de entrada do pacote, para quando a folha de
+// arquivos do iOS abre branca no aplicativo instalado: colar o ZIP
+// copiado no Arquivos e arrastar o arquivo para a tela. As duas caem
+// na mesma conferência do seletor.
+function receberArquivoSolto(arquivo) {
+  if (!arquivo) return false;
+  if (!/\.zip$/i.test(arquivo.name)) {
+    statusPacote(`“${arquivo.name}” não é o pacote ZIP da pauta. Cole ou arraste o arquivo .zip recebido.`);
+    return true;
+  }
+  carregarPacote(arquivo);
+  return true;
+}
+document.addEventListener('paste', (evento) => {
+  const arquivos = evento.clipboardData && evento.clipboardData.files;
+  if (arquivos && arquivos.length && receberArquivoSolto(arquivos[0])) evento.preventDefault();
+});
+document.addEventListener('dragover', (evento) => evento.preventDefault());
+document.addEventListener('drop', (evento) => {
+  evento.preventDefault();
+  const arquivos = evento.dataTransfer && evento.dataTransfer.files;
+  if (arquivos && arquivos.length) receberArquivoSolto(arquivos[0]);
+});
+// No aplicativo instalado, a rota do Safari fica visível e discreta:
+// lá a folha de arquivos abre normalmente neste aparelho.
+if (window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true) {
+  const rota = $('rota-safari');
+  if (rota) rota.hidden = false;
+}
 $('btn-desenhar').addEventListener('click', () => enfileirarDesenho($('quadro-escolhido').value));
 $('quadro-controle').addEventListener('change', (evento) => enfileirarDesenho(evento.target.value));
 $('quadro-escolhido').addEventListener('change', (evento) => enfileirarDesenho(evento.target.value));
