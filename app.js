@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.4.9';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.4.10';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -943,3 +943,7 @@ $('btn-limpar-temporarios').addEventListener('click', async () => {
     $('status-limpeza').textContent = 'Não foi possível limpar os temporários: ' + (erro.message || erro);
   }
 });
+
+// Abertura concluída: a vigia da página recolhe o cartão de recuperação.
+window.__renderizadorPronto = true;
+if ($('cartao-recuperacao')) $('cartao-recuperacao').hidden = true;
