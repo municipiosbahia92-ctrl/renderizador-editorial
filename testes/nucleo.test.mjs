@@ -328,15 +328,32 @@ test('pré-renderização leve amostra a peça inteira e traduz a fração', () 
   // 0,4205 da solicitação de referência e a resolução cheia só
   // 0,219 da efetiva — razão de 0,52. Com o fator nascido dessa
   // medição, a mesma amostra pede a solicitação que fecha a peça
-  // perto de 10,8 Mbps — um pouco abaixo do centro, porque o teto
-  // de 12 é duro —, e não os 23,3 Mbps que entregaram 9,72.
+  // perto de 10,6 Mbps — abaixo do centro, porque o teto
+  // de 12 é duro e o erro do fator já fechou uma peça em
+  // 12,006 —, e não os 23,3 Mbps que entregaram 9,72.
   const solicitadaBaixa = Math.round(36000000 / 9);
   const bytesCeu = Math.round(solicitadaBaixa * 0.4205 / 30 / 8) * 288;
   const ceu = taxaSolicitadaDaCalibracao({ bytesCalibracao: bytesCeu,
     quadrosCalibracao: 288, taxaSolicitadaCalibracaoBps: solicitadaBaixa });
-  assert.ok(ceu.taxaSolicitadaBps >= 46000000 &&
-    ceu.taxaSolicitadaBps <= 49000000, `ceu=${ceu.taxaSolicitadaBps}`);
-  assert.ok(Math.abs(ceu.taxaSolicitadaBps / 1000000 * 0.219 - 10.8) < 0.7);
+  assert.ok(ceu.taxaSolicitadaBps >= 44000000 &&
+    ceu.taxaSolicitadaBps <= 47000000, `ceu=${ceu.taxaSolicitadaBps}`);
+  assert.ok(Math.abs(ceu.taxaSolicitadaBps / 1000000 * 0.219 - 10.6) < 0.7);
+  // Medição real da 0.6.12 que fechou em 12,006 Mbps sem ajuste:
+  // amostra leve com fração de 0,6507 e fator contaminado de
+  // 0,6491 estimou 0,4224 e pediu 25,6 Mbps, mas a resolução
+  // cheia entregou fração de 0,469. Mirando 10,6, a mesma
+  // medição pede 25,1 Mbps e, repetindo a fração cheia,
+  // fecha perto de 11,77 — dentro da faixa, sem passar do teto.
+  const bytesChuva = Math.round(solicitadaBaixa * 0.6507 / 30 / 8) * 288;
+  const chuva = taxaSolicitadaDaCalibracao({ bytesCalibracao: bytesChuva,
+    quadrosCalibracao: 288, taxaSolicitadaCalibracaoBps: solicitadaBaixa,
+    fatorCorrecao: 0.6491 });
+  assert.ok(chuva.taxaSolicitadaBps >= 24800000 &&
+    chuva.taxaSolicitadaBps <= 25400000,
+    `chuva=${chuva.taxaSolicitadaBps}`);
+  assert.ok(chuva.taxaSolicitadaBps / 1000000 * 0.469 <= 12 &&
+    chuva.taxaSolicitadaBps / 1000000 * 0.469 >= 11.5,
+    `fecho=${chuva.taxaSolicitadaBps / 1000000 * 0.469}`);
   // Peça movimentada entrega fração grande na amostra: a
   // solicitação cai para a casa dos 23 Mbps.
   const bytesMovimento = Math.round(solicitadaBaixa * 0.85 / 30 / 8) * 288;
@@ -370,6 +387,17 @@ test('fator de tradução aprende a razão observada, sem piso antigo', () => {
     const aprendido = lerFatorCalibracao();
     assert.ok(aprendido > 0.50 && aprendido < 0.55,
       `aprendido=${aprendido}`);
+    // Renderização com ajuste da trava não ensina o fator: a
+    // solicitação mudou no caminho e a fração contra a efetiva
+    // ponderada contamina a tradução — foi assim que o fator
+    // caiu para 0,6491 e a peça seguinte fechou em 12,006 Mbps
+    // com razão verdadeira de 0,7208. Com três ajustes, o fator
+    // guardado não se move; sem ajuste, aprende a razão.
+    guardarFatorCalibracao(0.6507, 0.412, 3);
+    assert.equal(lerFatorCalibracao(), aprendido);
+    guardarFatorCalibracao(0.6507, 0.469, 0);
+    assert.ok(lerFatorCalibracao() > aprendido,
+      `semAjuste=${lerFatorCalibracao()}`);
   } finally {
     if (anterior === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = anterior;
@@ -598,7 +626,7 @@ test('calibragem leve antes, renderização completa uma única vez', async () =
       .quadrosAmostra, 288);
     assert.ok(resultado.relatorio.renderizacao.desempenho.calibracaoMs >= 0);
     assert.equal(resultado.relatorio.renderizacao.configuracaoVideo.taxaSolicitadaBps,
-      46700000);
+      45800000);
     assert.deepEqual(resultado.relatorio.renderizacao.taxaVideo.faixaVigenteMbps,
       [10, 12]);
     // Progresso honesto: preparando, calibragem com porcentagem da
@@ -635,7 +663,7 @@ test('peça fácil de comprimir fecha na faixa pela calibragem leve', async () =
   // resolução cheia entregando 0,219 — a tradução pelo fator
   // medido faz a solicitação já nascer alta, fechando a peça
   // entre 10 e 12 com cada quadro codificado uma única vez em
-  // resolução máxima, sem a trava precisar corrigir no caminho.
+  // resolução máxima, com a trava só entrando se a projeção encostar no piso.
   const codificadores = [];
   let quadroAtualPeca = 0;
   class VideoEncoderSimulado {
@@ -725,7 +753,12 @@ test('peça fácil de comprimir fecha na faixa pela calibragem leve', async () =
     assert.equal(codificadores
       .filter((c) => c.config && c.config.width === 1080)
       .reduce((t, c) => t + c.totalQuadros, 0), totalQuadros);
-    assert.deepEqual(resultado.relatorio.renderizacao.taxaVideo.ajustes, []);
+    // Mirando 10,6 com margem para o teto, a projeção no trecho
+    // final pode encostar no piso e a trava sobe uma vez, nomeada
+    // no relatório, fechando a peça na faixa sem segunda
+    // renderização.
+    assert.ok(resultado.relatorio.renderizacao.taxaVideo.ajustes.length <= 1,
+      `ajustes=${JSON.stringify(resultado.relatorio.renderizacao.taxaVideo.ajustes)}`);
     assert.ok(resultado.relatorio.renderizacao.taxaVideo
       .taxaSolicitadaBps > 40000000,
       `solicitada=${resultado.relatorio.renderizacao.taxaVideo.taxaSolicitadaBps}`);

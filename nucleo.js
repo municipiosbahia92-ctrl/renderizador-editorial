@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.6.12';
+export const VERSAO_APLICATIVO = '0.6.13';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -1759,7 +1759,18 @@ export class ErroCancelamento extends Error {
 const TAXA_VIDEO_BPS = 11000000;
 const TAXA_VIDEO_SOLICITADA_BPS = 29000000;
 const TAXA_VIDEO_ALVO_MBPS = 11;
-const TAXA_VIDEO_ALVO_CALIBRACAO_MBPS = 10.8;
+// Alvo da calibragem abaixo do centro, com margem maior para o
+// teto duro: na medição real da 0.6.12 a peça fechou em 12,006
+// Mbps sem nenhum ajuste da trava — a fração cheia entregue foi
+// 0,469 contra 0,4224 estimada (+11%), porque o fator aprendido
+// (0,6491) tinha sido contaminado pela renderização anterior,
+// em que a trava subiu a solicitação três vezes e a fração
+// contra a solicitação efetiva ponderada subestimou a fração
+// real deste conteúdo (razão verdadeira de 0,7208). Mirando
+// 10,6, a mesma medição pediria 25,1 Mbps e fecharia perto de
+// 11,77; e o fator só aprende de renderização sem ajuste da
+// trava, onde a fração cheia é comparável à da amostra.
+const TAXA_VIDEO_ALVO_CALIBRACAO_MBPS = 10.6;
 // Alvo da correção da trava de segurança: abaixo do centro da
 // faixa, porque o teto de 12 é duro e a projeção do restante tem
 // erro — na medição real que fechou em 12,06 Mbps, a calibragem
@@ -1976,7 +1987,9 @@ export function janelasCalibracaoTaxaVideo(totalQuadros) {
 // real, porque em baixa resolução o detalhe ocupa mais pixels
 // relativos e em resolução cheia o segmento ampliado comprime
 // fácil — estima a fração em 1080 × 1920. A solicitação final
-// mira o centro da faixa, 11 Mbps entregues, e fica entre 17 e
+// mira 10,6 Mbps entregues, abaixo do centro porque o teto de
+// 12 é duro e o erro do fator já empurrou um fechamento para
+// 12,006, e fica entre 17 e
 // 64 Mbps: abaixo disso a peça movimentada passaria do teto,
 // acima o céu parado não ganha qualidade, só arquivo maior.
 export function taxaSolicitadaDaCalibracao(medicao) {
@@ -2014,14 +2027,20 @@ export function lerFatorCalibracao() {
       ? fator : CALIBRACAO_FATOR_INICIAL;
   } catch (_) { return CALIBRACAO_FATOR_INICIAL; }
 }
-// Aprendizado do fator: cada renderização compara a fração que a
-// resolução cheia entregou de verdade com a fração medida na
-// pré-renderização leve, e o fator guardado anda a maior parte do
-// caminho até a razão observada, sem piso que impeça chegar nela.
-// Poucas peças bastam para a tradução ficar fiel a este aparelho
-// e a este tipo de conteúdo.
-export function guardarFatorCalibracao(fracaoBaixa, fracaoCheia) {
+// Aprendizado do fator: cada renderização sem ajuste da trava
+// compara a fração que a resolução cheia entregou de verdade com
+// a fração medida na pré-renderização leve, e o fator guardado
+// anda a maior parte do caminho até a razão observada, sem piso
+// que impeça chegar nela. Renderização com ajuste não ensina:
+// a solicitação mudou no caminho, a fração contra a solicitação
+// efetiva ponderada não é comparável à da amostra e contamina o
+// fator — foi assim que o fator caiu para 0,6491 e a peça
+// seguinte, sem ajuste, fechou em 12,006 Mbps, acima do teto,
+// com razão verdadeira de 0,7208.
+export function guardarFatorCalibracao(fracaoBaixa, fracaoCheia,
+    ajustesTrava = 0) {
   try {
+    if (ajustesTrava > 0) return;
     if (!globalThis.localStorage || !(fracaoBaixa > 0) ||
         !(fracaoCheia > 0)) return;
     const razao = Math.min(CALIBRACAO_FATOR_MAXIMO,
@@ -3471,9 +3490,15 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
           // meio Mbps, e corrigir em cima de 10,07 projetados
           // foi o que passou do teto na medição real. A trava
           // só entra com a projeção fora da faixa — abaixo do
-          // piso ou encostando no teto.
+          // piso ou encostando no teto. No lado do teto o
+          // disparo é mais cedo, acima de 11,60 projetados:
+          // a projeção herda o erro do fator de tradução e já
+          // subestimou o fechamento em mais de 1 Mbps, fechando
+          // em 12,006 sem nenhum ajuste; baixar a solicitação
+          // com margem ainda tem trecho para desfazer, passar
+          // do teto não tem.
           if (projecaoMbps !== null &&
-              (projecaoMbps < 10.05 || projecaoMbps > 11.75)) {
+              (projecaoMbps < 10.05 || projecaoMbps > 11.60)) {
             await ajustarTaxaVideo(quadro + 1,
               taxaEsperadaRestanteMbps, projecaoMbps);
           }
@@ -3586,14 +3611,18 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       guardarMedicaoTaxaVideo(Math.round(taxaSolicitadaEfetiva),
         conferencia.especificacoes.video.taxaMbps);
       // O fator que traduz a fração da pré-renderização leve para a
-      // resolução cheia aprende com esta peça: fração cheia medida
-      // contra a fração leve que a calibragem enxergou.
+      // resolução cheia aprende com esta peça quando a trava não
+      // ajustou a solicitação no caminho: fração cheia medida
+      // contra a fração leve que a calibragem enxergou, comparáveis
+      // porque a solicitação foi uma só do primeiro ao último
+      // quadro. Com ajuste, a medição não ensina o fator.
       if (calibracaoTaxaVideo &&
           calibracaoTaxaVideo.fracaoBaixaResolucao > 0 &&
           taxaSolicitadaEfetiva > 0) {
         guardarFatorCalibracao(calibracaoTaxaVideo.fracaoBaixaResolucao,
           conferencia.especificacoes.video.taxaMbps /
-            (taxaSolicitadaEfetiva / 1000000));
+            (taxaSolicitadaEfetiva / 1000000),
+          ajustesTaxaVideo.length);
       }
     }
     // Peça entregue: o ponto guardado cumpriu o papel e sai, com
