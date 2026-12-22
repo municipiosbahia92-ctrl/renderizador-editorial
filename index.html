@@ -3,27 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b1f3a">
+<meta name="theme-color" content="#06132B">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Renderizador">
 <title>Renderizador Editorial</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<style>html{background:#071426}body{background:#071426;color:#f4f8ff}</style>
-<link rel="stylesheet" href="styles.css?v=0.4.11">
+<style>html{background:#06132B}body{background:#06132B;color:#FFFFFF}</style>
+<link rel="stylesheet" href="styles.css?v=0.5.0">
 </head>
 <body>
 <a class="pular" href="#passo1">Pular para adicionar o pacote</a>
 <main>
   <header>
-    <p class="kicker">Sistema de Produção Editorial</p>
-    <h1>Renderizador Editorial</h1>
-    <p class="sub">Renderização completa neste aparelho · versão <span id="versao-app">0.4.11</span></p>
-    <p id="offline" role="status" aria-live="polite">Estado offline: conferindo…</p>
-    <button id="btn-buscar-atualizacao" class="secondary">Buscar atualização</button>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.4.11. Toque em Buscar atualização para conferir se há uma versão nova.</p>
+    <div class="marca">
+      <span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10 9.2v5.6L15 12z" fill="currentColor" stroke="none"/></svg></span>
+      <div>
+        <p class="kicker">Sistema de Produção Editorial</p>
+        <h1>Renderizador Editorial</h1>
+      </div>
+    </div>
+    <p class="sub">A peça nasce <strong>neste aparelho</strong>: pacote conferido, vídeo renderizado por hardware e salvo em Fotos, com matéria e legenda prontas para copiar.</p>
+    <div class="linha-estado">
+      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Estado offline: conferindo…</span></span>
+      <span class="pilula">Versão <span id="versao-app">0.5.0</span></span>
+      <button id="btn-buscar-atualizacao" class="secondary">Buscar atualização</button>
+    </div>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.5.0. Toque em Buscar atualização para conferir se há uma versão nova.</p>
   </header>
+
+  <nav class="trilha" aria-label="Etapas da renderização">
+    <button type="button" data-etapa="1" aria-current="step"><span class="num">1</span>Pacote</button>
+    <button type="button" data-etapa="2"><span class="num">2</span>Pauta</button>
+    <button type="button" data-etapa="3"><span class="num">3</span>Renderizar</button>
+    <button type="button" data-etapa="4"><span class="num">4</span>Salvar</button>
+  </nav>
 
   <section class="card" id="cartao-recuperacao" hidden aria-labelledby="titulo-recuperacao">
     <h2 id="titulo-recuperacao">O aplicativo não terminou de abrir</h2>
@@ -41,6 +56,7 @@
   </section>
 
   <section class="card" aria-labelledby="titulo-inicio">
+    <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v5"/></svg>Fluxo da peça</p>
     <h2 id="titulo-inicio">Como funciona</h2>
     <ol class="passos-resumo">
       <li><strong>Baixe o pacote ZIP</strong> pelo Drive ou salve o arquivo recebido nos seus documentos.</li>
@@ -48,16 +64,20 @@
       <li><strong>Toque em renderizar</strong> e acompanhe o progresso, quadro a quadro.</li>
       <li><strong>Salve o vídeo em Fotos</strong>, copie a matéria e a legenda na tela final e poste manualmente, como sempre.</li>
     </ol>
-    <p>Tudo acontece neste celular: o pacote não é enviado para servidor algum e o aplicativo não acessa suas contas.</p>
-    <button id="btn-comecar" class="primary">Adicionar pacote</button>
-    <button id="btn-ajuda-inicio" class="secondary">Ver ajuda passo a passo</button>
+    <p class="privacidade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Tudo acontece neste celular: o pacote não é enviado para servidor algum e o aplicativo não acessa suas contas.</span></p>
+    <div class="acoes-duplas">
+      <button id="btn-comecar" class="primary">Adicionar pacote</button>
+      <button id="btn-ajuda-inicio" class="secondary">Ver ajuda passo a passo</button>
+    </div>
   </section>
 
   <section class="card" id="cartao-passo1" aria-labelledby="passo1">
     <p class="passo">Passo 1 de 4</p>
     <h2 id="passo1" tabindex="-1">Adicione o pacote da pauta</h2>
     <p>Escolha o arquivo ZIP do pacote. Ele é lido em fluxo, conferido arquivo a arquivo e guardado no armazenamento privado deste aparelho. Nada sai do celular.</p>
-    <p class="rotulo-arquivo"><strong>Escolher arquivo ZIP</strong></p>
+    <div class="zona-pacote">
+      <span class="icone-zip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span>
+      <p class="rotulo-arquivo">Escolher arquivo ZIP</p>
     <!-- Sem filtro de tipo (accept): no aplicativo instalado na tela de
          início, o iOS traduz o filtro para tipos do sistema e a folha de
          arquivos pode vir vazia ou com o pacote indisponível, enquanto no
@@ -65,6 +85,7 @@
          todos os arquivos nos dois caminhos e o aplicativo confere a
          extensão e o conteúdo do pacote ao receber. -->
     <input id="arquivo-pacote" type="file" aria-label="Escolher arquivo ZIP do pacote">
+    </div>
     <p class="dica-arquivo">A tela de arquivos do iPhone se abre em seguida, mostrando todos os arquivos. O pacote costuma estar em <strong>Recentes</strong> ou <strong>Downloads</strong>; toque no arquivo <strong>.zip</strong> da pauta. Se a tela vier vazia, toque em <strong>Explorar</strong> e procure em Downloads. Se a folha de arquivos abrir branca no aplicativo instalado, cancele, confira a versão no cabeçalho e veja na Ajuda o caminho da tela branca e do escudo de segurança do Safari.</p>
     <progress id="progresso-pacote" max="1" value="0" hidden aria-label="Progresso da leitura e conferência do pacote"></progress>
     <p id="status-pacote" role="status" aria-live="polite">Pronto para receber o pacote.</p>
@@ -88,11 +109,13 @@
     </div>
     <ul id="especificacoes-pauta" class="especificacoes"></ul>
     <p class="aviso-preparo"><strong>Antes de renderizar:</strong> aparelho na tomada, aplicativo aberto e tela acesa durante todo o processo.</p>
-    <button id="btn-renderizar-topo" class="primary">Começar renderização</button>
-    <button id="btn-trocar-pacote" class="secondary">Trocar pacote</button>
+    <div class="acoes-duplas">
+      <button id="btn-renderizar-topo" class="primary">Começar renderização</button>
+      <button id="btn-trocar-pacote" class="secondary">Trocar pacote</button>
+    </div>
     <h3>Prévia dos quadros desenhados neste aparelho</h3>
     <div class="quadros-declarados" id="quadros-declarados" aria-label="Quadros declarados da prévia"></div>
-    <canvas id="previa" width="1080" height="1920" role="img" aria-label="Prévia do quadro desenhado no aparelho"></canvas>
+    <div class="moldura"><canvas id="previa" width="1080" height="1920" role="img" aria-label="Prévia do quadro desenhado no aparelho"></canvas></div>
     <p id="status-quadro" role="status" aria-live="polite"></p>
     <label class="campo-quadro" for="quadro-escolhido">
       Quadro
@@ -108,9 +131,11 @@
     <h2 id="passo3" tabindex="-1">Renderize o vídeo neste aparelho</h2>
     <p>O desenho, a codificação H.264 e AAC e a montagem do MP4 acontecem aqui, usando o processamento do celular. Mantenha o aplicativo aberto, a tela acesa e, se puder, o aparelho na tomada.</p>
     <button id="btn-renderizar" class="primary">Começar renderização</button>
-    <progress id="progresso-render" max="1" value="0" hidden aria-label="Progresso da renderização"></progress>
-    <p class="percentual" id="percentual-render" hidden aria-hidden="true">0%</p>
-    <p class="quadro-atual" id="quadro-render" hidden></p>
+    <div class="painel-render">
+      <progress id="progresso-render" max="1" value="0" hidden aria-label="Progresso da renderização"></progress>
+      <p class="percentual" id="percentual-render" hidden aria-hidden="true">0%</p>
+      <p class="quadro-atual" id="quadro-render" hidden></p>
+    </div>
     <dl class="medidas" id="medidas-render" hidden>
       <div><dt>Etapa</dt><dd id="medida-etapa">—</dd></div>
       <div><dt>Tempo decorrido</dt><dd id="medida-decorrido">—</dd></div>
@@ -125,7 +150,7 @@
   <section class="card" id="cartao-pronto" hidden aria-labelledby="passo4">
     <p class="passo">Passo 4 de 4</p>
     <h2 id="passo4" tabindex="-1">Vídeo pronto</h2>
-    <video id="video-pronto" controls playsinline preload="metadata" aria-label="Vídeo renderizado, pronto para assistir e salvar"></video>
+    <div class="moldura"><video id="video-pronto" controls playsinline preload="metadata" aria-label="Vídeo renderizado, pronto para assistir e salvar"></video></div>
     <p id="resumo-pronto"></p>
     <p id="aviso-pronto" role="alert" hidden></p>
     <ul id="conferencias-pronto" class="resultados"></ul>
@@ -149,6 +174,7 @@
   </section>
 
   <section class="card" id="cartao-ajuda" aria-labelledby="titulo-ajuda">
+    <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.8-.9 1.7M12 17v.01"/></svg>Suporte</p>
     <h2 id="titulo-ajuda" tabindex="-1">Ajuda</h2>
     <details>
       <summary>Baixar o pacote e encontrá-lo no aparelho</summary>
@@ -183,6 +209,7 @@
   </section>
 
   <section class="card" aria-labelledby="titulo-configuracoes">
+    <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h4M12 16h8"/><circle cx="16" cy="8" r="2.2"/><circle cx="10" cy="16" r="2.2"/></svg>Preferências</p>
     <h2 id="titulo-configuracoes">Configurações</h2>
     <label class="opcao">
       <input id="config-previa" type="checkbox" checked>
@@ -195,10 +222,11 @@
     <p id="espaco-temporarios" role="status" aria-live="polite">Espaço dos temporários: conferindo…</p>
     <button id="btn-limpar-temporarios" class="secondary">Limpar arquivos temporários</button>
     <p id="status-limpeza" role="status" aria-live="polite"></p>
-    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.4.11</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
+    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.5.0</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
   </section>
 
   <section class="card">
+    <p class="eyebrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg>Diagnóstico</p>
     <h2>Sondagem do aparelho</h2>
     <p>Conferência das capacidades de codificação, armazenamento e salvamento em Fotos, como na versão inicial.</p>
     <button id="btn-sondar" class="secondary">Conferir aparelho</button>
@@ -212,6 +240,7 @@
       <pre id="detalhes">{}</pre>
     </details>
   </section>
+  <p class="rodape">Renderizador Editorial · processamento local neste aparelho<br>Nenhum pacote, vídeo ou dado editorial passa pela hospedagem.</p>
 </main>
 <script>
 // Vigia de abertura, independente do aplicativo: se o módulo principal
@@ -271,6 +300,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.4.11"></script>
+<script type="module" src="app.js?v=0.5.0"></script>
 </body>
 </html>

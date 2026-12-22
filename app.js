@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.4.11';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.0';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -945,3 +945,42 @@ $('btn-limpar-temporarios').addEventListener('click', async () => {
 // Abertura concluída: a vigia da página recolhe o cartão de recuperação.
 window.__renderizadorPronto = true;
 if ($('cartao-recuperacao')) $('cartao-recuperacao').hidden = true;
+
+// Trilha de etapas (somente apresentação): reflete o estado real dos
+// cartões e leva ao cartão da etapa tocada, sem tocar no fluxo.
+(function trilhaDeEtapas() {
+  const botoes = [...document.querySelectorAll('.trilha button[data-etapa]')];
+  if (!botoes.length) return;
+  const cartoes = { 1: 'cartao-passo1', 2: 'cartao-pauta', 3: 'cartao-render', 4: 'cartao-pronto' };
+  function etapaAtual() {
+    if (!$('cartao-pronto').hidden) return 4;
+    if (!$('progresso-render').hidden) return 3;
+    if (!$('cartao-pauta').hidden) return 2;
+    return 1;
+  }
+  function sincronizar() {
+    const atual = etapaAtual();
+    for (const botao of botoes) {
+      const etapa = Number(botao.dataset.etapa);
+      botao.classList.toggle('feita', etapa < atual);
+      if (etapa === atual) botao.setAttribute('aria-current', 'step');
+      else botao.removeAttribute('aria-current');
+      botao.querySelector('.num').textContent = etapa < atual ? '✓' : String(etapa);
+    }
+  }
+  for (const botao of botoes) {
+    botao.addEventListener('click', () => {
+      const cartao = $(cartoes[botao.dataset.etapa]);
+      if (cartao && !cartao.hidden) {
+        cartao.scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
+      } else if (botao.dataset.etapa === '1') {
+        $('cartao-passo1').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
+      }
+    });
+  }
+  const observador = new MutationObserver(sincronizar);
+  for (const id of ['cartao-pauta', 'cartao-render', 'cartao-pronto', 'progresso-render']) {
+    observador.observe($(id), { attributes: true, attributeFilter: ['hidden'] });
+  }
+  sincronizar();
+})();
