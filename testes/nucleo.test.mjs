@@ -310,6 +310,7 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
 });
 
 import { taxaVideoSolicitadaAjustada, projecaoFechamentoTaxaVideo,
+  decisaoAjusteTaxaVideo, distribuicaoCalibracaoTaxaVideo,
   janelasCalibracaoTaxaVideo,
   taxaSolicitadaDaCalibracao } from '../nucleo.js';
 
@@ -387,18 +388,18 @@ test('controle de orçamento corrige cedo pelo byte real entregue', () => {
   assert.equal(quieta, 27000000);
 });
 
-test('projeção é só o byte entregue, sem previsão de janela', () => {
+test('projeção amortecida pelo acumulado, sem perseguir o trecho', () => {
   const bytesDe = (mbps, quadros) =>
     Math.round(mbps * 1000000 / 8 * (quadros / 30));
   // Céu parado entregando 6,18: projeção abaixo do piso já no
-  // primeiro controle, disparando a correção cedo.
+  // primeiro controle, disparando a correção cedo e forte.
   const ceu = projecaoFechamentoTaxaVideo({
     quadrosFeitos: 120, totalQuadros: 2647,
     bytesFeitos: bytesDe(6.178, 120),
     taxaEntregueTrechoMbps: 6.178,
     taxaSolicitadaBps: 30900000, taxaSolicitadaMediaBps: 30900000,
     expoenteResposta: 0.52 });
-  assert.ok(ceu.projecaoMbps < 10.15, `ceu=${ceu.projecaoMbps}`);
+  assert.ok(ceu.projecaoMbps < 10.12, `ceu=${ceu.projecaoMbps}`);
   // Chuva entregando 10,31 até o quadro 2.080: projeção dentro
   // da faixa, sem correção — foi perseguir o centro a partir de
   // projeção dentro da faixa que passou do teto em 12,06.
@@ -408,10 +409,112 @@ test('projeção é só o byte entregue, sem previsão de janela', () => {
     taxaEntregueTrechoMbps: 10.305,
     taxaSolicitadaBps: 23400000, taxaSolicitadaMediaBps: 23400000,
     expoenteResposta: 0.44 });
-  assert.ok(chuva.projecaoMbps >= 10.15 && chuva.projecaoMbps <= 11.55,
+  assert.ok(chuva.projecaoMbps >= 10.12 && chuva.projecaoMbps <= 11.58,
     `chuva=${chuva.projecaoMbps}`);
   assert.equal(projecaoFechamentoTaxaVideo({
     quadrosFeitos: 3060, totalQuadros: 3060, bytesFeitos: 1 }), null);
+});
+
+test('distribuição da calibragem projeta o restante sem oscilar', () => {
+  const bytesDe = (mbps, quadros) =>
+    Math.round(mbps * 1000000 / 8 * (quadros / 30));
+  // Calibragem como a do relatório da chuva: curva global
+  // entregando 5,231 Mbps a 16 pedidos e 14,658 a 48, solicitação
+  // nascida em 34,7 Mbps mirando 10,8 entregues.
+  const janelaUniforme = (inicio) => ({ inicio, quadros: 24,
+    bytes: [bytesDe(5.231, 24), bytesDe(14.658, 24)],
+    bytesChave: [bytesDe(1.2, 24), bytesDe(2.4, 24)] });
+  const calibracao = { expoenteResposta: 0.9378,
+    medicoes: [
+      { taxaSolicitadaBps: 16000000, taxaEntregueMbps: 5.231 },
+      { taxaSolicitadaBps: 48000000, taxaEntregueMbps: 14.658 }],
+    janelasDetalhe: Array.from({ length: 8 },
+      (_, i) => janelaUniforme(i * 382)) };
+  const distribuicao = distribuicaoCalibracaoTaxaVideo(
+    calibracao, 1200, 3060, 34700000);
+  assert.ok(Math.abs(distribuicao.restanteMbps - 10.8) < 0.35,
+    `restante=${distribuicao.restanteMbps}`);
+  // Trecho recente oscilando entre cena fácil e movimentada —
+  // 7 e 15 Mbps, como nos relatórios reais — não arrasta a
+  // projeção para fora da faixa: quem projeta é o acumulado real
+  // e a distribuição da calibragem, o trecho é só sinal.
+  const projetar = (trecho) => projecaoFechamentoTaxaVideo({
+    quadrosFeitos: 1200, totalQuadros: 3060,
+    bytesFeitos: bytesDe(10.9, 1200),
+    taxaEntregueTrechoMbps: trecho,
+    taxaSolicitadaBps: 34700000, taxaSolicitadaMediaBps: 34700000,
+    calibracao, expoenteResposta: 0.9378 });
+  const facil = projetar(7);
+  const movimentado = projetar(15);
+  for (const projecao of [facil, movimentado]) {
+    assert.ok(projecao.projecaoMbps >= 10.12 &&
+      projecao.projecaoMbps <= 11.58,
+      `projecao=${projecao.projecaoMbps}`);
+  }
+  assert.ok(movimentado.taxaEsperadaRestanteMbps -
+    facil.taxaEsperadaRestanteMbps < 1.3,
+    `esperadas=${facil.taxaEsperadaRestanteMbps}/` +
+    `${movimentado.taxaEsperadaRestanteMbps}`);
+  // Fatia movimentada ainda por vir entra na distribuição do
+  // restante, sem esperar o byte dela chegar para enxergar.
+  const comPico = { ...calibracao,
+    janelasDetalhe: calibracao.janelasDetalhe.map((janela, i) => i < 7
+      ? janela
+      : { ...janela, bytes: [bytesDe(12, 24), bytesDe(30, 24)] }) };
+  const distribuicaoPico = distribuicaoCalibracaoTaxaVideo(
+    comPico, 1200, 3060, 34700000);
+  assert.ok(distribuicaoPico.restanteMbps >
+    distribuicaoPico.decorridaMbps + 0.8,
+    `pico=${distribuicaoPico.decorridaMbps}/` +
+    `${distribuicaoPico.restanteMbps}`);
+  assert.equal(distribuicaoCalibracaoTaxaVideo(null, 120, 3060, 1), null);
+});
+
+test('histerese, espera e reversão seguram a oscilação do controle', () => {
+  const base = { quadrosFeitos: 1200, totalQuadros: 3060,
+    ajustesFeitos: 2, quadrosDesdeUltimoAjuste: 600,
+    direcaoUltimoAjuste: 1 };
+  // Projeção dentro da faixa não mexe em nada.
+  assert.equal(decisaoAjusteTaxaVideo(
+    { ...base, projecaoMbps: 11.2 }).ajustar, false);
+  // Fora da faixa, mas logo depois do ajuste anterior: espera
+  // assentar em vez de perseguir o trecho seguinte.
+  assert.equal(decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 9.9,
+    quadrosDesdeUltimoAjuste: 120 }).ajustar, false);
+  // Reversão de direção sem evidência forte espera; com projeção
+  // abaixo do piso, corrige.
+  assert.equal(decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 11.6,
+    quadrosDesdeUltimoAjuste: 360 }).ajustar, false);
+  assert.equal(decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 11.8,
+    quadrosDesdeUltimoAjuste: 360 }).ajustar, true);
+  // Desvio acumulado grande fura espera e reversão, cedo ou tarde.
+  const severo = decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 9.4,
+    quadrosDesdeUltimoAjuste: 120, direcaoUltimoAjuste: -1 });
+  assert.equal(severo.ajustar, true);
+  assert.equal(severo.severo, true);
+  assert.equal(decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 12.1,
+    quadrosDesdeUltimoAjuste: 120 }).severo, true);
+  // Teto de ajustes por peça, salvo desvio grande.
+  assert.equal(decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 9.9,
+    ajustesFeitos: 10 }).ajustar, false);
+  assert.equal(decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 9.4,
+    ajustesFeitos: 10 }).ajustar, true);
+  // Passo encolhe depois dos primeiros controles: mesma razão,
+  // ajuste tardio mexe menos que o cedo.
+  const bytesDe = (mbps, quadros) =>
+    Math.round(mbps * 1000000 / 8 * (quadros / 30));
+  const estado = { quadrosFeitos: 1440, totalQuadros: 3060,
+    bytesVideoFeitos: bytesDe(10.2, 1440), quadrosTrecho: 240,
+    bytesTrecho: bytesDe(9, 240), taxaSolicitadaTrechoBps: 34000000,
+    taxaSolicitadaMediaBps: 34000000, taxaEsperadaRestanteMbps: 9,
+    projecaoMbps: 9.9, expoenteResposta: 0.8 };
+  const cedo = taxaVideoSolicitadaAjustada(
+    { ...estado, ajustesFeitos: 0 });
+  const tarde = taxaVideoSolicitadaAjustada(
+    { ...estado, ajustesFeitos: 5 });
+  assert.ok(cedo > tarde && tarde > 34000000,
+    `cedo=${cedo} tarde=${tarde}`);
+  assert.ok(tarde / 34000000 < 1.15, `tarde=${tarde}`);
 });
 
 test('calibragem pela curva deste conteúdo antes, renderização completa uma única vez', async () => {
@@ -640,15 +743,13 @@ test('conteúdo heterogêneo fecha na faixa pela curva e pelo orçamento', async
     const resultado = await renderizarPacote(pacote,
       { desenhar: async (_ctx, quadro) => { quadroAtualPeca = quadro; } },
       {});
-    // Amostra nas duas taxas à parte; cada quadro da peça uma
-    // única vez em resolução máxima.
-    assert.equal(codificadores
-      .filter((c) => c.config &&
-        [16000000, 48000000].includes(c.config.bitrate))
+    // Amostra nas duas taxas à parte — os dois primeiros
+    // codificadores criados —; cada quadro da peça uma única vez
+    // em resolução máxima, mesmo se um ajuste do controle pedir
+    // exatamente uma das taxas da amostra.
+    assert.equal(codificadores.slice(0, 2)
       .reduce((t, c) => t + c.totalQuadros, 0), 384);
-    assert.equal(codificadores
-      .filter((c) => c.config &&
-        ![16000000, 48000000].includes(c.config.bitrate))
+    assert.equal(codificadores.slice(2)
       .reduce((t, c) => t + c.totalQuadros, 0), totalQuadros);
     // O controle de orçamento corrige quando o caráter muda,
     // nomeado no relatório, sem segunda renderização.
