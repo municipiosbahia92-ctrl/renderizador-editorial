@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.7.5';
+export const VERSAO_APLICATIVO = '0.7.6';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -4496,20 +4496,24 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         cenaMedidaAtual.fases[fase] += ms;
       };
       const inicioDesenho = performance.now();
-      // Vinheta em quadro cheio vai direta ao codificador, sem
-      // desenhar no canvas e fotografar o canvas de volta; nos
-      // quadros de prévia o canvas é desenhado para a tela mostrar
-      // o quadro vigente, e o restante da composição desenha como
-      // sempre.
+      // Prévia e codificação são caminhos independentes, em
+      // qualquer peça: a vinheta em quadro cheio vai direta ao
+      // codificador em todos os quadros dela, inclusive nos de
+      // prévia, e o canvas desenhado nesses quadros serve só para
+      // a tela mostrar o quadro vigente. A vinheta inteira anda
+      // pelo mesmo caminho de pixel, sem um quadro a cada segundo
+      // passar pela ida e volta do RGB do canvas no meio dos
+      // quadros diretos; o restante da composição desenha e
+      // codifica pelo canvas como sempre.
       const previaDevida = opcoes.aoQuadro &&
         (quadro % 30 === 0 || quadro === totalQuadros - 1);
-      const detalheDireto = !previaDevida &&
-          renderizador.quadroDiretoDetalhado
+      const detalheDireto = renderizador.quadroDiretoDetalhado
         ? await renderizador.quadroDiretoDetalhado(quadro)
-        : !previaDevida && renderizador.quadroDireto
+        : renderizador.quadroDireto
           ? { quadroFonte: await renderizador.quadroDireto(quadro),
               motivo: null }
-          : { quadroFonte: null, motivo: 'previa-na-tela' };
+          : { quadroFonte: null,
+              motivo: 'caminho-direto-indisponivel' };
       const direto = detalheDireto.quadroFonte;
       if (direto) {
         cenaMedidaAtual.caminhoDiretoQuadros++;
@@ -4524,7 +4528,13 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
             detalheDireto.camadasAtivas;
         }
       }
-      if (!direto) await renderizador.desenhar(ctx, quadro);
+      // Desenho no canvas quando a codificação nasce dele ou
+      // quando a prévia pede o quadro na tela; com quadro direto
+      // e prévia devida, o desenho é só para a tela e quem entra
+      // no codificador continua sendo o quadro direto.
+      if (!direto || previaDevida) {
+        await renderizador.desenhar(ctx, quadro);
+      }
       const msDesenho = performance.now() - inicioDesenho;
       desempenho.desenhoEDecodificacaoMs += msDesenho;
       registrarFaseRelatorio('desenhoEDecodificacaoMs', msDesenho);

@@ -1587,14 +1587,146 @@ test('relatório nomeia o caminho direto por cena, com o motivo do canvas', asyn
           retomadaMs: 0 } },
       { indice: 1, quadrosRenderizados: 150, paredeMs: 1000,
         taxaSolicitadaPonderada: 20000000 * 150,
-        caminhoDiretoQuadros: 145, caminhoCanvasQuadros: 5,
-        motivosCanvas: { 'previa-na-tela': 5 },
+        caminhoDiretoQuadros: 150, caminhoCanvasQuadros: 0,
+        motivosCanvas: {},
         fases: { desenhoEDecodificacaoMs: 200, codificacaoMs: 100,
           esperaFilaVideoMs: 500, esperaEscritaMs: 0, ajusteTaxaMs: 0,
           retomadaMs: 0 } }] });
   const vinhetaCena = cenas.find((cena) => cena.tipo === 'vinheta');
   assert.equal(vinhetaCena.caminho.predominante, 'direto');
-  assert.equal(vinhetaCena.caminho.diretoQuadros, 145);
-  assert.deepEqual(vinhetaCena.caminho.motivosCanvas,
-    { 'previa-na-tela': 5 });
+  assert.equal(vinhetaCena.caminho.diretoQuadros, 150);
+  assert.equal(vinhetaCena.caminho.canvasQuadros, 0);
+  assert.deepEqual(vinhetaCena.caminho.motivosCanvas, {});
+});
+
+test('prévia na tela não desvia a vinheta do caminho direto', async () => {
+  // Prévia e codificação independentes em qualquer peça: com a
+  // prévia ligada, os quadros de prévia da vinheta desenham no
+  // canvas só para a tela e quem entra no codificador é o quadro
+  // direto, como nos demais quadros dela — a vinheta inteira pelo
+  // mesmo caminho de pixel, sem quadro avulso pelo RGB do canvas.
+  const quadroFonteVinheta = { displayWidth: 1080, displayHeight: 1920,
+    codedWidth: 1080, codedHeight: 1920, rotation: 0 };
+  const codificados = [];
+  let instanciasVideo = 0;
+  class VideoEncoderSimulado {
+    static async isConfigSupported(config) { return { supported: true, config }; }
+    constructor({ output }) {
+      this.output = output; this.encodeQueueSize = 0;
+      this.instancia = instanciasVideo++;
+    }
+    configure() {}
+    encode(quadro, { keyFrame }) {
+      codificados.push({ instancia: this.instancia,
+        quadro: Math.round(quadro.timestamp * 30 / 1000000),
+        fonte: quadro.fonte });
+      const dados = new Uint8Array(45000);
+      this.output({ byteLength: dados.length, timestamp: quadro.timestamp,
+        type: keyFrame ? 'key' : 'delta',
+        copyTo: (destino) => destino.set(dados) },
+      { decoderConfig: { description: new Uint8Array(
+        [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
+    }
+    async flush() {}
+    close() {}
+  }
+  class AudioEncoderSimulado {
+    static async isConfigSupported(config) { return { supported: true, config }; }
+    constructor({ output }) { this.output = output; this.encodeQueueSize = 0; }
+    configure() {}
+    encode() {}
+    async flush() {
+      const dados = new Uint8Array(48000);
+      this.output({ byteLength: dados.length, timestamp: 0,
+        duration: 3000000, copyTo: (destino) => destino.set(dados) },
+      { decoderConfig: { description: new Uint8Array([0x11, 0x90]) } });
+    }
+    close() {}
+  }
+  const anteriores = {};
+  for (const nome of ['VideoEncoder', 'AudioEncoder', 'AudioData',
+    'VideoFrame', 'OffscreenCanvas']) anteriores[nome] = globalThis[nome];
+  globalThis.VideoEncoder = VideoEncoderSimulado;
+  globalThis.AudioEncoder = AudioEncoderSimulado;
+  globalThis.AudioData = class {
+    constructor(opcoes) { Object.assign(this, opcoes); } close() {} };
+  globalThis.VideoFrame = class {
+    constructor(fonte, opcoes) { this.fonte = fonte; Object.assign(this, opcoes); }
+    close() {} };
+  globalThis.OffscreenCanvas = class {
+    constructor(largura, altura) { this.width = largura; this.height = altura; }
+    getContext() { return {}; }
+  };
+  try {
+    const amostras = 48000 * 3;
+    const wav = new Uint8Array(44 + amostras * 4);
+    const vista = new DataView(wav.buffer);
+    const texto = (pos, valor) => wav.set(new TextEncoder().encode(valor), pos);
+    texto(0, 'RIFF'); texto(8, 'WAVE'); texto(12, 'fmt '); texto(36, 'data');
+    vista.setUint32(16, 16, true); vista.setUint16(20, 1, true);
+    vista.setUint16(22, 2, true); vista.setUint32(24, 48000, true);
+    vista.setUint16(34, 16, true); vista.setUint32(40, amostras * 4, true);
+    const pacote = {
+      manifesto: { pacote_id: 'teste', hash_pacote: 'a'.repeat(64),
+        producao: { portal: 'municipios-bahia', manchete: 'Teste',
+          slug: 'teste-previa-vinheta', hash_montagem: 'b'.repeat(64) } },
+      linha: { duracao_quadros: 90, fim_narracao_quadro: 60,
+        audio: { arquivo: 'audio/audio-master.wav' },
+        camadas: [
+          { id: 'cena', tipo: 'segmento-video', ordem: 1,
+            arquivo: 'midia/segmento-001.mp4', fonte_quadro_inicial: 0,
+            inicio_quadro: 0, fim_quadro: 60,
+            destino: { x: 0, y: 0, largura: 1080, altura: 1401 } },
+          { id: 'vinheta', tipo: 'vinheta', ordem: 1,
+            arquivo: 'midia/vinheta.mp4', fonte_quadro_inicial: 0,
+            inicio_quadro: 60, fim_quadro: 90,
+            destino: { x: 0, y: 0, largura: 1080, altura: 1920 } },
+        ] },
+      arquivo: async () => new Blob([wav]),
+    };
+    const desenhados = [];
+    const previas = [];
+    const renderizador = {
+      desenhar: async (_ctx, quadro) => { desenhados.push(quadro); },
+      quadroDireto: async (quadro) =>
+        quadro >= 60 ? quadroFonteVinheta : null,
+      quadroDiretoDetalhado: async (quadro) => quadro >= 60
+        ? { quadroFonte: quadroFonteVinheta, motivo: 'direto' }
+        : { quadroFonte: null, motivo: 'camada-nao-vinheta' },
+    };
+    const resultado = await renderizarPacote(pacote, renderizador, {
+      aoQuadro: (_canvas, quadro) => { previas.push(quadro); } });
+    // Prévia atualizou uma vez por segundo e no último quadro,
+    // inclusive dentro da vinheta.
+    assert.deepEqual(previas, [0, 30, 60, 89]);
+    // Os quadros de prévia da vinheta foram desenhados para a
+    // tela, sem que isso mudasse o que foi codificado.
+    assert.ok(desenhados.includes(60) && desenhados.includes(89));
+    // Codificadores da calibragem são as duas primeiras
+    // instâncias; da renderização completa em diante, a vinheta
+    // inteira entrou pelo quadro direto e o conteúdo pelo canvas.
+    const daPeca = codificados.filter((c) => c.instancia >= 2);
+    assert.equal(daPeca.length, 90);
+    for (const codificado of daPeca) {
+      if (codificado.quadro >= 60) {
+        assert.equal(codificado.fonte, quadroFonteVinheta,
+          `quadro ${codificado.quadro} da vinheta fora do direto`);
+      } else {
+        assert.notEqual(codificado.fonte, quadroFonteVinheta);
+      }
+    }
+    const vinhetaCena = resultado.relatorio.renderizacao.cenas
+      .find((cena) => cena.tipo === 'vinheta');
+    assert.equal(vinhetaCena.caminho.diretoQuadros, 30);
+    assert.equal(vinhetaCena.caminho.canvasQuadros, 0);
+    assert.deepEqual(vinhetaCena.caminho.motivosCanvas, {});
+    assert.deepEqual(
+      resultado.relatorio.renderizacao.taxaVideo.faixaVigenteMbps,
+      [10, 12]);
+  } finally {
+    for (const [nome, valor] of Object.entries(anteriores)) {
+      if (valor === undefined) delete globalThis[nome];
+      else globalThis[nome] = valor;
+    }
+  }
 });
