@@ -1,8 +1,15 @@
-const CACHE = 'renderizador-editorial-v0.4.7';
-const ASSETS = ['./', './index.html', './styles.css', './app.js', './nucleo.js',
+// Cada versão do aplicativo é guardada e servida inteira, de uma vez:
+// página, estilo e scripts da mesma versão, com endereços versionados.
+// A atualização baixa a versão nova completa para a cópia dela e só
+// assume quando o editor confirma fora de uma renderização; até lá, a
+// versão em uso segue inteira, sem mistura de arquivos entre versões.
+const CACHE = 'renderizador-editorial-v0.4.8';
+const ASSETS = ['./', './index.html', './styles.css?v=0.4.8',
+  './app.js?v=0.4.8', './nucleo.js?v=0.4.8',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(
+    ASSETS.map((asset) => new Request(asset, { cache: 'reload' })))));
 });
 self.addEventListener('activate', (event) => {
   event.waitUntil(caches.keys()
@@ -12,16 +19,19 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
-  const caminho = './' + url.pathname.slice(new URL(self.registration.scope).pathname.length);
-  const ehArquivoDoAplicativo = ASSETS.includes(caminho) || url.pathname.endsWith('/');
+  const caminho = './' + url.pathname.slice(new URL(self.registration.scope).pathname.length)
+    + url.search;
+  const navegacao = event.request.mode === 'navigate';
+  const ehArquivoDoAplicativo = ASSETS.includes(caminho) || navegacao;
   if (!ehArquivoDoAplicativo) return;
-  // Rede primeiro para a versão nova chegar ao aparelho; sem internet,
-  // a cópia guardada abre o aplicativo inteiro.
-  event.respondWith(fetch(event.request).then((resposta) => {
-    const copia = resposta.clone();
-    caches.open(CACHE).then((cache) => cache.put(event.request, copia));
+  event.respondWith(caches.open(CACHE).then(async (cache) => {
+    const guardado = await cache.match(navegacao ? './index.html' : event.request,
+      { ignoreSearch: navegacao });
+    if (guardado) return guardado;
+    const resposta = await fetch(event.request);
+    if (resposta.ok) cache.put(event.request, resposta.clone());
     return resposta;
-  }).catch(() => caches.match(event.request, { ignoreSearch: true })));
+  }));
 });
 
 // A versão nova só assume quando o editor confirma fora de uma

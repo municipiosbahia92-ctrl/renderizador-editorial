@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.4.8';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -732,10 +732,10 @@ async function renderizar(opcoes = {}) {
       $('aviso-pronto').textContent = '';
       $('aviso-pronto').hidden = true;
     }
-    $('texto-materia').value = pacoteAtual.textos.materia;
-    $('texto-legenda').value = pacoteAtual.textos.legenda;
-    $('status-copiar-materia').textContent = '';
-    $('status-copiar-legenda').textContent = '';
+    if ($('texto-materia')) $('texto-materia').value = pacoteAtual.textos?.materia || '';
+    if ($('texto-legenda')) $('texto-legenda').value = pacoteAtual.textos?.legenda || '';
+    if ($('status-copiar-materia')) $('status-copiar-materia').textContent = '';
+    if ($('status-copiar-legenda')) $('status-copiar-legenda').textContent = '';
     $('cartao-pronto').hidden = false;
     $('passo4').focus({ preventScroll: true });
     statusRender(defeitos.length
@@ -826,9 +826,11 @@ async function copiarTexto(idTexto, idStatus, nome) {
   }
   $(idStatus).textContent = `${nome[0].toUpperCase() + nome.slice(1)} copiada.`;
 }
-$('btn-copiar-materia').addEventListener('click', () =>
+// Elementos opcionais da tela final: uma página guardada de versão
+// anterior, sem os textos da postagem, segue abrindo e renderizando.
+$('btn-copiar-materia')?.addEventListener('click', () =>
   copiarTexto('texto-materia', 'status-copiar-materia', 'matéria'));
-$('btn-copiar-legenda').addEventListener('click', () =>
+$('btn-copiar-legenda')?.addEventListener('click', () =>
   copiarTexto('texto-legenda', 'status-copiar-legenda', 'legenda'));
 $('btn-salvar-fotos').addEventListener('click', salvarEmFotos);
 $('btn-relatorio-render').addEventListener('click', compartilharRelatorioRender);
