@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.6.10';
+export const VERSAO_APLICATIVO = '0.6.11';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -1759,7 +1759,19 @@ export class ErroCancelamento extends Error {
 const TAXA_VIDEO_BPS = 11000000;
 const TAXA_VIDEO_SOLICITADA_BPS = 29000000;
 const TAXA_VIDEO_ALVO_MBPS = 11;
-const TAXA_VIDEO_ALVO_CALIBRACAO_MBPS = 11.0;
+const TAXA_VIDEO_ALVO_CALIBRACAO_MBPS = 10.8;
+// Alvo da correção da trava de segurança: abaixo do centro da
+// faixa, porque o teto de 12 é duro e a projeção do restante tem
+// erro — na medição real que fechou em 12,06 Mbps, a calibragem
+// inicial estava certa (23,4 Mbps solicitados, trecho entregue a
+// 10,31 Mbps) e foi a trava, perseguindo 11 Mbps a partir de uma
+// projeção de 10,07, que subiu a solicitação para 29,5 e depois
+// 37,8 Mbps no trecho final, onde o conteúdo entregou fração
+// maior que a prevista pelas janelas leves. Corrigir mirando
+// 10,7, com passo de subida curto e sem disparar por projeção
+// que já fecha dentro da faixa, protege o teto sem abrir mão do
+// piso.
+const TAXA_VIDEO_ALVO_CORRECAO_MBPS = 10.7;
 const TAXA_VIDEO_MINIMA_MBPS = 10;
 const TAXA_VIDEO_MAXIMA_MBPS = 12;
 const QUADROS_POR_AJUSTE_TAXA_VIDEO = 160;
@@ -1829,13 +1841,17 @@ export function taxaVideoSolicitadaCalibrada(medicaoAnterior = null) {
 
 // Ajuste da solicitação durante a renderização, a partir do trecho
 // recém-codificado: a taxa que o restante da peça precisa entregar
-// para o arquivo inteiro fechar no alvo de 11 Mbps, dividida pela
+// para o arquivo inteiro fechar no alvo de correção de 10,7 Mbps
+// — abaixo do centro, porque o teto de 12 é duro —, dividida pela
 // fração estimada deste conteúdo. A fração estimada mistura o
 // trecho recente, o acumulado da peça e a previsão da calibragem
-// leve: o conteúdo muda ao longo da peça — céu parado no começo,
-// lançamento movimentado depois — e nenhum trecho sozinho prevê o
-// restante. O passo por ajuste é limitado a 60% para cima ou para
-// baixo, e a solicitação fica entre 14 e 64 Mbps.
+// leve, com a previsão leve pesando menos que o que a resolução
+// cheia já entregou de verdade: as janelas leves do trecho final
+// já subestimaram a entrega cheia e uma correção grande em cima
+// dessa previsão passou do teto. O passo de subida é curto, 25%
+// por ajuste — subir demais no fim não tem trecho depois para
+// desfazer —, o de descida é de 37,5%, e a solicitação fica entre
+// 14 e 64 Mbps.
 export function taxaVideoSolicitadaAjustada(estado) {
   const atual = estado && estado.taxaSolicitadaTrechoBps;
   const quadrosTrecho = estado && estado.quadrosTrecho;
@@ -1863,19 +1879,19 @@ export function taxaVideoSolicitadaAjustada(estado) {
   const fracaoEntregue = Math.min(0.85, Math.max(0.08,
     Number.isFinite(fracaoEsperadaRestante) &&
         fracaoEsperadaRestante > 0
-      ? fracaoEsperadaRestante * 0.55 + fracaoTrecho * 0.25 +
-        fracaoAcumulada * 0.2
+      ? fracaoEsperadaRestante * 0.3 + fracaoTrecho * 0.35 +
+        fracaoAcumulada * 0.35
       : Number.isFinite(fracaoCalibracao) && fracaoCalibracao > 0
-        ? fracaoTrecho * 0.5 + fracaoAcumulada * 0.3 +
+        ? fracaoTrecho * 0.45 + fracaoAcumulada * 0.35 +
           fracaoCalibracao * 0.2
-        : fracaoTrecho * 0.6 + fracaoAcumulada * 0.4));
-  const orcamentoBytes = TAXA_VIDEO_ALVO_MBPS * 1000000 / 8 *
+        : fracaoTrecho * 0.5 + fracaoAcumulada * 0.5));
+  const orcamentoBytes = TAXA_VIDEO_ALVO_CORRECAO_MBPS * 1000000 / 8 *
     (totalQuadros / QUADROS_POR_SEGUNDO) - bytesFeitos;
   const restantes = totalQuadros - quadrosFeitos;
   const necessariaMbps = Math.min(15.5, Math.max(4.5,
     orcamentoBytes * 8 / (restantes / QUADROS_POR_SEGUNDO) / 1000000));
   const ajustadaMbps = Math.min(64, Math.max(14,
-    Math.min(atual * 1.6 / 1000000,
+    Math.min(atual * 1.25 / 1000000,
       Math.max(atual * 0.625 / 1000000,
         necessariaMbps / fracaoEntregue))));
   return Math.round(ajustadaMbps * 10) * 100000;
@@ -3379,7 +3395,13 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
               taxaEsperadaRestanteMbps * 1000000 *
               (restantes / QUADROS_POR_SEGUNDO)) /
             (totalQuadros / QUADROS_POR_SEGUNDO) / 1000000;
-          if (projecaoMbps < 10.15 || projecaoMbps > 11.85) {
+          // Projeção que já fecha dentro da faixa não dispara
+          // correção: o erro da projeção do restante já mediu
+          // meio Mbps, e corrigir em cima de 10,07 projetados
+          // foi o que passou do teto na medição real. A trava
+          // só entra com a projeção fora da faixa — abaixo do
+          // piso ou encostando no teto.
+          if (projecaoMbps < 10.05 || projecaoMbps > 11.75) {
             await ajustarTaxaVideo(quadro + 1,
               taxaEsperadaRestanteMbps);
           }
