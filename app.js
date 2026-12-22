@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote } from './nucleo.js';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios } from './nucleo.js';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -9,6 +9,9 @@ let melhorVideo = null;
 let videoProva = null;
 
 const $ = (id) => document.getElementById(id);
+function comportamentoRolagem() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+}
 function status(texto) { $('status').textContent = texto; }
 function registrar(id, titulo, ok, detalhe) {
   const item = { id, titulo, ok: !!ok, detalhe: String(detalhe) };
@@ -19,7 +22,7 @@ function registrar(id, titulo, ok, detalhe) {
 }
 function desenhar() {
   $('resultados').innerHTML = relatorio.itens.map((x) =>
-    `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓' : '✗'} ${x.titulo}</b><span>${x.detalhe}</span></li>`).join('');
+    `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${x.titulo}</b><span>${x.detalhe}</span></li>`).join('');
   $('detalhes').textContent = JSON.stringify(relatorio, null, 2);
 }
 async function sondarVideo() {
@@ -303,16 +306,53 @@ $('btn-teste').addEventListener('click', () => testeCurto().catch((e) => { statu
 $('btn-share-video').addEventListener('click', compartilharVideo);
 $('btn-relatorio').addEventListener('click', compartilharRelatorio);
 
+// Atualização fora de render: a versão nova espera; o editor decide
+// atualizar antes de um trabalho, nunca no meio da renderização.
+let trabalhadorEsperando = null;
+let recarregandoPorAtualizacao = false;
+function oferecerAtualizacao() {
+  if (!trabalhadorEsperando) return;
+  $('texto-atualizacao').textContent = (typeof sinalRender !== 'undefined' && sinalRender)
+    ? 'Há uma versão nova do aplicativo. Ela entra depois que esta renderização terminar.'
+    : 'Há uma versão nova do aplicativo. Atualize antes de começar um trabalho.';
+  $('cartao-atualizacao').hidden = false;
+}
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').then(async () => {
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (recarregandoPorAtualizacao) return;
+    recarregandoPorAtualizacao = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('sw.js').then(async (registro) => {
+    if (registro.waiting && navigator.serviceWorker.controller) {
+      trabalhadorEsperando = registro.waiting; oferecerAtualizacao();
+    }
+    registro.addEventListener('updatefound', () => {
+      const novo = registro.installing;
+      if (!novo) return;
+      novo.addEventListener('statechange', () => {
+        if (novo.state === 'installed' && navigator.serviceWorker.controller) {
+          trabalhadorEsperando = registro.waiting || novo;
+          oferecerAtualizacao();
+        }
+      });
+    });
     const pronto = await navigator.serviceWorker.ready;
     $('offline').textContent = pronto.active
-      ? 'Estado offline: pronto para abrir sem internet depois deste carregamento.'
-      : 'Estado offline: guardando o aplicativo neste aparelho…';
-  }).catch((e) => { $('offline').textContent = 'Estado offline: não foi possível guardar o aplicativo (' + e + ').'; });
+      ? 'Pronto para usar sem internet: o aplicativo está guardado neste aparelho.'
+      : 'Guardando o aplicativo neste aparelho para abrir sem internet…';
+  }).catch((e) => { $('offline').textContent = 'Não foi possível guardar o aplicativo para uso sem internet (' + (e.message || e) + '). Abra uma vez com internet e tente de novo.'; });
 } else {
-  $('offline').textContent = 'Estado offline: trabalhador de serviço indisponível neste navegador.';
+  $('offline').textContent = 'Este navegador não guarda o aplicativo para uso sem internet. Abra no Safari atualizado.';
 }
+$('btn-atualizar').addEventListener('click', () => {
+  if (typeof sinalRender !== 'undefined' && sinalRender) {
+    $('texto-atualizacao').textContent = 'A renderização está em andamento. A atualização entra quando ela terminar.';
+    return;
+  }
+  if (trabalhadorEsperando) trabalhadorEsperando.postMessage({ tipo: 'ativar-versao-nova' });
+});
+$('btn-atualizar-depois').addEventListener('click', () => { $('cartao-atualizacao').hidden = true; });
 desenhar();
 
 // Passo 1 e 2: pacote, conferência e prévia dos quadros declarados.
@@ -332,7 +372,7 @@ function escaparHtml(texto) {
 function statusPacote(texto) { $('status-pacote').textContent = texto; }
 function desenharConferencias() {
   $('conferencias').innerHTML = relatorioPrevia.conferencias.map((x) =>
-    `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓' : '✗'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
+    `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
   $('detalhes-pacote').textContent = JSON.stringify(relatorioPrevia, null, 2);
   $('detalhes-pacote-caixa').hidden = false;
 }
@@ -424,6 +464,15 @@ async function carregarPacote(arquivo) {
     $('resumo-pauta').textContent =
       `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s · ` +
       `${pacoteAtual.manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros · 1080 × 1920 · 30 fps`;
+    const manifesto = pacoteAtual.manifesto;
+    const tamanhoEstimadoMb = manifesto.duracao_segundos * (12 + 0.128) / 8;
+    $('especificacoes-pauta').innerHTML = [
+      ['Duração', `${manifesto.duracao_segundos.toFixed(2).replace('.', ',')} segundos · ${manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros`],
+      ['Vídeo', '1080 × 1920 · 30 quadros por segundo · cerca de 12 Mbps'],
+      ['Áudio', 'AAC dual-mono · 48 kHz · 128 kbps · mesmo som nos dois lados'],
+      ['Tamanho estimado do vídeo', `cerca de ${tamanhoEstimadoMb.toFixed(0)} MB`],
+      ['Aparelho', 'Pacote conferido e decodificadores aceitos neste aparelho'],
+    ].map(([nome, valor]) => `<li><strong>${nome}:</strong> ${escaparHtml(valor)}</li>`).join('');
     const controle = $('quadro-controle');
     controle.max = pacoteAtual.linha.duracao_quadros - 1;
     $('quadro-escolhido').max = pacoteAtual.linha.duracao_quadros - 1;
@@ -441,7 +490,8 @@ async function carregarPacote(arquivo) {
     $('progresso-pacote').value = 1;
     statusPacote('Pacote pronto. Confira a pauta e os quadros desenhados abaixo.');
     await enfileirarDesenho(0, 'Abertura');
-    $('cartao-pauta').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('passo2').focus({ preventScroll: true });
+    $('cartao-pauta').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
   } catch (erro) {
     $('progresso-pacote').hidden = true;
     if (erro instanceof ErroPacote) {
@@ -517,9 +567,12 @@ async function renderizar(opcoes = {}) {
   $('percentual-render').hidden = false;
   $('progresso-render').value = 0;
   $('percentual-render').textContent = '0%';
+  $('quadro-render').hidden = false;
+  $('medidas-render').hidden = false;
+  $('quadro-render').textContent = 'Preparando…';
   let travaTela = null;
   try {
-    if (navigator.wakeLock) travaTela = await navigator.wakeLock.request('screen').catch(() => null);
+    if (preferencias.telaAcesa && navigator.wakeLock) travaTela = await navigator.wakeLock.request('screen').catch(() => null);
     const etapas = { preparando: 'Preparando codificadores',
       renderizando: 'Desenhando e codificando', finalizando: 'Finalizando áudio e arquivo',
       conferindo: 'Conferindo o arquivo gerado', concluido: 'Concluído' };
@@ -528,6 +581,7 @@ async function renderizar(opcoes = {}) {
       sinal: sinalRender,
       limiteQuadros: opcoes.limiteQuadros,
       aoQuadro: (canvas) => {
+        if (!preferencias.previa) return;
         const ctx = $('previa').getContext('2d');
         ctx.drawImage(canvas, 0, 0);
       },
@@ -537,6 +591,16 @@ async function renderizar(opcoes = {}) {
         const agora = performance.now();
         if (agora - ultimoStatus >= 250 || progresso.etapa === 'concluido') {
           ultimoStatus = agora;
+          $('quadro-render').textContent =
+            `Quadro ${progresso.quadro.toLocaleString('pt-BR')} de ${progresso.totalQuadros.toLocaleString('pt-BR')}`;
+          $('medida-etapa').textContent = etapas[progresso.etapa] || progresso.etapa;
+          $('medida-decorrido').textContent = formatarTempo(progresso.decorridoMs);
+          $('medida-restante').textContent = progresso.restanteMs != null
+            ? `cerca de ${formatarTempo(progresso.restanteMs)}` : 'estimando…';
+          $('medida-velocidade').textContent = progresso.decorridoMs > 0
+            ? `${(progresso.quadro / (progresso.decorridoMs / 1000)).toFixed(1).replace('.', ',')} quadros/s` : '—';
+          $('medida-tamanho').textContent =
+            `${(progresso.bytesEscritos / 1048576).toFixed(1).replace('.', ',')} MB`;
           statusRender(
             `${etapas[progresso.etapa] || progresso.etapa} · quadro ` +
             `${progresso.quadro.toLocaleString('pt-BR')} de ${progresso.totalQuadros.toLocaleString('pt-BR')} · ` +
@@ -560,10 +624,11 @@ async function renderizar(opcoes = {}) {
       `${formatarTempo(relatorio.renderizacao.tempoMs)} ` +
       `(${String(relatorio.renderizacao.quadrosPorSegundo).replace('.', ',')} quadros/s).`;
     $('conferencias-pronto').innerHTML = relatorio.conferencias.map((x) =>
-      `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓' : '✗'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
+      `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
     $('cartao-pronto').hidden = false;
+    $('passo4').focus({ preventScroll: true });
     statusRender('Renderização concluída e arquivo conferido. Salve o vídeo em Fotos abaixo.');
-    $('cartao-pronto').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('cartao-pronto').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
     return resultadoRender;
   } catch (erro) {
     if (erro instanceof ErroCancelamento || (erro && erro.cancelado)) {
@@ -579,6 +644,7 @@ async function renderizar(opcoes = {}) {
   } finally {
     if (travaTela) travaTela.release().catch(() => {});
     sinalRender = null;
+    oferecerAtualizacao();
     $('btn-renderizar').disabled = false;
     $('btn-cancelar-render').hidden = true;
   }
@@ -590,14 +656,19 @@ async function salvarEmFotos() {
   try {
     if (navigator.canShare && navigator.canShare({ files: [paraCompartilhar] })) {
       await navigator.share({ files: [paraCompartilhar], title: resultadoRender.relatorio.pacote.manchete });
+      $('status-salvar').textContent = 'Folha de compartilhamento concluída. Confira o vídeo em Fotos; ele continua aqui se precisar salvar de novo.';
       return;
     }
     throw new Error('sem compartilhamento de arquivo');
   } catch (erro) {
-    if (erro && erro.name === 'AbortError') return;
+    if (erro && erro.name === 'AbortError') {
+      $('status-salvar').textContent = 'Salvamento cancelado na folha do iPhone. O vídeo continua aqui: toque em Salvar em Fotos para tentar de novo, sem renderizar outra vez.';
+      return;
+    }
     const url = URL.createObjectURL(arquivo);
     const a = document.createElement('a');
     a.href = url; a.download = nomeArquivo; a.click();
+    $('status-salvar').textContent = 'Download iniciado para o aplicativo Arquivos.';
     URL.revokeObjectURL(url);
   }
 }
@@ -641,3 +712,69 @@ window.__renderizador = {
     conferencias: relatorioPrevia.conferencias,
     quadrosDesenhados: relatorioPrevia.quadrosDesenhados }),
 };
+
+
+// Interface completa: navegação entre passos, preferências mínimas,
+// espaço e limpeza dos temporários.
+const preferencias = { previa: true, telaAcesa: true };
+try {
+  const salvas = JSON.parse(localStorage.getItem('renderizador-preferencias') || '{}');
+  if (typeof salvas.previa === 'boolean') preferencias.previa = salvas.previa;
+  if (typeof salvas.telaAcesa === 'boolean') preferencias.telaAcesa = salvas.telaAcesa;
+} catch (_) { /* preferências padrão */ }
+$('config-previa').checked = preferencias.previa;
+$('config-tela-acesa').checked = preferencias.telaAcesa;
+function guardarPreferencias() {
+  try { localStorage.setItem('renderizador-preferencias', JSON.stringify(preferencias)); } catch (_) {}
+}
+$('config-previa').addEventListener('change', (e) => { preferencias.previa = e.target.checked; guardarPreferencias(); });
+$('config-tela-acesa').addEventListener('change', (e) => { preferencias.telaAcesa = e.target.checked; guardarPreferencias(); });
+$('versao-app').textContent = VERSAO;
+$('versao-configuracoes').textContent = VERSAO;
+function irParaPasso(idCartao, idTitulo) {
+  $(idCartao).scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
+  $(idTitulo).focus({ preventScroll: true });
+}
+$('btn-comecar').addEventListener('click', () => irParaPasso('cartao-passo1', 'passo1'));
+$('btn-ajuda-inicio').addEventListener('click', () => irParaPasso('cartao-ajuda', 'titulo-ajuda'));
+$('btn-trocar-pacote').addEventListener('click', () => irParaPasso('cartao-passo1', 'passo1'));
+$('btn-outro-pacote').addEventListener('click', () => irParaPasso('cartao-passo1', 'passo1'));
+$('btn-compartilhar-video').addEventListener('click', salvarEmFotos);
+async function atualizarEspacoTemporarios() {
+  try {
+    if (!navigator.storage || !navigator.storage.estimate) throw new Error('sem estimativa');
+    const e = await navigator.storage.estimate();
+    const usoMb = ((e.usage || 0) / 1048576).toFixed(1).replace('.', ',');
+    const cotaGb = e.quota ? (e.quota / 1073741824).toFixed(1).replace('.', ',') : null;
+    $('espaco-temporarios').textContent =
+      `Espaço usado pelo aplicativo neste aparelho: cerca de ${usoMb} MB` +
+      (cotaGb ? `, de uma cota estimada de ${cotaGb} GB.` : '.');
+  } catch (_) {
+    $('espaco-temporarios').textContent = 'Espaço dos temporários: estimativa indisponível neste navegador.';
+  }
+}
+atualizarEspacoTemporarios();
+$('btn-limpar-temporarios').addEventListener('click', async () => {
+  if (sinalRender) {
+    $('status-limpeza').textContent = 'A renderização está em andamento. Limpe os temporários quando ela terminar.';
+    return;
+  }
+  if (!confirm('Limpar os arquivos temporários? O pacote extraído e o vídeo guardado no aplicativo serão apagados. O ZIP original e o vídeo salvo em Fotos ficam como estão.')) return;
+  try {
+    const r = await limparTemporarios();
+    if (renderizadorAtual) renderizadorAtual.fechar();
+    renderizadorAtual = null; pacoteAtual = null; resultadoRender = null;
+    $('cartao-pauta').hidden = true;
+    $('cartao-render').hidden = true;
+    $('cartao-pronto').hidden = true;
+    const liberado = (r.usoAntesBytes != null && r.usoDepoisBytes != null)
+      ? Math.max(0, (r.usoAntesBytes - r.usoDepoisBytes) / 1048576) : null;
+    $('status-limpeza').textContent = 'Temporários limpos' +
+      (liberado != null ? `: cerca de ${liberado.toFixed(1).replace('.', ',')} MB liberados.` : '.') +
+      ' Adicione um pacote no passo 1 para renderizar.';
+    statusPacote('Pronto para receber o pacote.');
+    atualizarEspacoTemporarios();
+  } catch (erro) {
+    $('status-limpeza').textContent = 'Não foi possível limpar os temporários: ' + (erro.message || erro);
+  }
+});

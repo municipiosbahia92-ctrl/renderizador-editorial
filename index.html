@@ -13,27 +13,44 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<a class="pular" href="#passo1">Pular para adicionar o pacote</a>
 <main>
   <header>
     <p class="kicker">Sistema de Produção Editorial</p>
     <h1>Renderizador Editorial</h1>
-    <p class="sub">Renderização completa no aparelho · versão 0.3.1</p>
+    <p class="sub">Renderização completa neste aparelho · versão <span id="versao-app">0.4.0</span></p>
+    <p id="offline" role="status" aria-live="polite">Estado offline: conferindo…</p>
   </header>
 
-  <section class="card" aria-labelledby="passo1">
-    <p class="passo">Passo 1 de 4</p>
-    <h2 id="passo1">Adicione o pacote da pauta</h2>
-    <p>Escolha o arquivo ZIP do pacote. Ele é lido em fluxo, conferido arquivo a arquivo e guardado no armazenamento privado deste aparelho. Nada sai do celular.</p>
-    <ol>
-      <li>Baixe o ZIP pelo Drive ou salve o arquivo recebido nos seus documentos.</li>
-      <li>Toque em <strong>Escolher arquivo ZIP</strong> e selecione o pacote.</li>
-      <li>Confira a pauta e veja os quadros desenhados no aparelho.</li>
+  <section class="card" id="cartao-atualizacao" hidden aria-labelledby="titulo-atualizacao">
+    <h2 id="titulo-atualizacao">Versão nova disponível</h2>
+    <p id="texto-atualizacao">Há uma versão nova do aplicativo. Atualize antes de começar um trabalho; nenhuma atualização entra no meio de uma renderização.</p>
+    <button id="btn-atualizar" class="primary">Atualizar agora</button>
+    <button id="btn-atualizar-depois" class="secondary">Atualizar depois</button>
+  </section>
+
+  <section class="card" aria-labelledby="titulo-inicio">
+    <h2 id="titulo-inicio">Como funciona</h2>
+    <ol class="passos-resumo">
+      <li><strong>Baixe o pacote ZIP</strong> pelo Drive ou salve o arquivo recebido nos seus documentos.</li>
+      <li><strong>Adicione o pacote aqui</strong> e confira a pauta na tela.</li>
+      <li><strong>Toque em renderizar</strong> e acompanhe o progresso, quadro a quadro.</li>
+      <li><strong>Salve o vídeo em Fotos</strong> e poste manualmente, como sempre.</li>
     </ol>
+    <p>Tudo acontece neste celular: o pacote não é enviado para servidor algum e o aplicativo não acessa suas contas.</p>
+    <button id="btn-comecar" class="primary">Adicionar pacote</button>
+    <button id="btn-ajuda-inicio" class="secondary">Ver ajuda passo a passo</button>
+  </section>
+
+  <section class="card" id="cartao-passo1" aria-labelledby="passo1">
+    <p class="passo">Passo 1 de 4</p>
+    <h2 id="passo1" tabindex="-1">Adicione o pacote da pauta</h2>
+    <p>Escolha o arquivo ZIP do pacote. Ele é lido em fluxo, conferido arquivo a arquivo e guardado no armazenamento privado deste aparelho. Nada sai do celular.</p>
     <label class="botao-arquivo primary seletor-arquivo">Escolher arquivo ZIP
-      <input id="arquivo-pacote" type="file">
+      <input id="arquivo-pacote" type="file" aria-label="Escolher arquivo ZIP do pacote">
     </label>
     <p class="dica-arquivo">A tela de arquivos do iPhone se abre em seguida. O pacote costuma estar em <strong>Recentes</strong> ou <strong>Downloads</strong>; toque no arquivo <strong>.zip</strong> da pauta. Se a tela vier vazia, toque em <strong>Explorar</strong> e procure em Downloads.</p>
-    <progress id="progresso-pacote" max="1" value="0" hidden></progress>
+    <progress id="progresso-pacote" max="1" value="0" hidden aria-label="Progresso da leitura e conferência do pacote"></progress>
     <p id="status-pacote" role="status" aria-live="polite">Pronto para receber o pacote.</p>
     <ul id="conferencias" class="resultados"></ul>
     <details id="detalhes-pacote-caixa" hidden>
@@ -44,7 +61,7 @@
 
   <section class="card" id="cartao-pauta" hidden aria-labelledby="passo2">
     <p class="passo">Passo 2 de 4</p>
-    <h2 id="passo2">Confira a pauta e os quadros</h2>
+    <h2 id="passo2" tabindex="-1">Confira a pauta</h2>
     <div class="pauta">
       <img id="miniatura-pauta" alt="Miniatura de abertura da peça">
       <div>
@@ -53,8 +70,12 @@
         <p id="resumo-pauta"></p>
       </div>
     </div>
+    <ul id="especificacoes-pauta" class="especificacoes"></ul>
+    <p class="aviso-preparo"><strong>Antes de renderizar:</strong> aparelho na tomada, aplicativo aberto e tela acesa durante todo o processo.</p>
+    <button id="btn-trocar-pacote" class="secondary">Trocar pacote</button>
+    <h3>Prévia dos quadros desenhados neste aparelho</h3>
     <div class="quadros-declarados" id="quadros-declarados" aria-label="Quadros declarados da prévia"></div>
-    <canvas id="previa" width="1080" height="1920" aria-label="Prévia do quadro desenhado no aparelho"></canvas>
+    <canvas id="previa" width="1080" height="1920" role="img" aria-label="Prévia do quadro desenhado no aparelho"></canvas>
     <p id="status-quadro" role="status" aria-live="polite"></p>
     <label class="campo-quadro" for="quadro-escolhido">
       Quadro
@@ -67,24 +88,79 @@
 
   <section class="card" id="cartao-render" hidden aria-labelledby="passo3">
     <p class="passo">Passo 3 de 4</p>
-    <h2 id="passo3">Renderize o vídeo neste aparelho</h2>
+    <h2 id="passo3" tabindex="-1">Renderize o vídeo neste aparelho</h2>
     <p>O desenho, a codificação H.264 e AAC e a montagem do MP4 acontecem aqui, usando o processamento do celular. Mantenha o aplicativo aberto, a tela acesa e, se puder, o aparelho na tomada.</p>
     <button id="btn-renderizar" class="primary">Começar renderização</button>
-    <progress id="progresso-render" max="1" value="0" hidden></progress>
-    <p class="percentual" id="percentual-render" hidden>0%</p>
+    <progress id="progresso-render" max="1" value="0" hidden aria-label="Progresso da renderização"></progress>
+    <p class="percentual" id="percentual-render" hidden aria-hidden="true">0%</p>
+    <p class="quadro-atual" id="quadro-render" hidden></p>
+    <dl class="medidas" id="medidas-render" hidden>
+      <div><dt>Etapa</dt><dd id="medida-etapa">—</dd></div>
+      <div><dt>Tempo decorrido</dt><dd id="medida-decorrido">—</dd></div>
+      <div><dt>Tempo restante (estimativa)</dt><dd id="medida-restante">—</dd></div>
+      <div><dt>Velocidade</dt><dd id="medida-velocidade">—</dd></div>
+      <div><dt>Arquivo em formação</dt><dd id="medida-tamanho">—</dd></div>
+    </dl>
     <p id="status-render" role="status" aria-live="polite">Pronto para renderizar a pauta conferida acima.</p>
-    <button id="btn-cancelar-render" class="secondary" hidden>Cancelar renderização</button>
+    <button id="btn-cancelar-render" class="secondary perigo" hidden>Cancelar renderização</button>
   </section>
 
   <section class="card" id="cartao-pronto" hidden aria-labelledby="passo4">
     <p class="passo">Passo 4 de 4</p>
-    <h2 id="passo4">Vídeo pronto</h2>
-    <video id="video-pronto" controls playsinline preload="metadata"></video>
+    <h2 id="passo4" tabindex="-1">Vídeo pronto</h2>
+    <video id="video-pronto" controls playsinline preload="metadata" aria-label="Vídeo renderizado, pronto para assistir e salvar"></video>
     <p id="resumo-pronto"></p>
     <ul id="conferencias-pronto" class="resultados"></ul>
     <button id="btn-salvar-fotos" class="primary">Salvar em Fotos</button>
-    <button id="btn-relatorio-render" class="secondary">Compartilhar relatório da renderização</button>
+    <p id="status-salvar" role="status" aria-live="polite">Toque em Salvar em Fotos e confirme na folha do iPhone. Se cancelar na folha, o vídeo continua aqui para tentar de novo, sem renderizar outra vez.</p>
+    <button id="btn-compartilhar-video" class="secondary">Compartilhar vídeo</button>
+    <button id="btn-relatorio-render" class="secondary">Baixar ou compartilhar relatório</button>
+    <button id="btn-outro-pacote" class="secondary">Renderizar outro pacote</button>
     <p>Para o fechamento formal da produção, devolva o vídeo e o relatório ao sistema pelo Drive ou pelo chat.</p>
+  </section>
+
+  <section class="card" id="cartao-ajuda" aria-labelledby="titulo-ajuda">
+    <h2 id="titulo-ajuda" tabindex="-1">Ajuda</h2>
+    <details>
+      <summary>Baixar o pacote e encontrá-lo no aparelho</summary>
+      <p>Baixe o ZIP pelo Drive ou salve o arquivo recebido pelo chat nos seus documentos. No passo 1, toque em <strong>Escolher arquivo ZIP</strong>; o pacote costuma aparecer em <strong>Recentes</strong> ou <strong>Downloads</strong>. Se a tela vier vazia, toque em <strong>Explorar</strong> e procure em Downloads.</p>
+    </details>
+    <details>
+      <summary>Instalar na tela de início e usar sem internet</summary>
+      <p>No Safari, toque em <strong>Compartilhar</strong> e depois em <strong>Adicionar à Tela de Início</strong>. Abra uma vez com internet para o aplicativo se guardar no aparelho; depois ele abre e renderiza sem internet.</p>
+    </details>
+    <details>
+      <summary>O pacote foi recusado</summary>
+      <p>A tela nomeia o ponto encontrado e a rota: baixar o pacote de novo, pedir um pacote novo ao sistema ou renderizar no servidor. Nenhuma renderização começa com pacote incompleto ou divergente.</p>
+    </details>
+    <details>
+      <summary>A renderização foi interrompida</summary>
+      <p>Se a tela bloquear ou você trocar de aplicativo, o iPhone pode pausar o processo. Volte ao aplicativo e veja o estado nomeado na tela; se o trabalho se perdeu, renderize de novo a partir do mesmo pacote, com o aparelho na tomada e a tela acesa.</p>
+    </details>
+    <details>
+      <summary>Salvar em Fotos e devolver ao sistema</summary>
+      <p>No passo 4, toque em <strong>Salvar em Fotos</strong> e confirme <strong>Salvar Vídeo</strong> na folha do iPhone. Para o fechamento formal, envie o vídeo e o relatório de volta pelo Drive ou pelo chat.</p>
+    </details>
+    <details>
+      <summary>Espaço usado e arquivos temporários</summary>
+      <p>O pacote extraído e o vídeo em formação vivem no armazenamento privado do aplicativo. Em <strong>Configurações</strong>, o botão de limpar apaga esses temporários e nomeia o espaço liberado; o ZIP original e o vídeo já salvo em Fotos ficam como estão.</p>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="titulo-configuracoes">
+    <h2 id="titulo-configuracoes">Configurações</h2>
+    <label class="opcao">
+      <input id="config-previa" type="checkbox" checked>
+      <span>Mostrar a prévia do quadro durante a renderização</span>
+    </label>
+    <label class="opcao">
+      <input id="config-tela-acesa" type="checkbox" checked>
+      <span>Manter a tela acesa durante a renderização</span>
+    </label>
+    <p id="espaco-temporarios" role="status" aria-live="polite">Espaço dos temporários: conferindo…</p>
+    <button id="btn-limpar-temporarios" class="secondary">Limpar arquivos temporários</button>
+    <p id="status-limpeza" role="status" aria-live="polite"></p>
+    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.4.0</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
   </section>
 
   <section class="card">
@@ -100,12 +176,6 @@
       <summary>Detalhes da sondagem</summary>
       <pre id="detalhes">{}</pre>
     </details>
-  </section>
-
-  <section class="card">
-    <h2>Instalar na tela de início</h2>
-    <p>No Safari, toque em <strong>Compartilhar</strong> e depois em <strong>Adicionar à Tela de Início</strong>. Depois de abrir uma vez com internet, o aplicativo abre sem internet.</p>
-    <p id="offline">Estado offline: conferindo…</p>
   </section>
 </main>
 <script type="module" src="app.js"></script>

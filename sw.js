@@ -1,8 +1,8 @@
-const CACHE = 'renderizador-editorial-v0.3.1';
+const CACHE = 'renderizador-editorial-v0.4.0';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './nucleo.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
 });
 self.addEventListener('activate', (event) => {
   event.waitUntil(caches.keys()
@@ -22,4 +22,10 @@ self.addEventListener('fetch', (event) => {
     caches.open(CACHE).then((cache) => cache.put(event.request, copia));
     return resposta;
   }).catch(() => caches.match(event.request, { ignoreSearch: true })));
+});
+
+// A versão nova só assume quando o editor confirma fora de uma
+// renderização; até lá, a cópia em uso segue inteira.
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.tipo === 'ativar-versao-nova') self.skipWaiting();
 });

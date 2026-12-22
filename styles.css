@@ -129,3 +129,29 @@ summary { font-weight: 700; padding: 10px 0; }
   display: block; width: min(100%, 420px); height: auto; aspect-ratio: 9 / 16;
   margin: 16px auto; background: #000; border: 1px solid var(--line); border-radius: 16px;
 }
+
+/* Interface completa: foco visível, alvos de toque, medidas grandes,
+   movimento reduzido e leitura com texto ampliado. */
+.pular { position: absolute; left: -9999px; top: 0; background: var(--accent); color: #161000;
+  padding: 12px 16px; border-radius: 0 0 12px 0; font-weight: 800; z-index: 10; }
+.pular:focus { left: 0; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.passos-resumo li { margin: 10px 0; }
+.especificacoes { list-style: none; padding: 0; margin: 16px 0; }
+.especificacoes li { border-top: 1px solid var(--line); padding: 10px 0; line-height: 1.5; }
+.aviso-preparo { border: 1px solid var(--accent); border-radius: 12px; padding: 12px 14px; }
+.quadro-atual { font-size: 1.5rem; font-weight: 800; margin: 4px 0; }
+.medidas { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin: 14px 0; }
+.medidas dt { color: var(--muted); font-size: .95rem; }
+.medidas dd { margin: 2px 0 0; font-size: 1.15rem; font-weight: 700; }
+.perigo { border-color: var(--bad); color: var(--bad); }
+.opcao { display: flex; gap: 14px; align-items: flex-start; min-height: 52px;
+  padding: 10px 0; font-size: 1.05rem; line-height: 1.45; cursor: pointer; }
+.opcao input { width: 28px; height: 28px; flex: 0 0 auto; accent-color: var(--accent); margin-top: 2px; }
+details { border-top: 1px solid var(--line); padding: 6px 0; }
+details summary { min-height: 48px; display: flex; align-items: center; cursor: pointer; }
+#offline { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) {
+  * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
+}
+@media (max-width: 420px) { .medidas { grid-template-columns: 1fr; } }

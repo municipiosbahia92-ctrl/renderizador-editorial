@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.3.1';
+export const VERSAO_APLICATIVO = '0.4.0';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.0';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -2021,4 +2021,25 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     try { await pastaSaida.removeEntry(nomeArquivo); } catch (_) { /* arquivo parcial já removido */ }
     throw erro;
   }
+}
+
+// Limpeza dos arquivos temporários do trabalho: pacote extraído e
+// vídeo em formação ou já gerado no armazenamento privado. O ZIP
+// original do editor e o vídeo salvo em Fotos ficam como estão.
+export async function limparTemporarios() {
+  if (!navigator.storage || !navigator.storage.getDirectory) {
+    throw new ErroPacote([defeito('armazenamento do navegador', 'OPFS indisponível',
+      'armazenamento privado do navegador', 'abrir o aplicativo no Safari atualizado')]);
+  }
+  const antes = navigator.storage.estimate ? await navigator.storage.estimate() : {};
+  const raiz = await navigator.storage.getDirectory();
+  const removidos = [];
+  for (const nome of ['pacote-atual', 'saida']) {
+    try { await raiz.removeEntry(nome, { recursive: true }); removidos.push(nome); }
+    catch (e) { if (!e || e.name !== 'NotFoundError') throw e; }
+  }
+  const depois = navigator.storage.estimate ? await navigator.storage.estimate() : {};
+  return { removidos,
+    usoAntesBytes: antes.usage ?? null, usoDepoisBytes: depois.usage ?? null,
+    cotaBytes: depois.quota ?? antes.quota ?? null };
 }
