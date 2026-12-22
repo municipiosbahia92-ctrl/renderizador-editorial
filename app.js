@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.2';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.3';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {

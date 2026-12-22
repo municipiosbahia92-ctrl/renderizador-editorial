@@ -306,3 +306,31 @@ body.menu-aberto{overflow:hidden}
 .aviso-preparo{border:0;background:transparent;padding:2px 0 2px 14px;
   border-left:3px solid var(--accent);border-radius:0;color:var(--muted);font-size:.96rem}
 #cartao-pauta .acoes-duplas .primary{margin-bottom:2px}
+
+/* ---------- Contextual 0.5.3: só o essencial naquele momento ----------
+   Espaço otimizado: ação principal proporcional e em destaque,
+   secundárias lado a lado sem disputar atenção, cartões compactos. */
+header{padding-top:8px}
+.marca-icone{width:42px;height:42px}
+h1{font-size:clamp(1.3rem,5.6vw,1.8rem)}
+.trilha{padding:6px;margin-top:10px}
+.trilha button{min-height:46px}
+.card{padding:20px 18px}
+button.primary{width:auto;min-width:min(300px,100%);margin-left:auto;margin-right:auto;
+  padding:15px 34px}
+#btn-salvar-fotos,#btn-renderizar-topo{min-width:min(340px,100%)}
+.linha-acoes{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 10px}
+.linha-acoes .discreto{margin:4px 0}
+.linha-texto{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}
+.linha-texto h4{margin:0}
+.linha-texto .discreto{margin:0}
+#status-pacote:empty,#status-quadro:empty,#status-copiar-materia:empty,
+#status-copiar-legenda:empty,#status-limpeza:empty{min-height:0;margin:0}
+.zona-pacote{padding:14px 14px 4px}
+.pauta{grid-template-columns:104px 1fr;gap:14px}
+.pauta img{width:104px;border-radius:14px}
+#manchete-pauta{font-size:1.16rem}
+.moldura{width:min(74vw,330px);margin:12px auto;padding:8px;border-radius:26px}
+.textos-postagem{margin-top:14px}
+.menu-atalhos button{min-height:48px}
+@media(max-width:420px){.pauta{grid-template-columns:88px 1fr}.pauta img{width:88px}}
