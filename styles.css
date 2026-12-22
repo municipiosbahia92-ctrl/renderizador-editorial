@@ -55,12 +55,14 @@ button, .botao-arquivo {
 button:disabled { opacity: .45; }
 .primary { background: var(--accent); color: #161000; }
 .secondary { background: #17365f; color: var(--text); border: 1px solid var(--line); }
-/* Campo de arquivo nativo e visível, sem rótulo acionando por cima e sem
-   camada invisível sobre um botão: no aplicativo instalado na tela de
-   início do iPhone, o acionamento indireto ou invisível abre a folha de
-   arquivos em branco, sem itens. O campo visível, com o tipo ZIP
-   declarado, abre direto o seletor de documentos do iOS nos dois
-   caminhos, navegador e aplicativo instalado. */
+/* Campo de arquivo nativo e visível, sem rótulo acionando por cima, sem
+   camada invisível sobre um botão e sem filtro de tipo: no aplicativo
+   instalado na tela de início do iPhone, o acionamento indireto ou
+   invisível e o filtro de tipo podem abrir a folha de arquivos em
+   branco ou sem o pacote disponível. O campo visível e sem filtro abre
+   o seletor de documentos do iOS mostrando todos os arquivos nos dois
+   caminhos, navegador e aplicativo instalado; a conferência do pacote
+   acontece ao receber o arquivo. */
 .rotulo-arquivo { font-size: 1.1rem; margin: 12px 0 4px; }
 #arquivo-pacote {
   display: block;

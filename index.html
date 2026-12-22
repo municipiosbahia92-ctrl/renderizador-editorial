@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#071426}body{background:#071426;color:#f4f8ff}</style>
-<link rel="stylesheet" href="styles.css?v=0.4.8">
+<link rel="stylesheet" href="styles.css?v=0.4.9">
 </head>
 <body>
 <a class="pular" href="#passo1">Pular para adicionar o pacote</a>
@@ -19,10 +19,10 @@
   <header>
     <p class="kicker">Sistema de Produção Editorial</p>
     <h1>Renderizador Editorial</h1>
-    <p class="sub">Renderização completa neste aparelho · versão <span id="versao-app">0.4.8</span></p>
+    <p class="sub">Renderização completa neste aparelho · versão <span id="versao-app">0.4.9</span></p>
     <p id="offline" role="status" aria-live="polite">Estado offline: conferindo…</p>
     <button id="btn-buscar-atualizacao" class="secondary">Buscar atualização</button>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.4.8. Toque em Buscar atualização para conferir se há uma versão nova.</p>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão atual: 0.4.9. Toque em Buscar atualização para conferir se há uma versão nova.</p>
   </header>
 
   <section class="card" id="cartao-atualizacao" hidden aria-labelledby="titulo-atualizacao">
@@ -50,8 +50,14 @@
     <h2 id="passo1" tabindex="-1">Adicione o pacote da pauta</h2>
     <p>Escolha o arquivo ZIP do pacote. Ele é lido em fluxo, conferido arquivo a arquivo e guardado no armazenamento privado deste aparelho. Nada sai do celular.</p>
     <p class="rotulo-arquivo"><strong>Escolher arquivo ZIP</strong></p>
-    <input id="arquivo-pacote" type="file" accept="application/zip,.zip" aria-label="Escolher arquivo ZIP do pacote">
-    <p class="dica-arquivo">A tela de arquivos do iPhone se abre em seguida. O pacote costuma estar em <strong>Recentes</strong> ou <strong>Downloads</strong>; toque no arquivo <strong>.zip</strong> da pauta. Se a tela vier vazia, toque em <strong>Explorar</strong> e procure em Downloads.</p>
+    <!-- Sem filtro de tipo (accept): no aplicativo instalado na tela de
+         início, o iOS traduz o filtro para tipos do sistema e a folha de
+         arquivos pode vir vazia ou com o pacote indisponível, enquanto no
+         navegador o mesmo filtro funciona. Sem filtro, a folha mostra
+         todos os arquivos nos dois caminhos e o aplicativo confere a
+         extensão e o conteúdo do pacote ao receber. -->
+    <input id="arquivo-pacote" type="file" aria-label="Escolher arquivo ZIP do pacote">
+    <p class="dica-arquivo">A tela de arquivos do iPhone se abre em seguida, mostrando todos os arquivos. O pacote costuma estar em <strong>Recentes</strong> ou <strong>Downloads</strong>; toque no arquivo <strong>.zip</strong> da pauta. Se a tela vier vazia, toque em <strong>Explorar</strong> e procure em Downloads.</p>
     <progress id="progresso-pacote" max="1" value="0" hidden aria-label="Progresso da leitura e conferência do pacote"></progress>
     <p id="status-pacote" role="status" aria-live="polite">Pronto para receber o pacote.</p>
     <ul id="conferencias" class="resultados"></ul>
@@ -175,7 +181,7 @@
     <p id="espaco-temporarios" role="status" aria-live="polite">Espaço dos temporários: conferindo…</p>
     <button id="btn-limpar-temporarios" class="secondary">Limpar arquivos temporários</button>
     <p id="status-limpeza" role="status" aria-live="polite"></p>
-    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.4.8</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
+    <p class="sub">Versão do aplicativo: <span id="versao-configuracoes">0.4.9</span>. As especificações do vídeo vêm do pacote; não há ajuste de qualidade para decidir aqui.</p>
   </section>
 
   <section class="card">
@@ -193,6 +199,6 @@
     </details>
   </section>
 </main>
-<script type="module" src="app.js?v=0.4.8"></script>
+<script type="module" src="app.js?v=0.4.9"></script>
 </body>
 </html>

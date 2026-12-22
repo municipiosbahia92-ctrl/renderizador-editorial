@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.4.8';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.4.9';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -377,18 +377,34 @@ async function buscarAtualizacao() {
       const resposta = await fetch('versao.json?t=' + Date.now(), { cache: 'no-store' });
       if (resposta.ok) versaoServidor = (await resposta.json()).versao || null;
     } catch { /* a conferência pelo trabalhador abaixo segue valendo */ }
-    await registroTrabalhador.update();
-    // A instalação da versão nova pode levar alguns segundos depois da busca.
-    const limite = Date.now() + 30000;
+    // O aplicativo instalado na tela de início tem armazenamento próprio,
+    // separado do navegador, e pode ficar preso numa versão guardada
+    // antiga enquanto o navegador já está na nova. Por isso a busca
+    // insiste: havendo versão nova no servidor, ela repete a conferência
+    // do trabalhador por até um minuto, em vez de desistir na primeira
+    // resposta vazia da propagação ou do cache da hospedagem.
+    const limite = Date.now() + 60000;
+    let ultimaConferencia = 0;
     while (Date.now() < limite) {
       if (registroTrabalhador.waiting && navigator.serviceWorker.controller) {
         trabalhadorEsperando = registroTrabalhador.waiting;
         aplicarAtualizacao();
         return;
       }
-      if (!registroTrabalhador.installing) break;
+      if (Date.now() - ultimaConferencia >= 4000) {
+        ultimaConferencia = Date.now();
+        await registroTrabalhador.update().catch(() => {});
+        continue;
+      }
+      if (!registroTrabalhador.installing
+        && !(versaoServidor && compararVersoes(versaoServidor, VERSAO) > 0)) break;
       statusAtualizacao('Versão nova encontrada. Baixando e instalando… Versão atual: ' + VERSAO + '.');
       await new Promise((r) => setTimeout(r, 400));
+    }
+    if (registroTrabalhador.waiting && navigator.serviceWorker.controller) {
+      trabalhadorEsperando = registroTrabalhador.waiting;
+      aplicarAtualizacao();
+      return;
     }
     if (trabalhadorEsperando) { aplicarAtualizacao(); return; }
     aplicarAtualizacaoAutomaticamente = false;
@@ -411,12 +427,11 @@ if ('serviceWorker' in navigator) {
     recarregandoPorAtualizacao = true;
     location.reload();
   });
-  navigator.serviceWorker.register('sw.js').then(async (registro) => {
+  // updateViaCache 'none': a conferência de atualização sempre busca o
+  // trabalhador no servidor, sem passar pelo cache da hospedagem, para o
+  // aplicativo instalado não ficar preso na versão guardada antiga.
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(async (registro) => {
     registroTrabalhador = registro;
-    registro.update().catch(() => {});
-    if (registro.waiting && navigator.serviceWorker.controller) {
-      trabalhadorEsperando = registro.waiting; oferecerAtualizacao();
-    }
     registro.addEventListener('updatefound', () => {
       const novo = registro.installing;
       if (!novo) return;
@@ -427,6 +442,21 @@ if ('serviceWorker' in navigator) {
         }
       });
     });
+    if (registro.waiting && navigator.serviceWorker.controller) {
+      trabalhadorEsperando = registro.waiting; oferecerAtualizacao();
+    }
+    registro.update().catch(() => {});
+    // Ao abrir com internet, havendo versão nova no servidor, ela é
+    // buscada, instalada e aplicada automaticamente, fora de
+    // renderização, sem depender de o editor lembrar do botão. É o que
+    // destrava o aplicativo instalado preso numa versão guardada antiga.
+    if (navigator.onLine && !renderEmAndamento()) {
+      try {
+        const resposta = await fetch('versao.json?t=' + Date.now(), { cache: 'no-store' });
+        const versaoServidor = resposta.ok ? (await resposta.json()).versao : null;
+        if (versaoServidor && compararVersoes(versaoServidor, VERSAO) > 0) buscarAtualizacao();
+      } catch { /* sem internet ou servidor fora do ar: a versão guardada segue */ }
+    }
     const pronto = await navigator.serviceWorker.ready;
     $('offline').textContent = pronto.active
       ? 'Pronto para usar sem internet: o aplicativo está guardado neste aparelho.'
