@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.5.5';
+export const VERSAO_APLICATIVO = '0.5.6';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.1';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -1363,6 +1363,11 @@ export class Renderizador {
     this.pacote = pacote;
     this.fontes = new Map();
     this.imagens = pacote.imagens || new Map();
+    // Ordem de empilhamento e gradientes são os mesmos em todos os
+    // quadros: resolvidos uma vez, não a cada quadro desenhado.
+    this.camadasOrdenadas = [...pacote.linha.camadas]
+      .sort((a, b) => a.ordem - b.ordem);
+    this.gradientes = new Map();
   }
   async preparar() {
     for (const camada of this.pacote.linha.camadas) {
@@ -1398,7 +1403,7 @@ export class Renderizador {
     ctx.fillStyle = linha.fundo || '#06132b';
     ctx.fillRect(0, 0, LARGURA, ALTURA);
     const desenhadas = [];
-    const camadas = [...linha.camadas].sort((a, b) => a.ordem - b.ordem)
+    const camadas = this.camadasOrdenadas
       .filter((c) => quadro >= c.inicio_quadro && quadro < c.fim_quadro);
     for (const camada of camadas) {
       const opacidade = opacidadeCamada(camada, quadro);
@@ -1407,11 +1412,15 @@ export class Renderizador {
       ctx.globalAlpha = opacidade;
       const destino = camada.destino;
       if (camada.tipo === 'degrade') {
-        const gradiente = camada.direcao === 'horizontal'
-          ? ctx.createLinearGradient(destino.x, destino.y, destino.x + destino.largura, destino.y)
-          : ctx.createLinearGradient(destino.x, destino.y, destino.x, destino.y + destino.altura);
-        for (const parada of camada.cores) {
-          gradiente.addColorStop(parada.posicao, corComAlfa(parada.cor, parada.alfa == null ? 1 : parada.alfa));
+        let gradiente = this.gradientes.get(camada.id);
+        if (!gradiente) {
+          gradiente = camada.direcao === 'horizontal'
+            ? ctx.createLinearGradient(destino.x, destino.y, destino.x + destino.largura, destino.y)
+            : ctx.createLinearGradient(destino.x, destino.y, destino.x, destino.y + destino.altura);
+          for (const parada of camada.cores) {
+            gradiente.addColorStop(parada.posicao, corComAlfa(parada.cor, parada.alfa == null ? 1 : parada.alfa));
+          }
+          this.gradientes.set(camada.id, gradiente);
         }
         ctx.fillStyle = gradiente;
         ctx.fillRect(destino.x, destino.y, destino.largura, destino.altura);
@@ -1498,11 +1507,13 @@ export class ErroCancelamento extends Error {
 // dessa calibração, a peça renderiza uma única vez, já com a taxa
 // solicitada calibrada.
 const TAXA_VIDEO_BPS = 11000000;
-// Primeira solicitação da calibração: no aparelho do editor, o
-// codificador entrega cerca de um terço da taxa solicitada, então
-// começar perto da solicitação que historicamente entrega a faixa
-// evita gastar tentativas subindo a partir de 11 Mbps solicitados.
-const TAXA_VIDEO_CALIBRACAO_INICIAL_BPS = 36000000;
+// Primeira solicitação da calibração: nas medições reais do aparelho
+// do editor, 46 Mbps solicitados entregaram 10,77 Mbps nas janelas e
+// 12 solicitados entregaram cerca de 3,1, ou seja, o codificador
+// entrega perto de um quarto da solicitação. Começar em 44 Mbps mira
+// a margem interna já na primeira medida, sem gastar uma segunda
+// passagem inteira pelas janelas só para corrigir a solicitação.
+const TAXA_VIDEO_CALIBRACAO_INICIAL_BPS = 44000000;
 const TAXA_VIDEO_ALVO_MBPS = 11;
 const TAXA_VIDEO_MINIMA_MBPS = 10;
 const TAXA_VIDEO_MAXIMA_MBPS = 12;
@@ -1568,17 +1579,18 @@ export function escolherTentativaCalibracaoVideo(tentativas) {
   return [...tentativas].sort((a, b) => distancia(a) - distancia(b))[0] || null;
 }
 
-// Quadros reais para a calibração de vídeo: doze janelas de sessenta
-// quadros (dois segundos cada, vinte e quatro segundos de amostra),
+// Quadros reais para a calibração de vídeo: oito janelas de sessenta
+// quadros (dois segundos cada, dezesseis segundos de amostra),
 // distribuídas uniformemente do primeiro ao último quadro da peça,
 // incluindo abertura e encerramento/vinheta. Cada janela tem a mesma
 // cadência de quadros-chave da renderização (um a cada sessenta), e
 // a distribuição pelo tempo inteiro faz a amostra representar cenas,
 // movimentos, foto fixa, título e fecho nas proporções da peça, sem
-// codificar a peça inteira para medir.
+// codificar a peça inteira para medir. A amostra enxuta mantém a
+// calibração curta: ela é preparação, não uma segunda renderização.
 export function selecionarQuadrosCalibracaoVideo(totalQuadros) {
   const janela = 60;
-  const janelas = 12;
+  const janelas = 8;
   if (totalQuadros <= janela) {
     return Array.from({ length: totalQuadros }, (_, i) => i);
   }
@@ -2513,7 +2525,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   canvas.width = LARGURA; canvas.height = ALTURA;
   const ctx = canvas.getContext('2d');
 
-  // Calibração com quadros reais antes da única renderização: doze
+  // Calibração com quadros reais antes da única renderização: oito
   // janelas de sessenta quadros distribuídas do início ao fim da
   // peça são desenhadas e codificadas só para medir a taxa entregue;
   // a taxa solicitada é corrigida na proporção do desvio até a medida
@@ -2531,7 +2543,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     configVideo = calibracaoVideo.config;
     relatorio.renderizacao.calibracaoVideo = {
       metodo: 'janelas de quadros reais antes da renderização única',
-      janelas: { quantidade: 12, quadrosPorJanela: 60,
+      janelas: { quantidade: Math.round(quadrosCalibracao.length / 60),
+        quadrosPorJanela: 60,
         quadrosAmostrados: quadrosCalibracao.length,
         duracaoAmostradaSegundos: Number(
           (quadrosCalibracao.length / QUADROS_POR_SEGUNDO).toFixed(3)) },
@@ -2719,6 +2732,21 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     try { await pastaSaida.removeEntry(nomeInterno); } catch (_) { /* arquivo parcial já removido */ }
     throw erro;
   }
+}
+
+// Ao abrir, vídeos de renderizações anteriores guardados na saída
+// saem do armazenamento privado: depois de fechar e reabrir, eles não
+// têm mais caminho na tela, e centenas de megabytes parados pesam no
+// contêiner do aplicativo instalado. O pacote em uso e o vídeo da
+// sessão atual não são tocados; isto roda só na abertura, antes de
+// qualquer trabalho começar.
+export async function limparSaidasAnteriores() {
+  try {
+    const raiz = await obterRaizArmazenamento();
+    await comNovasTentativas(
+      () => raiz.removeEntry('saida', { recursive: true }), 2);
+    return true;
+  } catch (_) { return false; }
 }
 
 // Limpeza dos arquivos temporários do trabalho: pacote extraído e

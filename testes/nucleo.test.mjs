@@ -384,7 +384,7 @@ test('calibração de vídeo corrige a taxa solicitada na proporção do medido'
     { taxaMedidaMbps: 9.8 }, { taxaMedidaMbps: 12.2 }]);
   assert.equal(abaixo.taxaMedidaMbps, 9.8);
   const quadros = selecionarQuadrosCalibracaoVideo(3083);
-  assert.equal(quadros.length, 720);
+  assert.equal(quadros.length, 480);
   assert.equal(quadros[0], 0);
   assert.equal(quadros[quadros.length - 1], 3082);
   assert.ok(quadros.every((q, i) => i === 0 || q > quadros[i - 1]));
@@ -420,10 +420,10 @@ test('calibração de vídeo mede quadros reais e entra na faixa vigente', async
     criarVideoFrame: (_canvas, opcoes) => ({ ...opcoes, close() {} }),
     sondarConfig: async (taxa) => configuracoesVideoCandidatas(taxa)[0],
   });
-  assert.equal(desenhados, 1440);
+  assert.equal(desenhados, 960);
   assert.equal(resultado.tentativas.length, 2);
-  assert.equal(resultado.tentativas[0].taxaSolicitadaBps, 36000000);
-  assert.ok(Math.abs(resultado.tentativas[0].taxaMedidaMbps - 16.26) < 0.01);
+  assert.equal(resultado.tentativas[0].taxaSolicitadaBps, 44000000);
+  assert.ok(Math.abs(resultado.tentativas[0].taxaMedidaMbps - 19.87) < 0.01);
   assert.equal(resultado.tentativas[1].taxaSolicitadaBps, 24400000);
   assert.equal(resultado.tentativas[1].bitrateMode, 'constant');
   assert.equal(resultado.dentroDaFaixa, true);
@@ -435,7 +435,7 @@ test('calibração de vídeo mede quadros reais e entra na faixa vigente', async
 
 test('calibração pelas janelas antecede uma única renderização da peça', async () => {
   // Codificador simulado entregando cerca de 45% da taxa solicitada,
-  // como medido no aparelho: a calibração codifica só as doze janelas
+  // como medido no aparelho: a calibração codifica só as oito janelas
   // de sessenta quadros, corrige a solicitação e a peça inteira é
   // desenhada e codificada uma única vez, já calibrada.
   const quadrosPorCodificador = [];
@@ -510,16 +510,16 @@ test('calibração pelas janelas antecede uma única renderização da peça', a
     const resultado = await renderizarPacote(pacote, { desenhar: async () => {} },
       { aoProgresso: (p) => progressos.push(p) });
     // Um único codificador com os 1.800 quadros da peça inteira e
-    // dois codificadores de calibração com as 720 amostras das janelas.
+    // dois codificadores de calibração com as 480 amostras das janelas.
     assert.deepEqual(quadrosPorCodificador.map((q) => q.length),
-      [totalQuadros, 720, 720]);
+      [totalQuadros, 480, 480]);
     assert.ok(progressos.every((p) => !('passada' in p)));
     assert.equal(resultado.relatorio.renderizacao.passadasTaxaVideo, undefined);
     const calibracao = resultado.relatorio.renderizacao.calibracaoVideo;
-    assert.deepEqual(calibracao.janelas, { quantidade: 12, quadrosPorJanela: 60,
-      quadrosAmostrados: 720, duracaoAmostradaSegundos: 24 });
+    assert.deepEqual(calibracao.janelas, { quantidade: 8, quadrosPorJanela: 60,
+      quadrosAmostrados: 480, duracaoAmostradaSegundos: 16 });
     assert.equal(calibracao.tentativas.length, 2);
-    assert.equal(calibracao.tentativas[0].taxaSolicitadaBps, 36000000);
+    assert.equal(calibracao.tentativas[0].taxaSolicitadaBps, 44000000);
     assert.equal(calibracao.tentativas[1].taxaSolicitadaBps, 24400000);
     assert.equal(calibracao.dentroDaMargem, true);
     assert.deepEqual(calibracao.faixaVigenteMbps, [10, 12]);

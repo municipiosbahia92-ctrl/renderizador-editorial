@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.5';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparTemporarios, limparSaidasAnteriores, sondarArmazenamento as sondarArmazenamentoNucleo } from './nucleo.js?v=0.5.6';
 
 const VERSAO = VERSAO_APLICATIVO;
 const relatorio = {
@@ -692,6 +692,10 @@ document.addEventListener('drop', (evento) => {
 });
 // No aplicativo instalado, a rota do Safari fica visível e discreta:
 // lá a folha de arquivos abre normalmente neste aparelho.
+// Vídeos de sessões anteriores saem do armazenamento ao abrir, antes
+// de qualquer trabalho: o contêiner instalado não acumula centenas de
+// megabytes parados entre uma pauta e outra.
+limparSaidasAnteriores().catch(() => {});
 if (window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true) {
   const rota = $('rota-safari');
   if (rota) rota.hidden = false;
@@ -718,6 +722,7 @@ async function renderizar(opcoes = {}) {
   if (!pacoteAtual || !renderizadorAtual || sinalRender) return null;
   sinalRender = { cancelado: false };
   resultadoRender = null;
+  document.body.classList.add('renderizando');
   mostrarEtapa(3);
   $('btn-renderizar').hidden = true;
   $('btn-voltar-pauta').hidden = true;
@@ -743,15 +748,23 @@ async function renderizar(opcoes = {}) {
       sinal: sinalRender,
       limiteQuadros: opcoes.limiteQuadros,
       aoQuadro: (canvas) => {
+        // A prévia vive na tela da pauta, recolhida durante a
+        // renderização: copiar o quadro inteiro 1080 × 1920 para um
+        // canvas escondido só rouba tempo do codificador. A cópia
+        // acontece somente com a prévia de fato visível na tela.
         if (!preferencias.previa) return;
-        const ctx = $('previa').getContext('2d');
-        ctx.drawImage(canvas, 0, 0);
+        const previa = $('previa');
+        if (!previa || previa.offsetParent === null) return;
+        previa.getContext('2d').drawImage(canvas, 0, 0);
       },
       aoProgresso: (progresso) => {
-        $('progresso-render').value = progresso.fracao;
-        $('percentual-render').textContent = `${Math.floor(progresso.fracao * 100)}%`;
+        // A tela respira em ritmo de leitura, não de quadro: atualizar
+        // barra, percentual e textos a cada poucos quadros força
+        // repintura constante e disputa o aparelho com o codificador.
         const agora = performance.now();
         if (agora - ultimoStatus >= 250 || progresso.etapa === 'concluido') {
+          $('progresso-render').value = progresso.fracao;
+          $('percentual-render').textContent = `${Math.floor(progresso.fracao * 100)}%`;
           ultimoStatus = agora;
           $('quadro-render').textContent =
             `Quadro ${progresso.quadro.toLocaleString('pt-BR')} de ${progresso.totalQuadros.toLocaleString('pt-BR')}`;
@@ -826,6 +839,7 @@ async function renderizar(opcoes = {}) {
     }
     return null;
   } finally {
+    document.body.classList.remove('renderizando');
     if (travaTela) travaTela.release().catch(() => {});
     sinalRender = null;
     oferecerAtualizacao();
