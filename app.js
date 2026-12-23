@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.8.2';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.8.3';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -250,9 +250,8 @@ function limparCartazes() {
   cartazesUrls = {};
   cartazesSalvos = {};
   fecharCartazTelaCheia();
-  for (const id of ['cartazes-salvar']) {
-    if ($(id)) $(id).hidden = true;
-  }
+  if ($('aba-postagem-cartazes')) $('aba-postagem-cartazes').hidden = true;
+  selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'), 'materia');
   for (const id of ['cartazes-salvar-lista']) {
     if ($(id)) $(id).innerHTML = '';
   }
@@ -264,9 +263,9 @@ function statusCartaz(campo) {
 function desenharCartazes() {
   const cartazes = (pacoteAtual && pacoteAtual.cartazes) || {};
   const temCartazes = PECAS_CARTAZ.every((peca) => cartazes[peca.campo]);
-  for (const id of ['cartazes-salvar']) {
-    if ($(id)) $(id).hidden = !temCartazes;
-  }
+  if ($('aba-postagem-cartazes')) $('aba-postagem-cartazes').hidden = !temCartazes;
+  selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'),
+    temCartazes ? 'cartazes' : 'materia');
   if (!temCartazes) return;
   for (const idLista of ['cartazes-salvar-lista']) {
     const lista = $(idLista);
@@ -1164,7 +1163,7 @@ $('arquivo-historico')?.addEventListener('change', (evento) => {
 $('btn-historico-fechar')?.addEventListener('click', () => {
   $('detalhe-historico').hidden = true;
   registroHistoricoAberto = null;
-  $('titulo-historico').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
+  $('aba-menu-historico').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
 });
 $('btn-historico-apagar')?.addEventListener('click', async () => {
   if (!registroHistoricoAberto) return;
@@ -1466,9 +1465,52 @@ $('btn-voltar-pauta-final')?.addEventListener('click', () => { mostrarEtapa(2); 
 window.__renderizadorPronto = true;
 if ($('cartao-recuperacao')) $('cartao-recuperacao').hidden = true;
 
-// Menu (somente apresentação): ajuda, configurações, diagnóstico, estado
-// e atualização recolhidos na gaveta; a tela principal fica só com o
-// fluxo diário, uma fase por tela, sem tocar no motor.
+// Abas (somente apresentação): onde há seções agrupadas — menu, peças
+// da postagem, textos do registro e temas de ajuda —, as abas ficam no
+// topo do grupo e mostram só o conteúdo da aba escolhida, sem empilhar
+// uma seção abaixo da outra e sem tocar no motor.
+function selecionarAba(grupo, nome, focar = false) {
+  if (!grupo) return;
+  const botoes = [...grupo.querySelectorAll(':scope > .abas > .aba')];
+  const paineis = [...grupo.querySelectorAll(':scope > [data-painel-aba]')];
+  const alvo = botoes.find((b) => b.dataset.aba === nome && !b.hidden)
+    || botoes.find((b) => !b.hidden);
+  if (!alvo) return;
+  for (const botao of botoes) {
+    const ativa = botao === alvo;
+    botao.setAttribute('aria-selected', ativa ? 'true' : 'false');
+    botao.tabIndex = ativa ? 0 : -1;
+  }
+  for (const painel of paineis) {
+    painel.hidden = painel.dataset.painelAba !== alvo.dataset.aba;
+  }
+  if (focar) alvo.focus({ preventScroll: true });
+}
+for (const grupo of document.querySelectorAll('[data-abas]')) {
+  const botoes = [...grupo.querySelectorAll(':scope > .abas > .aba')];
+  for (const botao of botoes) {
+    botao.addEventListener('click', () => selecionarAba(grupo, botao.dataset.aba));
+    botao.addEventListener('keydown', (e) => {
+      const visiveis = botoes.filter((b) => !b.hidden);
+      const i = visiveis.indexOf(botao);
+      let j = null;
+      if (e.key === 'ArrowRight') j = (i + 1) % visiveis.length;
+      else if (e.key === 'ArrowLeft') j = (i - 1 + visiveis.length) % visiveis.length;
+      else if (e.key === 'Home') j = 0;
+      else if (e.key === 'End') j = visiveis.length - 1;
+      if (j === null) return;
+      e.preventDefault();
+      selecionarAba(grupo, visiveis[j].dataset.aba, true);
+    });
+  }
+  const inicial = botoes.find((b) => b.getAttribute('aria-selected') === 'true' && !b.hidden)
+    || botoes.find((b) => !b.hidden);
+  if (inicial) selecionarAba(grupo, inicial.dataset.aba);
+}
+
+// Menu (somente apresentação): histórico, ajuda e diagnóstico em abas
+// no topo da gaveta, estado e atualização acima delas; a tela principal
+// fica só com o fluxo diário, uma fase por tela, sem tocar no motor.
 (function menu() {
   const painel = $('menu-painel'), fundo = $('menu-fundo'), abrir = $('btn-menu');
   if (!painel || !fundo || !abrir) return;

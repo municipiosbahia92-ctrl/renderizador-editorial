@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.8.2">
-<link rel="modulepreload" href="nucleo.js?v=0.8.2">
+<link rel="stylesheet" href="styles.css?v=0.8.3">
+<link rel="modulepreload" href="nucleo.js?v=0.8.3">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -138,22 +138,29 @@
     </details>
     <button id="btn-salvar-fotos" class="primary">Salvar em Fotos</button>
     <p id="status-salvar" role="status" aria-live="polite"></p>
-    <section class="textos-postagem" aria-labelledby="titulo-textos-postagem">
-      <div id="cartazes-salvar" hidden>
-        <h3>Cartazes</h3>
+    <section class="textos-postagem" data-abas aria-label="Peças da postagem">
+      <div class="abas" role="tablist" aria-label="Peças da postagem">
+        <button class="aba" id="aba-postagem-cartazes" type="button" role="tab" data-aba="cartazes" aria-controls="cartazes-salvar" aria-selected="true" hidden>Cartazes</button>
+        <button class="aba" id="aba-postagem-materia" type="button" role="tab" data-aba="materia" aria-controls="painel-postagem-materia" aria-selected="false" tabindex="-1">Matéria</button>
+        <button class="aba" id="aba-postagem-legenda" type="button" role="tab" data-aba="legenda" aria-controls="painel-postagem-legenda" aria-selected="false" tabindex="-1">Legenda</button>
+      </div>
+      <div id="cartazes-salvar" role="tabpanel" data-painel-aba="cartazes" aria-labelledby="aba-postagem-cartazes" tabindex="0" hidden>
         <div class="cartazes" id="cartazes-salvar-lista"></div>
       </div>
-      <h3 id="titulo-textos-postagem">Matéria e legenda</h3>
+      <div id="painel-postagem-materia" role="tabpanel" data-painel-aba="materia" aria-labelledby="aba-postagem-materia" tabindex="0" hidden>
       <div class="linha-texto"><h4>Matéria</h4><button id="btn-copiar-materia" class="secondary discreto btn-icone" aria-label="Copiar matéria" title="Copiar matéria"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <details><summary>Ver matéria</summary>
       <textarea id="texto-materia" readonly rows="12" aria-label="Texto completo da matéria"></textarea>
       </details>
       <p id="status-copiar-materia" role="status" aria-live="polite"></p>
+      </div>
+      <div id="painel-postagem-legenda" role="tabpanel" data-painel-aba="legenda" aria-labelledby="aba-postagem-legenda" tabindex="0" hidden>
       <div class="linha-texto"><h4>Legenda</h4><button id="btn-copiar-legenda" class="secondary discreto btn-icone" aria-label="Copiar legenda" title="Copiar legenda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <details><summary>Ver legenda</summary>
       <textarea id="texto-legenda" readonly rows="7" aria-label="Texto completo da legenda da postagem"></textarea>
       </details>
       <p id="status-copiar-legenda" role="status" aria-live="polite"></p>
+      </div>
     </section>
     <div class="linha-acoes">
     <button id="btn-voltar-pauta-final" class="secondary discreto btn-icone" aria-label="Voltar à pauta" title="Voltar à pauta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
@@ -182,9 +189,15 @@
       <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg></button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.8.2</p>  </section>
-  <section class="card" id="cartao-historico" aria-labelledby="titulo-historico">
-    <h2 id="titulo-historico" tabindex="-1">Histórico</h2>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.8.3</p>
+  </section>
+  <div data-abas>
+  <div class="abas abas-menu" role="tablist" aria-label="Seções do menu">
+    <button class="aba" id="aba-menu-historico" type="button" role="tab" data-aba="historico" aria-controls="cartao-historico" aria-selected="true">Histórico</button>
+    <button class="aba" id="aba-menu-ajuda" type="button" role="tab" data-aba="ajuda" aria-controls="cartao-ajuda" aria-selected="false" tabindex="-1">Ajuda</button>
+    <button class="aba" id="aba-menu-diagnostico" type="button" role="tab" data-aba="diagnostico" aria-controls="cartao-diagnostico" aria-selected="false" tabindex="-1">Diagnóstico</button>
+  </div>
+  <section class="painel-aba" id="cartao-historico" role="tabpanel" data-painel-aba="historico" aria-labelledby="aba-menu-historico" tabindex="0">
     <label class="campo-link" for="busca-historico">Buscar</label>
     <input id="busca-historico" type="search" autocomplete="off" placeholder="Manchete, portal ou data">
     <p id="resumo-historico" role="status" aria-live="polite"></p>
@@ -192,16 +205,26 @@
     <div id="detalhe-historico" hidden>
       <h3 id="historico-titulo"></h3>
       <dl class="medidas historico-medidas" id="historico-dados"></dl>
+      <div data-abas>
+      <div class="abas" role="tablist" aria-label="Textos do registro">
+        <button class="aba" id="aba-historico-materia" type="button" role="tab" data-aba="materia" aria-controls="painel-historico-materia" aria-selected="true">Matéria</button>
+        <button class="aba" id="aba-historico-legenda" type="button" role="tab" data-aba="legenda" aria-controls="painel-historico-legenda" aria-selected="false" tabindex="-1">Legenda</button>
+      </div>
+      <div id="painel-historico-materia" role="tabpanel" data-painel-aba="materia" aria-labelledby="aba-historico-materia" tabindex="0">
       <div class="linha-texto"><h4>Matéria</h4><button id="btn-historico-copiar-materia" class="secondary discreto btn-icone" type="button" aria-label="Copiar matéria" title="Copiar matéria"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <details><summary>Ver matéria</summary>
       <textarea id="historico-materia" readonly rows="12" aria-label="Texto completo da matéria guardada"></textarea>
       </details>
       <p id="status-historico-materia" role="status" aria-live="polite"></p>
+      </div>
+      <div id="painel-historico-legenda" role="tabpanel" data-painel-aba="legenda" aria-labelledby="aba-historico-legenda" tabindex="0" hidden>
       <div class="linha-texto"><h4>Legenda</h4><button id="btn-historico-copiar-legenda" class="secondary discreto btn-icone" type="button" aria-label="Copiar legenda" title="Copiar legenda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <details><summary>Ver legenda</summary>
       <textarea id="historico-legenda" readonly rows="7" aria-label="Texto completo da legenda guardada"></textarea>
       </details>
       <p id="status-historico-legenda" role="status" aria-live="polite"></p>
+      </div>
+      </div>
       <div class="linha-acoes">
         <button id="btn-historico-fechar" class="secondary discreto btn-icone" type="button" aria-label="Voltar" title="Voltar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
         <button id="btn-historico-apagar" class="secondary discreto perigo-texto btn-icone" type="button" aria-label="Apagar registro" title="Apagar registro"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></svg></button>
@@ -214,48 +237,59 @@
     <input id="arquivo-historico" type="file" accept=".zip,application/zip" tabindex="-1" aria-hidden="true" class="seletor-temporario">
     <p id="status-historico" role="status" aria-live="polite"></p>
   </section>
-  <section class="card" id="cartao-ajuda" aria-labelledby="titulo-ajuda">
-    <h2 id="titulo-ajuda" tabindex="-1">Ajuda</h2>
-    <details>
-      <summary>Encontrar o pacote</summary>
+  <section class="painel-aba" id="cartao-ajuda" role="tabpanel" data-painel-aba="ajuda" aria-labelledby="aba-menu-ajuda" tabindex="0" hidden>
+    <div data-abas>
+    <div class="abas abas-rolavel" role="tablist" aria-label="Temas de ajuda">
+      <button class="aba" id="aba-ajuda-0" type="button" role="tab" data-aba="tema-0" aria-controls="painel-ajuda-0" aria-selected="true">Pacote</button>
+      <button class="aba" id="aba-ajuda-1" type="button" role="tab" data-aba="tema-1" aria-controls="painel-ajuda-1" aria-selected="false" tabindex="-1">Offline</button>
+      <button class="aba" id="aba-ajuda-2" type="button" role="tab" data-aba="tema-2" aria-controls="painel-ajuda-2" aria-selected="false" tabindex="-1">Tela branca</button>
+      <button class="aba" id="aba-ajuda-3" type="button" role="tab" data-aba="tema-3" aria-controls="painel-ajuda-3" aria-selected="false" tabindex="-1">Recusado</button>
+      <button class="aba" id="aba-ajuda-4" type="button" role="tab" data-aba="tema-4" aria-controls="painel-ajuda-4" aria-selected="false" tabindex="-1">Interrompida</button>
+      <button class="aba" id="aba-ajuda-5" type="button" role="tab" data-aba="tema-5" aria-controls="painel-ajuda-5" aria-selected="false" tabindex="-1">Salvar</button>
+      <button class="aba" id="aba-ajuda-6" type="button" role="tab" data-aba="tema-6" aria-controls="painel-ajuda-6" aria-selected="false" tabindex="-1">Histórico</button>
+      <button class="aba" id="aba-ajuda-7" type="button" role="tab" data-aba="tema-7" aria-controls="painel-ajuda-7" aria-selected="false" tabindex="-1">Temporários</button>
+    </div>
+    <div id="painel-ajuda-0" role="tabpanel" data-painel-aba="tema-0" aria-labelledby="aba-ajuda-0" tabindex="0">
+      <h3>Encontrar o pacote</h3>
       <p><strong>Recentes</strong> ou <strong>Downloads</strong>, arquivo <strong>.zip</strong> da pauta. Folha branca ou sem escolha: toque de novo no mesmo botão. Alternativas: colar o ZIP copiado no Arquivos, importar pelo link ou abrir no Safari.</p>
-    </details>
-    <details>
-      <summary>Instalar e usar offline</summary>
+        </div>
+    <div id="painel-ajuda-1" role="tabpanel" data-painel-aba="tema-1" aria-labelledby="aba-ajuda-1" tabindex="0" hidden>
+      <h3>Instalar e usar offline</h3>
       <p>No Safari: <strong>Compartilhar → Adicionar à Tela de Início</strong>. Abra uma vez com internet; depois funciona offline.</p>
-    </details>
-    <details>
-      <summary>Tela branca no instalado</summary>
+        </div>
+    <div id="painel-ajuda-2" role="tabpanel" data-painel-aba="tema-2" aria-labelledby="aba-ajuda-2" tabindex="0" hidden>
+      <h3>Tela branca no instalado</h3>
       <p>O escudo do Safari (Proteção Avançada) só vale na aba, não no aplicativo instalado. Aqui: reabra com internet, use <strong>Recarregar</strong> ou <strong>Limpar cópia</strong>, ou trabalhe pelo Safari.</p>
       <p>Proteção só na Navegação Privada: <strong>Ajustes → Apps → Safari → Avançado → Proteção Avançada contra Rastreamento e Impressão Digital</strong>. Depois apague o ícone e adicione de novo.</p>
-    </details>
-    <details>
-      <summary>Pacote recusado</summary>
+        </div>
+    <div id="painel-ajuda-3" role="tabpanel" data-painel-aba="tema-3" aria-labelledby="aba-ajuda-3" tabindex="0" hidden>
+      <h3>Pacote recusado</h3>
       <p>A tela nomeia o defeito e a rota. Nada renderiza com pacote divergente.</p>
-    </details>
-    <details>
-      <summary>Renderização interrompida</summary>
+        </div>
+    <div id="painel-ajuda-4" role="tabpanel" data-painel-aba="tema-4" aria-labelledby="aba-ajuda-4" tabindex="0" hidden>
+      <h3>Renderização interrompida</h3>
       <p>Em segundo plano, o iPhone suspende a renderização — nenhum aplicativo web continua renderizando fora da tela. O progresso fica guardado a cada trecho: ao voltar, a renderização continua; se o aplicativo tiver sido encerrado, toque em <strong>Retomar de onde parou</strong>. Na tomada e com a tela acesa, rende mais rápido.</p>
-    </details>
-    <details>
-      <summary>Salvar vídeo, cartazes e copiar textos</summary>
+        </div>
+    <div id="painel-ajuda-5" role="tabpanel" data-painel-aba="tema-5" aria-labelledby="aba-ajuda-5" tabindex="0" hidden>
+      <h3>Salvar vídeo, cartazes e copiar textos</h3>
       <p><strong>Salvar em Fotos → Salvar Vídeo</strong> na folha. Cartazes: ícone de baixar sob cada um, depois <strong>Salvar Imagem</strong>. Matéria e legenda têm ícone de copiar na tela final.</p>
-    </details>
-    <details>
-      <summary>Histórico</summary>
+        </div>
+    <div id="painel-ajuda-6" role="tabpanel" data-painel-aba="tema-6" aria-labelledby="aba-ajuda-6" tabindex="0" hidden>
+      <h3>Histórico</h3>
       <p>Título, matéria e legenda guardados neste aparelho, sem ZIP, vídeo nem imagens dos cartazes. <strong>Exportar</strong> gera ZIP leve para os Arquivos; <strong>Importar</strong> restaura sem duplicar.</p>
-    </details>
-    <details>
-      <summary>Temporários</summary>
+        </div>
+    <div id="painel-ajuda-7" role="tabpanel" data-painel-aba="tema-7" aria-labelledby="aba-ajuda-7" tabindex="0" hidden>
+      <h3>Temporários</h3>
       <p>Pacote extraído e vídeo em formação saem na pauta seguinte. ZIP original e vídeo em Fotos ficam.</p>
-    </details>
+        </div>
+    </div>
   </section>
-  <section class="card" aria-labelledby="titulo-diagnostico">
-    <h2 id="titulo-diagnostico">Diagnóstico da entrada</h2>
+  <section class="painel-aba" id="cartao-diagnostico" role="tabpanel" data-painel-aba="diagnostico" aria-labelledby="aba-menu-diagnostico" tabindex="0" hidden>
       <ul id="diagnostico-entrada" class="resultados"></ul>
       <button id="btn-diagnostico-entrada" class="secondary btn-icone" type="button" aria-label="Compartilhar diagnóstico" title="Compartilhar diagnóstico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 7l4-4 4 4"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></button>
       <button id="btn-limpar-diagnostico-entrada" class="secondary discreto btn-icone" type="button" aria-label="Limpar diagnóstico" title="Limpar diagnóstico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></svg></button>
   </section>
+  </div>
 </aside>
 <script>
 // Vigia de abertura, independente do aplicativo: se o módulo principal
@@ -314,6 +348,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.8.2"></script>
+<script type="module" src="app.js?v=0.8.3"></script>
 </body>
 </html>
