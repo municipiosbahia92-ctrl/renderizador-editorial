@@ -56,8 +56,8 @@ header{padding:4px 0 0}
 .marca>div{flex:1;min-width:0}
 h1{margin:0;font-size:20px;line-height:1.25;font-weight:700}
 .btn-menu{flex:0 0 auto;width:44px;height:44px;min-height:44px;margin:0;padding:0;
-  display:grid;place-items:center;border-radius:var(--r-botao);
-  background:var(--superficie);border:1px solid var(--borda);color:var(--texto)}
+  display:grid;place-items:center;border-radius:0;
+  background:transparent;border:0;color:var(--texto)}
 .btn-menu svg{width:22px;height:22px}
 
 /* ---------- Superfícies ---------- */
@@ -68,34 +68,45 @@ h4{margin:16px 0 6px;font-size:15px;font-weight:650}
 p,li{line-height:1.5;font-size:15px}
 .card>p{color:var(--texto-2);margin:8px 0}
 
-/* ---------- Botões ---------- */
+/* ---------- Botões ----------
+   Ação é ícone discreto com nome discreto direto sobre o fundo:
+   sem caixa em volta, sem borda arredondada, sem fundo branco.
+   O destaque fica no ícone, em detalhe quente, no nome e na
+   posição estratégica e harmônica em cada fase. A área de toque
+   mínima de 44 px vive no respiro em volta do ícone e do nome. */
 button{display:inline-flex;align-items:center;justify-content:center;gap:8px;
-  width:auto;min-height:44px;border-radius:var(--r-botao);border:0;
+  width:auto;min-height:44px;border-radius:0;border:0;background:transparent;
   font-family:inherit;font-size:15px;font-weight:600;line-height:1.3;
-  margin:8px 0;padding:9px 14px;text-align:center;cursor:pointer;
-  transition:background .15s ease,opacity .15s ease}
+  margin:8px 0;padding:10px 12px;text-align:center;cursor:pointer;
+  -webkit-tap-highlight-color:transparent;
+  transition:color .15s ease,opacity .15s ease}
 button svg{flex:0 0 auto;width:18px;height:18px}
-button:active{opacity:.86}
+button:active{opacity:.55}
 button:disabled{opacity:.45;cursor:not-allowed}
-/* Ação principal: ícone discreto com nome discreto, em botão compacto.
-   Sem faixa de fundo tomando a tela; o destaque fica no ícone, em
-   detalhe quente, e na presença única em cada fase. */
-.primary{background:var(--superficie);color:var(--texto);
-  border:1px solid var(--borda-forte)}
-.primary svg{color:var(--detalhe)}
-.primary:not(:disabled):hover{background:var(--apoio)}
-.secondary{background:var(--superficie);color:var(--texto);border:1px solid var(--borda-forte)}
-.secondary:not(:disabled):hover{background:var(--apoio)}
-.discreto{width:auto;min-height:44px;margin:4px auto;padding:10px 14px;
-  font-size:15px;font-weight:600;background:transparent;border-color:transparent;
-  color:var(--texto-2);text-decoration:underline;text-underline-offset:4px}
-.discreto:hover{background:var(--apoio);color:var(--texto)}
-.perigo{background:transparent;border:1px solid transparent;color:var(--texto-2)}
+/* Ação principal de cada fase: centrada sob o conteúdo da fase,
+   com respiro em volta, única em cada tela. */
+.primary{display:flex;width:fit-content;margin:18px auto 8px;
+  background:transparent;color:var(--texto);border:0}
+.primary svg{width:20px;height:20px;color:var(--detalhe)}
+.primary:not(:disabled):hover{color:var(--detalhe)}
+.secondary{background:transparent;color:var(--texto);border:0}
+.secondary:not(:disabled):hover{color:var(--detalhe)}
+.discreto{width:auto;min-height:44px;margin:4px auto;padding:10px 12px;
+  font-size:15px;font-weight:600;background:transparent;border:0;
+  color:var(--texto-2)}
+.discreto:hover{color:var(--texto)}
+.perigo{background:transparent;border:0;color:var(--texto-2)}
 .perigo svg{color:var(--erro)}
-.perigo:not(:disabled):hover{background:var(--erro-fundo);color:var(--texto)}
+.perigo:not(:disabled):hover{color:var(--erro)}
 .perigo-texto{color:var(--texto)}
-.acoes-duplas{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.acoes-duplas{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 8px}
+.acoes-duplas .primary{margin:8px 0}
 .linha-acoes{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px}
+/* Posição estratégica por fase: a ação do momento fica centrada sob
+   o conteúdo dela, com respiro; secundárias acompanham em volta. */
+#btn-cancelar-render{display:flex;width:fit-content;margin:14px auto 8px}
+#cartao-recuperacao,#cartao-atualizacao{text-align:center}
+#cartao-recuperacao .secondary,#cartao-atualizacao .secondary{margin:4px 6px}
 .linha-acoes .discreto{margin:4px 0}
 .linha-texto{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px}
 .linha-texto h4{margin:0}
@@ -118,12 +129,12 @@ button:disabled{opacity:.45;cursor:not-allowed}
    atrás dele: no aplicativo instalado, cada forma pode se comportar
    de um jeito ao abrir a folha do iOS, e o botão alterna entre elas
    sem poluir a tela. */
-.zona-pacote{margin:8px 0 4px}
-.botao-arquivo{background:var(--superficie);color:var(--texto);
-  border:1px solid var(--borda-forte)}
-.botao-arquivo svg{color:var(--detalhe)}
-.botao-arquivo:not(:disabled):hover{background:var(--apoio)}
-.botao-arquivo:active{opacity:.86}
+.zona-pacote{margin:28px 0 12px;text-align:center}
+.botao-arquivo{display:inline-flex;background:transparent;color:var(--texto);
+  border:0}
+.botao-arquivo svg{width:20px;height:20px;color:var(--detalhe)}
+.botao-arquivo:not(:disabled):hover{color:var(--detalhe)}
+.botao-arquivo:active{opacity:.55}
 /* O campo persistente vive atrás do botão único, fora da vista: ele é
    uma das formas de acionamento que o botão alterna, não um controle
    para o editor tocar. Fica no documento, sem display:none, para o
@@ -286,13 +297,13 @@ body.menu-aberto{overflow:hidden}
 .menu-topo{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .menu-topo h2{margin:0}
 .btn-fechar-menu{flex:0 0 auto;width:44px;height:44px;min-height:44px;margin:0;padding:0;
-  display:grid;place-items:center;border-radius:var(--r-botao);
-  background:var(--superficie);border:1px solid var(--borda);color:var(--texto)}
+  display:grid;place-items:center;border-radius:0;
+  background:transparent;border:0;color:var(--texto)}
 .btn-fechar-menu svg{width:22px;height:22px}
 .menu-estado{margin:12px 0 0;padding:0}
 .linha-estado{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.pilula{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border-radius:999px;
-  background:var(--apoio);color:var(--texto-2);font-size:13px;font-weight:600;line-height:1.35}
+.pilula{display:inline-flex;align-items:center;gap:7px;padding:6px 0;
+  background:transparent;color:var(--texto-2);font-size:13px;font-weight:600;line-height:1.35}
 .pilula .ponto{width:8px;height:8px;border-radius:50%;background:var(--escuro);flex:0 0 auto}
 #offline{margin:0}
 #btn-buscar-atualizacao{width:auto;min-height:44px;margin:0;padding:10px 14px;font-size:15px}
