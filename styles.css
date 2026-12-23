@@ -240,14 +240,18 @@ textarea:focus{outline:2px solid var(--escuro);outline-offset:1px}
   font-variant-numeric:tabular-nums;color:var(--texto-2)}
 .moldura-render{width:min(52vw,220px);margin-bottom:0}
 .moldura-render[hidden]{display:none}
-/* Progresso da renderização em círculo com porcentagem abaixo do
-   vídeo: o arco avança fechando o círculo, como no carregamento. */
-.progresso-circulo-render{position:relative;width:84px;height:84px;margin:12px auto 4px}
+/* Progresso da renderização em círculo com porcentagem sobreposto
+   ao vídeo, bem no meio: o arco avança fechando o círculo, como no
+   carregamento, legível sobre qualquer quadro. */
+.progresso-circulo-render{position:absolute;top:50%;left:50%;
+  transform:translate(-50%,-50%);width:92px;height:92px;margin:0;
+  border-radius:50%;background:rgba(6,19,43,.52);pointer-events:none}
 .progresso-circulo-render[hidden]{display:none}
-.circulo-render{width:84px;height:84px}
+.circulo-render{width:92px;height:92px}
+.progresso-circulo-render .circulo-trilho{stroke:rgba(255,255,255,.32)}
 .progresso-circulo-render .percentual{position:absolute;inset:0;display:grid;
-  place-items:center;font-size:19px;font-weight:700;margin:0;
-  font-variant-numeric:tabular-nums;color:var(--texto)}
+  place-items:center;font-size:20px;font-weight:700;margin:0;
+  font-variant-numeric:tabular-nums;color:var(--sobre-escuro)}
 .linha-render{margin:4px auto 2px;text-align:center}
 .linha-render .quadro-atual{font-size:14px}
 .calibracao{display:flex;align-items:center;justify-content:center;gap:8px;
@@ -373,9 +377,14 @@ body.renderizando .calibracao-pontos i{
 /* Cancelar no topo da fase, à direita: visível desde o início da
    renderização, sem rolar até o fim da tela, longe do progresso. */
 .barra-render-topo{width:100%;justify-content:center;margin:0 auto}
-/* Cancelar centrado abaixo do progresso, com respiro: visível no
-   caminho do olhar e do polegar, sem competir com vídeo e círculo. */
-.barra-cancelar-render{margin:14px auto 2px}
+/* Cancelar sobreposto ao vídeo, embaixo e centrado, com o nome:
+   ícone e texto legíveis sobre qualquer quadro. */
+.moldura-render #btn-cancelar-render{position:absolute;left:50%;bottom:14px;
+  transform:translateX(-50%);margin:0;padding:10px 16px;min-height:44px;
+  border-radius:999px;background:rgba(6,19,43,.52);color:var(--sobre-escuro);
+  white-space:nowrap}
+.moldura-render #btn-cancelar-render svg{color:var(--erro)}
+.moldura-render #btn-cancelar-render:not(:disabled):hover{color:var(--sobre-escuro)}
 /* Salvar em Fotos logo abaixo do vídeo: assistir e salvar no mesmo
    gesto, antes do resumo e de qualquer aviso. */
 #painel-postagem-video .primary{margin:6px auto 4px}

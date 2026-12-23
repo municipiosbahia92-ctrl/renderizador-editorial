@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.5';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.6';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1207,8 +1207,10 @@ function formatarTempo(ms) {
 }
 function statusRender(texto) { $('status-render').textContent = texto; }
 // O progresso da renderização aparece em círculo com porcentagem
-// abaixo do vídeo, no mesmo espírito do carregamento do pacote: o
-// arco avança fechando o círculo ao chegar em cem por cento.
+// sobreposto ao vídeo, bem no meio, no mesmo espírito do
+// carregamento do pacote: o arco avança fechando o círculo ao
+// chegar em cem por cento. O Cancelar fica embaixo, ainda
+// sobrepondo o vídeo, com o nome.
 function atualizarProgressoRender(fracao) {
   const limitada = Math.min(1, Math.max(0, Number(fracao) || 0));
   $('progresso-render').value = limitada;

@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.9.5">
-<link rel="modulepreload" href="nucleo.js?v=0.9.5">
+<link rel="stylesheet" href="styles.css?v=0.9.6">
+<link rel="modulepreload" href="nucleo.js?v=0.9.6">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -107,17 +107,15 @@
     <div class="painel-render">
       <div class="moldura moldura-render" id="moldura-previa-render" hidden>
         <canvas id="previa-render" width="270" height="480" role="img" aria-label="Prévia do vídeo em renderização"></canvas>
-      </div>
-      <div class="progresso-circulo-render" id="caixa-progresso-render" hidden>
-        <svg class="circulo-progresso circulo-render" viewBox="0 0 72 72" aria-hidden="true"><circle class="circulo-trilho" cx="36" cy="36" r="32"/><circle class="circulo-arco" id="circulo-render-arco" cx="36" cy="36" r="32"/></svg>
-        <span class="percentual" id="percentual-render" hidden aria-hidden="true">0%</span>
-        <progress id="progresso-render" class="so-leitor" max="1" value="0" hidden aria-label="Progresso da renderização"></progress>
+        <div class="progresso-circulo-render" id="caixa-progresso-render" hidden>
+          <svg class="circulo-progresso circulo-render" viewBox="0 0 72 72" aria-hidden="true"><circle class="circulo-trilho" cx="36" cy="36" r="32"/><circle class="circulo-arco" id="circulo-render-arco" cx="36" cy="36" r="32"/></svg>
+          <span class="percentual" id="percentual-render" hidden aria-hidden="true">0%</span>
+          <progress id="progresso-render" class="so-leitor" max="1" value="0" hidden aria-label="Progresso da renderização"></progress>
+        </div>
+        <button id="btn-cancelar-render" class="secondary perigo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Cancelar</button>
       </div>
       <p class="linha-info linha-render"><span class="quadro-atual" id="quadro-render" hidden></span></p>
       <p class="calibracao" id="calibracao-render" hidden><span class="calibracao-pulso" aria-hidden="true"></span>Preparando<span class="calibracao-pontos" aria-hidden="true"><i></i><i></i><i></i></span></p>
-      <div class="barra-icones barra-cancelar-render">
-    <button id="btn-cancelar-render" class="secondary perigo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Cancelar</button>
-      </div>
     </div>
     <details class="medidas-caixa" id="detalhes-render" hidden>
       <summary>Detalhes</summary>
@@ -195,7 +193,7 @@
   </div>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
-      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.9.5</span>
+      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.9.6</span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg><span>Atualizar</span></button>
     </div>
   </section>
@@ -354,6 +352,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.9.5"></script>
+<script type="module" src="app.js?v=0.9.6"></script>
 </body>
 </html>
