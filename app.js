@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.4';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.5';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -263,6 +263,22 @@ function mostrarConferencia(relatorio, defeitos) {
   });
   if (itens.length) texto.append(document.createTextNode('.'));
   aba.hidden = !(defeitos && defeitos.length);
+}
+// O aviso na aba Vídeo diz diretamente o que não conferiu, nomeando
+// cada item com o detalhe dele; a aba Conferência guarda o texto
+// corrido completo e o relatório, tudo.
+function mensagemNaoConferiu(relatorio, defeitos) {
+  const detalhes = new Map(((relatorio && relatorio.conferencias) || [])
+    .filter((item) => !item.ok)
+    .map((item) => [item.titulo, item.detalhe]));
+  const nomeados = (defeitos || []).map((defeito) => {
+    const detalhe = detalhes.get(defeito.item) ||
+      (defeito.medido != null
+        ? `medido ${defeito.medido}, vigente ${defeito.vigente}` : '');
+    return `${defeito.item} não conferiu` +
+      (detalhe ? ` (${String(detalhe).replace(/\.$/, '')})` : '');
+  });
+  return `${nomeados.join(', ')}. O vídeo está preservado.`;
 }
 function limparCartazes() {
   for (const url of Object.values(cartazesUrls)) URL.revokeObjectURL(url);
@@ -1303,8 +1319,7 @@ async function renderizar(opcoes = {}) {
     mostrarConferencia(relatorio, defeitos);
     if (defeitos.length) {
       $('aviso-pronto').textContent =
-        'Algo não conferiu no vídeo. Ele está preservado; ' +
-        'o que não conferiu está na aba Conferência.';
+        mensagemNaoConferiu(relatorio, defeitos);
       $('aviso-pronto').hidden = false;
     } else {
       $('aviso-pronto').textContent = '';

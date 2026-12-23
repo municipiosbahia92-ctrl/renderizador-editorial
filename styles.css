@@ -372,8 +372,10 @@ body.renderizando .calibracao-pontos i{
 
 /* Cancelar no topo da fase, à direita: visível desde o início da
    renderização, sem rolar até o fim da tela, longe do progresso. */
-.barra-render-topo{width:100%;justify-content:flex-start;margin:0 auto}
-.barra-render-topo #btn-cancelar-render{margin-left:auto}
+.barra-render-topo{width:100%;justify-content:center;margin:0 auto}
+/* Cancelar centrado abaixo do progresso, com respiro: visível no
+   caminho do olhar e do polegar, sem competir com vídeo e círculo. */
+.barra-cancelar-render{margin:14px auto 2px}
 /* Salvar em Fotos logo abaixo do vídeo: assistir e salvar no mesmo
    gesto, antes do resumo e de qualquer aviso. */
 #painel-postagem-video .primary{margin:6px auto 4px}

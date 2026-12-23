@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.9.4">
-<link rel="modulepreload" href="nucleo.js?v=0.9.4">
+<link rel="stylesheet" href="styles.css?v=0.9.5">
+<link rel="modulepreload" href="nucleo.js?v=0.9.5">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -103,7 +103,6 @@
     <div class="barra-icones barra-render-topo">
     <button id="btn-renderizar" class="primary" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>Renderizar de novo</button>
     <button id="btn-voltar-pauta" class="secondary discreto btn-icone" hidden aria-label="Voltar à pauta" title="Voltar à pauta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg><span>Voltar</span></button>
-    <button id="btn-cancelar-render" class="secondary perigo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Cancelar</button>
     </div>
     <div class="painel-render">
       <div class="moldura moldura-render" id="moldura-previa-render" hidden>
@@ -116,6 +115,9 @@
       </div>
       <p class="linha-info linha-render"><span class="quadro-atual" id="quadro-render" hidden></span></p>
       <p class="calibracao" id="calibracao-render" hidden><span class="calibracao-pulso" aria-hidden="true"></span>Preparando<span class="calibracao-pontos" aria-hidden="true"><i></i><i></i><i></i></span></p>
+      <div class="barra-icones barra-cancelar-render">
+    <button id="btn-cancelar-render" class="secondary perigo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Cancelar</button>
+      </div>
     </div>
     <details class="medidas-caixa" id="detalhes-render" hidden>
       <summary>Detalhes</summary>
@@ -193,7 +195,7 @@
   </div>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
-      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.9.4</span>
+      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.9.5</span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg><span>Atualizar</span></button>
     </div>
   </section>
@@ -352,6 +354,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.9.4"></script>
+<script type="module" src="app.js?v=0.9.5"></script>
 </body>
 </html>
