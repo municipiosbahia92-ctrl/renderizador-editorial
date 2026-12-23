@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.6';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.7';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1056,6 +1056,8 @@ function desenharHistorico() {
   const painelMenu = $('menu-painel');
   if (painelMenu && painelMenu.hidden) { historicoSujo = true; return; }
   historicoSujo = false;
+  const limparTudo = $('btn-limpar-historico');
+  if (limparTudo) limparTudo.disabled = !registrosHistorico.length;
   const termo = ($('busca-historico') && $('busca-historico').value) || '';
   const visiveis = filtrarHistorico(registrosHistorico, termo);
   const pendentes = registrosHistorico.filter((r) => !r.exportadoEm).length;
@@ -1078,13 +1080,23 @@ function desenharHistorico() {
     const item = document.createElement('li');
     const botao = document.createElement('button');
     botao.type = 'button';
+    botao.className = 'historico-abrir';
     const render = registro.ultimaRenderizacao;
     botao.innerHTML = `<strong>${escaparHtml(registro.titulo || 'Pauta sem título')}</strong>` +
       `<span>, ${escaparHtml(registro.pauta.portal || '')}, ${escaparHtml(formatarDataHora(registro.lidoEm))}` +
       (render ? `, ${escaparHtml(formatarDataHora(render.em))}` : '') +
       (registro.exportadoEm ? '' : ', sem exportar') + '</span>';
     botao.addEventListener('click', () => abrirRegistroHistorico(registro.id));
+    const limpar = document.createElement('button');
+    limpar.type = 'button';
+    limpar.className = 'secondary perigo btn-icone historico-limpar';
+    const rotulo = `Limpar ${registro.titulo || 'pauta sem título'} do histórico`;
+    limpar.setAttribute('aria-label', rotulo);
+    limpar.title = rotulo;
+    limpar.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></svg><span>Limpar</span>';
+    limpar.addEventListener('click', () => limparRegistroHistorico(registro.id));
     item.appendChild(botao);
+    item.appendChild(limpar);
     lista.appendChild(item);
   }
 }
@@ -1117,6 +1129,41 @@ function abrirRegistroHistorico(id) {
   $('status-historico-legenda').textContent = '';
   $('detalhe-historico').hidden = false;
   $('detalhe-historico').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
+}
+async function limparRegistroHistorico(id) {
+  const registro = registrosHistorico.find((r) => r.id === id);
+  if (!registro) return;
+  if (!confirm(`Limpar “${registro.titulo || 'pauta sem título'}” do histórico? ` +
+    'Os textos saem deste aparelho. Vídeo e ZIP exportado ficam.')) return;
+  registrosHistorico = registrosHistorico.filter((r) => r.id !== id);
+  try { await operacaoHistorico('readwrite', (loja) => loja.delete(id)); }
+  catch (_) { /* já saiu da lista desta sessão */ }
+  if (registroHistoricoAberto && registroHistoricoAberto.id === id) {
+    registroHistoricoAberto = null;
+    $('detalhe-historico').hidden = true;
+  }
+  desenharHistorico();
+  statusHistorico('Registro limpo do histórico.');
+}
+async function limparHistoricoInteiro() {
+  if (!historicoCarregado) await carregarHistorico();
+  if (!registrosHistorico.length) {
+    statusHistorico('Histórico vazio.');
+    return;
+  }
+  const total = registrosHistorico.length;
+  if (!confirm(`Limpar todo o histórico? ${total} ` +
+    `${total === 1 ? 'pauta sai' : 'pautas saem'} deste aparelho, ` +
+    'com título, matéria e legenda. Vídeo e ZIP exportado ficam.')) return;
+  registrosHistorico = [];
+  try { await operacaoHistorico('readwrite', (loja) => loja.clear()); }
+  catch (_) { /* já saiu da lista desta sessão */ }
+  registroHistoricoAberto = null;
+  $('detalhe-historico').hidden = true;
+  const busca = $('busca-historico');
+  if (busca) busca.value = '';
+  desenharHistorico();
+  statusHistorico('Histórico limpo.');
 }
 async function exportarHistorico() {
   if (!historicoCarregado) await carregarHistorico();
@@ -1161,6 +1208,7 @@ $('busca-historico')?.addEventListener('input', () => {
   clearTimeout(temporizadorBuscaHistorico);
   temporizadorBuscaHistorico = setTimeout(desenharHistorico, 120);
 });
+$('btn-limpar-historico')?.addEventListener('click', limparHistoricoInteiro);
 $('btn-exportar-historico')?.addEventListener('click', exportarHistorico);
 $('btn-importar-historico')?.addEventListener('click', () => {
   const campo = $('arquivo-historico');
@@ -1177,17 +1225,8 @@ $('btn-historico-fechar')?.addEventListener('click', () => {
   registroHistoricoAberto = null;
   $('aba-menu-historico').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
 });
-$('btn-historico-apagar')?.addEventListener('click', async () => {
-  if (!registroHistoricoAberto) return;
-  if (!confirm('Apagar este registro? Os textos saem deste aparelho. Vídeo e ZIP exportado ficam.')) return;
-  const id = registroHistoricoAberto.id;
-  registrosHistorico = registrosHistorico.filter((r) => r.id !== id);
-  try { await operacaoHistorico('readwrite', (loja) => loja.delete(id)); }
-  catch (_) { /* já saiu da lista desta sessão */ }
-  registroHistoricoAberto = null;
-  $('detalhe-historico').hidden = true;
-  desenharHistorico();
-  statusHistorico('Registro apagado.');
+$('btn-historico-apagar')?.addEventListener('click', () => {
+  if (registroHistoricoAberto) limparRegistroHistorico(registroHistoricoAberto.id);
 });
 // O histórico carrega sob demanda, ao abrir o menu ou ao registrar
 // uma pauta: abrir o aplicativo não lê o banco nem monta a lista
