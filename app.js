@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.3';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.4';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -237,12 +237,40 @@ function fecharCartazTelaCheia() {
   const img = $('cartaz-tela-cheia-img');
   if (img) img.removeAttribute('src');
 }
+// Conferência do vídeo em texto corrido, na aba própria da tela
+// final: o que confere na cor predominante do texto, o que não
+// confere em vermelho, com o detalhe do que não conferiu. A aba
+// aparece quando algo não confere; o relatório guarda tudo.
+function mostrarConferencia(relatorio, defeitos) {
+  const aba = $('aba-postagem-conferencia');
+  const texto = $('texto-conferencia');
+  if (!aba || !texto) return;
+  let itens = (relatorio && relatorio.conferencias) || [];
+  if (!itens.length && defeitos && defeitos.length) {
+    itens = defeitos.map((d) => ({ titulo: d.item, ok: false,
+      detalhe: `medido ${d.medido}, vigente ${d.vigente}` }));
+  }
+  texto.textContent = '';
+  itens.forEach((item, i) => {
+    if (i) texto.append(document.createTextNode(', '));
+    const trecho = document.createElement('span');
+    trecho.className = item.ok ? 'confere' : 'nao-confere';
+    trecho.textContent = item.ok
+      ? `${item.titulo} confere`
+      : `${item.titulo} não confere` +
+        (item.detalhe ? ` (${String(item.detalhe).replace(/\.$/, '')})` : '');
+    texto.append(trecho);
+  });
+  if (itens.length) texto.append(document.createTextNode('.'));
+  aba.hidden = !(defeitos && defeitos.length);
+}
 function limparCartazes() {
   for (const url of Object.values(cartazesUrls)) URL.revokeObjectURL(url);
   cartazesUrls = {};
   cartazesSalvos = {};
   fecharCartazTelaCheia();
   if ($('aba-postagem-cartazes')) $('aba-postagem-cartazes').hidden = true;
+  mostrarConferencia(null, []);
   selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'), 'video');
   for (const id of ['cartazes-salvar-lista']) {
     if ($(id)) $(id).innerHTML = '';
@@ -1271,12 +1299,12 @@ async function renderizar(opcoes = {}) {
     $('resumo-pronto').textContent =
       `${relatorio.pacote.manchete}, ${formatarTempo(esp.duracaoSegundos * 1000)}, ` +
       `${(arquivo.size / 1048576).toFixed(1).replace('.', ',')} MB`;
-    // Conferências detalhadas vivem no relatório, fora da tela.
     const defeitos = relatorio.defeitos || resultadoRender.defeitos || [];
+    mostrarConferencia(relatorio, defeitos);
     if (defeitos.length) {
       $('aviso-pronto').textContent =
         'Algo não conferiu no vídeo. Ele está preservado; ' +
-        'os detalhes estão no relatório.';
+        'o que não conferiu está na aba Conferência.';
       $('aviso-pronto').hidden = false;
     } else {
       $('aviso-pronto').textContent = '';

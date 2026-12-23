@@ -369,3 +369,17 @@ body.renderizando .calibracao-pontos i{
   html{scroll-behavior:auto}
   *,*::before,*::after{transition:none!important;animation:none!important}
 }
+
+/* Cancelar no topo da fase, à direita: visível desde o início da
+   renderização, sem rolar até o fim da tela, longe do progresso. */
+.barra-render-topo{width:100%;justify-content:flex-start;margin:0 auto}
+.barra-render-topo #btn-cancelar-render{margin-left:auto}
+/* Salvar em Fotos logo abaixo do vídeo: assistir e salvar no mesmo
+   gesto, antes do resumo e de qualquer aviso. */
+#painel-postagem-video .primary{margin:6px auto 4px}
+#status-salvar{text-align:center}
+/* Conferência em texto corrido: o que confere na cor predominante
+   do texto, o que não confere em vermelho. */
+.texto-conferencia{margin:14px 0;line-height:1.7;font-size:15px}
+.texto-conferencia .confere{color:var(--texto)}
+.texto-conferencia .nao-confere{color:var(--erro);font-weight:650}

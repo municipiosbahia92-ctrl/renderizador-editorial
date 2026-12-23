@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.9.3">
-<link rel="modulepreload" href="nucleo.js?v=0.9.3">
+<link rel="stylesheet" href="styles.css?v=0.9.4">
+<link rel="modulepreload" href="nucleo.js?v=0.9.4">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -100,9 +100,10 @@
 
   <section class="fase" id="cartao-render" hidden aria-labelledby="passo3">
     <h2 id="passo3" class="so-leitor" tabindex="-1">Renderização</h2>
-    <div class="barra-icones">
+    <div class="barra-icones barra-render-topo">
     <button id="btn-renderizar" class="primary" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>Renderizar de novo</button>
     <button id="btn-voltar-pauta" class="secondary discreto btn-icone" hidden aria-label="Voltar à pauta" title="Voltar à pauta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg><span>Voltar</span></button>
+    <button id="btn-cancelar-render" class="secondary perigo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Cancelar</button>
     </div>
     <div class="painel-render">
       <div class="moldura moldura-render" id="moldura-previa-render" hidden>
@@ -125,7 +126,6 @@
     </dl>
     </details>
     <p id="status-render" role="status" aria-live="polite"></p>
-    <div class="barra-icones"><button id="btn-cancelar-render" class="secondary perigo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Cancelar</button></div>
   </section>
 
   <section class="fase" id="cartao-pronto" hidden aria-labelledby="passo4">
@@ -135,13 +135,14 @@
         <button class="aba" id="aba-postagem-video" type="button" role="tab" data-aba="video" aria-controls="painel-postagem-video" aria-selected="true">Vídeo</button>
         <button class="aba" id="aba-postagem-cartazes" type="button" role="tab" data-aba="cartazes" aria-controls="cartazes-salvar" aria-selected="false" tabindex="-1" hidden>Cartazes</button>
         <button class="aba" id="aba-postagem-textos" type="button" role="tab" data-aba="textos" aria-controls="painel-postagem-textos" aria-selected="false" tabindex="-1">Matéria e legenda</button>
+        <button class="aba" id="aba-postagem-conferencia" type="button" role="tab" data-aba="conferencia" aria-controls="painel-postagem-conferencia" aria-selected="false" tabindex="-1" hidden>Conferência</button>
       </div>
       <div id="painel-postagem-video" role="tabpanel" data-painel-aba="video" aria-labelledby="aba-postagem-video" tabindex="0">
     <div class="moldura"><video id="video-pronto" controls playsinline preload="metadata" aria-label="Vídeo renderizado, pronto para assistir e salvar"></video></div>
-    <p id="resumo-pronto"></p>
-    <p id="aviso-pronto" role="alert" hidden></p>
     <button id="btn-salvar-fotos" class="primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 7l4-4 4 4"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>Salvar em Fotos</button>
     <p id="status-salvar" role="status" aria-live="polite"></p>
+    <p id="resumo-pronto"></p>
+    <p id="aviso-pronto" role="alert" hidden></p>
       </div>
       <div id="cartazes-salvar" role="tabpanel" data-painel-aba="cartazes" aria-labelledby="aba-postagem-cartazes" tabindex="0" hidden>
         <div class="cartazes" id="cartazes-salvar-lista"></div>
@@ -163,6 +164,9 @@
       <p id="status-copiar-legenda" role="status" aria-live="polite"></p>
       </div>
       </div>
+      </div>
+      <div id="painel-postagem-conferencia" role="tabpanel" data-painel-aba="conferencia" aria-labelledby="aba-postagem-conferencia" tabindex="0" hidden>
+      <p id="texto-conferencia" class="texto-conferencia"></p>
       </div>
     </div>
     <div class="barra-icones">
@@ -189,7 +193,7 @@
   </div>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
-      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.9.3</span>
+      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.9.4</span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg><span>Atualizar</span></button>
     </div>
   </section>
@@ -348,6 +352,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.9.3"></script>
+<script type="module" src="app.js?v=0.9.4"></script>
 </body>
 </html>
