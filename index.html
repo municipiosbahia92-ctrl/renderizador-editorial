@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.8.6">
-<link rel="modulepreload" href="nucleo.js?v=0.8.6">
+<link rel="stylesheet" href="styles.css?v=0.8.7">
+<link rel="modulepreload" href="nucleo.js?v=0.8.7">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -46,7 +46,7 @@
 
 
   <section class="card" id="cartao-passo1" aria-labelledby="passo1">
-    <h2 id="passo1" tabindex="-1">Adicionar pacote ZIP</h2>
+    <h2 id="passo1" class="so-leitor" tabindex="-1">Adicionar pacote ZIP</h2>
     <div class="zona-pacote">
       <!-- Um único botão com múltiplas capacidades: atrás dele vivem
            as formas de acionamento do seletor nativo. Cada toque usa
@@ -54,14 +54,14 @@
            no mesmo botão usa a forma seguinte, automaticamente, e a
            forma que entregar o pacote fica memorizada como primeira.
            A leitura é local, neste aparelho. -->
-      <button id="btn-escolher-pacote" class="botao-arquivo" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V5M7.5 9.5L12 5l4.5 4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Escolher o pacote ZIP</button>
+      <button id="btn-escolher-pacote" class="botao-arquivo" type="button" aria-label="Escolher o pacote ZIP" title="Escolher o pacote ZIP"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V5M7.5 9.5L12 5l4.5 4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></button>
       <input id="arquivo-pacote" type="file" tabindex="-1" aria-hidden="true">
     </div>
     <details id="alternativa-importacao" class="alternativa-importacao" hidden>
       <summary>Importar pelo link</summary>
-      <label class="campo-link" for="link-pacote">Link direto do ZIP</label>
+      <label class="campo-link so-leitor" for="link-pacote">Link direto do ZIP</label>
       <input id="link-pacote" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://…/pacote.zip">
-      <button id="btn-importar-link" class="secondary" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/></svg>Importar pelo link</button>
+      <button id="btn-importar-link" class="secondary btn-icone" type="button" aria-label="Importar pelo link" title="Importar pelo link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/></svg></button>
       <p class="dica-arquivo" id="rota-safari" hidden>Ou <a id="link-abrir-safari" href="./index.html" target="_blank" rel="noopener">abrir no Safari</a>.</p>
     </details>
     <progress id="progresso-pacote" max="1" value="0" hidden aria-label="Progresso da leitura e conferência do pacote"></progress>
@@ -73,7 +73,7 @@
   </section>
 
   <section class="card" id="cartao-pauta" hidden aria-labelledby="passo2">
-    <h2 id="passo2" tabindex="-1">Pauta</h2>
+    <h2 id="passo2" class="so-leitor" tabindex="-1">Pauta</h2>
     <div class="pauta">
       <img id="miniatura-pauta" alt="Miniatura de abertura da peça">
       <div>
@@ -87,7 +87,7 @@
       <button id="btn-trocar-pacote" class="secondary discreto btn-icone" aria-label="Trocar pacote" title="Trocar pacote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg></button>
     </div>
     <details class="previa-caixa" id="caixa-previa">
-      <summary>Prévia</summary>
+      <summary aria-label="Prévia" title="Prévia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg><span class="so-leitor">Prévia</span></summary>
     <div class="quadros-declarados" id="quadros-declarados" aria-label="Quadros declarados da prévia"></div>
     <div class="moldura"><canvas id="previa" width="1080" height="1920" role="img" aria-label="Prévia do quadro desenhado no aparelho"></canvas></div>
     <p id="status-quadro" role="status" aria-live="polite"></p>
@@ -103,7 +103,7 @@
   </section>
 
   <section class="card" id="cartao-render" hidden aria-labelledby="passo3">
-    <h2 id="passo3" tabindex="-1">Renderização</h2>
+    <h2 id="passo3" class="so-leitor" tabindex="-1">Renderização</h2>
     <button id="btn-renderizar" class="primary" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>Renderizar de novo</button>
     <button id="btn-voltar-pauta" class="secondary discreto btn-icone" hidden aria-label="Voltar à pauta" title="Voltar à pauta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
     <div class="painel-render">
@@ -128,7 +128,7 @@
   </section>
 
   <section class="card" id="cartao-pronto" hidden aria-labelledby="passo4">
-    <h2 id="passo4" tabindex="-1">Vídeo pronto</h2>
+    <h2 id="passo4" class="so-leitor" tabindex="-1">Vídeo pronto</h2>
     <div data-abas>
       <div class="abas" role="tablist" aria-label="Peças da postagem">
         <button class="aba" id="aba-postagem-video" type="button" role="tab" data-aba="video" aria-controls="painel-postagem-video" aria-selected="true">Vídeo</button>
@@ -150,16 +150,22 @@
         <div class="cartazes" id="cartazes-salvar-lista"></div>
       </div>
       <div id="painel-postagem-textos" role="tabpanel" data-painel-aba="textos" aria-labelledby="aba-postagem-textos" tabindex="0" hidden>
-      <div class="linha-texto"><h4>Matéria</h4><button id="btn-copiar-materia" class="secondary discreto btn-icone" aria-label="Copiar matéria" title="Copiar matéria"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
-      <details><summary>Ver matéria</summary>
+      <div data-abas>
+      <div class="abas" role="tablist" aria-label="Textos da postagem">
+        <button class="aba" id="aba-postagem-materia" type="button" role="tab" data-aba="materia" aria-controls="painel-postagem-materia" aria-selected="true">Matéria</button>
+        <button class="aba" id="aba-postagem-legenda" type="button" role="tab" data-aba="legenda" aria-controls="painel-postagem-legenda" aria-selected="false" tabindex="-1">Legenda</button>
+      </div>
+      <div id="painel-postagem-materia" role="tabpanel" data-painel-aba="materia" aria-labelledby="aba-postagem-materia" tabindex="0">
+      <div class="linha-copiar"><button id="btn-copiar-materia" class="secondary discreto btn-icone" aria-label="Copiar matéria" title="Copiar matéria"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <textarea id="texto-materia" readonly rows="12" aria-label="Texto completo da matéria"></textarea>
-      </details>
       <p id="status-copiar-materia" role="status" aria-live="polite"></p>
-      <div class="linha-texto"><h4>Legenda</h4><button id="btn-copiar-legenda" class="secondary discreto btn-icone" aria-label="Copiar legenda" title="Copiar legenda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
-      <details><summary>Ver legenda</summary>
+      </div>
+      <div id="painel-postagem-legenda" role="tabpanel" data-painel-aba="legenda" aria-labelledby="aba-postagem-legenda" tabindex="0" hidden>
+      <div class="linha-copiar"><button id="btn-copiar-legenda" class="secondary discreto btn-icone" aria-label="Copiar legenda" title="Copiar legenda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <textarea id="texto-legenda" readonly rows="7" aria-label="Texto completo da legenda da postagem"></textarea>
-      </details>
       <p id="status-copiar-legenda" role="status" aria-live="polite"></p>
+      </div>
+      </div>
       </div>
     </div>
     <div class="linha-acoes">
@@ -181,7 +187,7 @@
 <div id="menu-fundo" class="menu-fundo" hidden></div>
 <aside id="menu-painel" class="menu-painel" hidden role="dialog" aria-modal="true" aria-labelledby="titulo-menu">
   <div class="menu-topo">
-    <h2 id="titulo-menu">Menu</h2>
+    <h2 id="titulo-menu" class="so-leitor">Menu</h2>
     <button id="btn-fechar-menu" class="btn-fechar-menu" type="button" aria-label="Fechar menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
@@ -189,7 +195,7 @@
       <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg></button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.8.6</p>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.8.7</p>
   </section>
   <div data-abas>
   <div class="abas abas-menu" role="tablist" aria-label="Seções do menu">
@@ -198,7 +204,7 @@
     <button class="aba" id="aba-menu-diagnostico" type="button" role="tab" data-aba="diagnostico" aria-controls="cartao-diagnostico" aria-selected="false" tabindex="-1">Diagnóstico</button>
   </div>
   <section class="painel-aba" id="cartao-historico" role="tabpanel" data-painel-aba="historico" aria-labelledby="aba-menu-historico" tabindex="0">
-    <label class="campo-link" for="busca-historico">Buscar</label>
+    <label class="campo-link so-leitor" for="busca-historico">Buscar</label>
     <input id="busca-historico" type="search" autocomplete="off" placeholder="Manchete, portal ou data">
     <p id="resumo-historico" role="status" aria-live="polite"></p>
     <ul id="lista-historico" class="lista-historico"></ul>
@@ -211,17 +217,13 @@
         <button class="aba" id="aba-historico-legenda" type="button" role="tab" data-aba="legenda" aria-controls="painel-historico-legenda" aria-selected="false" tabindex="-1">Legenda</button>
       </div>
       <div id="painel-historico-materia" role="tabpanel" data-painel-aba="materia" aria-labelledby="aba-historico-materia" tabindex="0">
-      <div class="linha-texto"><h4>Matéria</h4><button id="btn-historico-copiar-materia" class="secondary discreto btn-icone" type="button" aria-label="Copiar matéria" title="Copiar matéria"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
-      <details><summary>Ver matéria</summary>
+      <div class="linha-copiar"><button id="btn-historico-copiar-materia" class="secondary discreto btn-icone" type="button" aria-label="Copiar matéria" title="Copiar matéria"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <textarea id="historico-materia" readonly rows="12" aria-label="Texto completo da matéria guardada"></textarea>
-      </details>
       <p id="status-historico-materia" role="status" aria-live="polite"></p>
       </div>
       <div id="painel-historico-legenda" role="tabpanel" data-painel-aba="legenda" aria-labelledby="aba-historico-legenda" tabindex="0" hidden>
-      <div class="linha-texto"><h4>Legenda</h4><button id="btn-historico-copiar-legenda" class="secondary discreto btn-icone" type="button" aria-label="Copiar legenda" title="Copiar legenda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
-      <details><summary>Ver legenda</summary>
+      <div class="linha-copiar"><button id="btn-historico-copiar-legenda" class="secondary discreto btn-icone" type="button" aria-label="Copiar legenda" title="Copiar legenda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <textarea id="historico-legenda" readonly rows="7" aria-label="Texto completo da legenda guardada"></textarea>
-      </details>
       <p id="status-historico-legenda" role="status" aria-live="polite"></p>
       </div>
       </div>
@@ -348,6 +350,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.8.6"></script>
+<script type="module" src="app.js?v=0.8.7"></script>
 </body>
 </html>
