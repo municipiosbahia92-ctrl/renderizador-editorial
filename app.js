@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.1';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.3';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -196,7 +196,6 @@ $('btn-atualizar-depois').addEventListener('click', () => { $('cartao-atualizaca
 // Passo 1 e 2: pacote, conferência e prévia dos quadros declarados.
 let pacoteAtual = null;
 let renderizadorAtual = null;
-let miniaturaUrl = null;
 let filaDesenho = Promise.resolve();
 let conferenciasPacote = [];
 let previaDesenhada = false;
@@ -381,6 +380,16 @@ function enfileirarDesenho(quadro, rotulo = '') {
   });
   return filaDesenho;
 }
+// Ao adicionar o pacote, a pauta abre já no modo prévia ativo, com o
+// quadro de abertura desenhado no aparelho; o botão Prévia, na linha
+// dos ícones, fecha e reabre o painel quando o editor quiser.
+function ativarPrevia() {
+  $('painel-previa').hidden = false;
+  $('btn-previa').setAttribute('aria-expanded', 'true');
+  if (pacoteAtual && renderizadorAtual && !previaDesenhada) {
+    enfileirarDesenho(0, 'Abertura');
+  }
+}
 // Ponto de retomada guardado no aparelho: ao reabrir, ao adicionar
 // o mesmo pacote ou ao parar com defeito nomeado, a tela oferece
 // Retomar do quadro guardado, sem recodificar o que já foi feito.
@@ -441,13 +450,6 @@ async function carregarPacote(arquivo) {
     registrarConferencia('decodificadores', 'Decodificadores',
       'H.264 aceito neste aparelho.');
 
-    if (miniaturaUrl) URL.revokeObjectURL(miniaturaUrl);
-    miniaturaUrl = URL.createObjectURL(await pacoteAtual.arquivo('graficos/miniatura-abertura.jpg'));
-    $('miniatura-pauta').src = miniaturaUrl;
-    $('portal-pauta').textContent = pacoteAtual.manifesto.producao.portal;
-    $('manchete-pauta').textContent = pacoteAtual.manifesto.producao.manchete;
-    $('resumo-pauta').textContent =
-      formatarTempo(pacoteAtual.manifesto.duracao_segundos * 1000);
     atualizarCartazes();
     registrarDiagnosticoEntrada('entrega-conferida', { resultado: 'pacote-aprovado' });
     // Título, matéria e legenda entram no histórico já na leitura do
@@ -455,16 +457,12 @@ async function carregarPacote(arquivo) {
     // especificações medidas. Falha do histórico nunca trava o fluxo.
     await registrarLeituraHistorico(arquivo).catch(() => {});
     mostrarEtapa(2);
+    ativarPrevia();
     await verificarRetomadaDoPacote().catch(() => {});
     mostrarProgressoPacote(1);
     statusPacote('');
-    // O botão de renderizar aparece logo no cartão da pauta e a tela
-    // rola até ele: a prévia dos quadros vem depois, sem esconder a ação.
     $('cartao-pauta').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
     $('btn-renderizar-topo').focus({ preventScroll: true });
-    // A prévia do quadro de abertura nasce ao tocar em Prévia, na
-    // linha dos ícones da pauta, sem disputar decodificador com a
-    // renderização que o editor pode começar em seguida.
   } catch (erro) {
     registrarDiagnosticoEntrada('entrega-conferida', {
       resultado: erro instanceof ErroPacote ? 'pacote-recusado' : 'falha-ao-abrir',
@@ -877,16 +875,9 @@ $('btn-limpar-diagnostico-entrada').addEventListener('click', () => {
     pacoteAtual = pacoteGuardado;
     try {
       renderizadorAtual = await new Renderizador(pacoteAtual).preparar();
-      if (miniaturaUrl) URL.revokeObjectURL(miniaturaUrl);
-      miniaturaUrl = URL.createObjectURL(
-        await pacoteAtual.arquivo('graficos/miniatura-abertura.jpg'));
-      $('miniatura-pauta').src = miniaturaUrl;
-      $('portal-pauta').textContent = pacoteAtual.manifesto.producao.portal;
-      $('manchete-pauta').textContent = pacoteAtual.manifesto.producao.manchete;
-      $('resumo-pauta').textContent =
-        formatarTempo(pacoteAtual.manifesto.duracao_segundos * 1000);
-        atualizarCartazes();
+      atualizarCartazes();
       mostrarEtapa(2);
+      ativarPrevia();
     } catch (_) { /* pacote guardado ilegível: o cartão nomeia a rota */ }
   }
   mostrarRetomada(estado);
@@ -897,12 +888,9 @@ if (window.matchMedia('(display-mode: standalone)').matches || navigator.standal
 }
 $('btn-previa')?.addEventListener('click', () => {
   const painel = $('painel-previa');
-  painel.hidden = !painel.hidden;
-  $('btn-previa').setAttribute('aria-expanded', String(!painel.hidden));
-  if (!painel.hidden && pacoteAtual && renderizadorAtual &&
-      !previaDesenhada) {
-    enfileirarDesenho(0, 'Abertura');
-  }
+  if (painel.hidden) { ativarPrevia(); return; }
+  painel.hidden = true;
+  $('btn-previa').setAttribute('aria-expanded', 'false');
 });
 
 
@@ -1174,11 +1162,14 @@ function formatarTempo(ms) {
   return `${Math.floor(segundos / 60)} min ${String(segundos % 60).padStart(2, '0')} s`;
 }
 function statusRender(texto) { $('status-render').textContent = texto; }
-// A barra de progresso fica abaixo do vídeo, no limite da largura
-// dele, junto à porcentagem e aos quadros executados.
+// O progresso da renderização aparece em círculo com porcentagem
+// abaixo do vídeo, no mesmo espírito do carregamento do pacote: o
+// arco avança fechando o círculo ao chegar em cem por cento.
 function atualizarProgressoRender(fracao) {
   const limitada = Math.min(1, Math.max(0, Number(fracao) || 0));
   $('progresso-render').value = limitada;
+  const arco = $('circulo-render-arco');
+  if (arco) arco.style.strokeDashoffset = String(201.06 * (1 - limitada));
   $('percentual-render').textContent = `${Math.floor(limitada * 100)}%`;
 }
 async function renderizar(opcoes = {}) {
@@ -1197,9 +1188,9 @@ async function renderizar(opcoes = {}) {
   $('btn-renderizar').disabled = true;
   $('btn-renderizar-topo').disabled = true;
   $('btn-cancelar-render').hidden = false;
+  $('caixa-progresso-render').hidden = false;
   $('progresso-render').hidden = false;
   $('percentual-render').hidden = false;
-  if ($('separador-render')) $('separador-render').hidden = false;
   atualizarProgressoRender(0);
   $('quadro-render').hidden = false;
   if ($('detalhes-render')) { $('detalhes-render').hidden = true; $('detalhes-render').open = false; }
@@ -1233,14 +1224,14 @@ async function renderizar(opcoes = {}) {
       },
       aoProgresso: (progresso) => {
         // A tela respira em ritmo de leitura, não de quadro: atualizar
-        // barra, percentual e textos a cada poucos quadros força
+        // círculo, percentual e textos a cada poucos quadros força
         // repintura constante e disputa o aparelho com o codificador.
         const agora = performance.now();
         const calibrando = progresso.etapa === 'calibrando';
         if (agora - ultimoStatus >= (calibrando ? 100 : 250) ||
             progresso.etapa === 'concluido' ||
             (calibrando && progresso.calibracaoFracao >= 1)) {
-          // Na calibragem, barra e percentual são da amostra de calibragem;
+          // Na calibragem, círculo e percentual são da amostra de calibragem;
           // ao começar a renderização completa, voltam a zero e
           // contam os quadros da peça em resolução máxima.
           const fracaoTela = calibrando

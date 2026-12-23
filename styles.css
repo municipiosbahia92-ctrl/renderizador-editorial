@@ -227,21 +227,10 @@ textarea{box-sizing:border-box;width:100%;resize:vertical;
 textarea:focus{outline:2px solid var(--escuro);outline-offset:1px}
 
 /* ---------- Pauta e prévia ---------- */
-.pauta{display:grid;grid-template-columns:96px 1fr;gap:14px;align-items:start;margin:8px 0}
-.pauta img{width:96px;aspect-ratio:9/16;object-fit:cover;
-  border-radius:var(--r-pequeno);background:var(--escuro)}
 .linha-info{color:var(--texto-2);font-size:14px;line-height:1.5;margin:0 0 4px}
-.portal{color:var(--texto-2);font-weight:700;text-transform:uppercase;
-  letter-spacing:.08em;font-size:12px}
-#manchete-pauta{margin:0;font-size:18px;line-height:1.35;font-weight:700}
-#resumo-pauta{color:var(--texto-2);font-size:14px}
 .moldura{position:relative;width:min(100%,320px);margin:14px auto}
 #previa,#previa-render,#video-pronto{display:block;width:100%;height:auto;aspect-ratio:9/16;
   background:var(--escuro);border-radius:var(--r-pequeno)}
-@media(max-width:420px){
-  .pauta{grid-template-columns:80px 1fr}
-  .pauta img{width:80px}
-}
 
 /* ---------- Renderização ---------- */
 .painel-render{text-align:center;padding:4px 0}
@@ -251,12 +240,15 @@ textarea:focus{outline:2px solid var(--escuro);outline-offset:1px}
   font-variant-numeric:tabular-nums;color:var(--texto-2)}
 .moldura-render{width:min(52vw,220px);margin-bottom:0}
 .moldura-render[hidden]{display:none}
-/* Barra de progresso abaixo do vídeo, somente no limite da largura
-   dele, junto à porcentagem e aos quadros executados. */
-.progresso-render{display:block;width:min(52vw,220px);margin:10px auto 4px}
-.linha-render{width:min(52vw,220px);margin:4px auto 2px;text-align:center}
-.linha-render .percentual{font-size:20px;font-weight:700;margin:0;
+/* Progresso da renderização em círculo com porcentagem abaixo do
+   vídeo: o arco avança fechando o círculo, como no carregamento. */
+.progresso-circulo-render{position:relative;width:84px;height:84px;margin:12px auto 4px}
+.progresso-circulo-render[hidden]{display:none}
+.circulo-render{width:84px;height:84px}
+.progresso-circulo-render .percentual{position:absolute;inset:0;display:grid;
+  place-items:center;font-size:19px;font-weight:700;margin:0;
   font-variant-numeric:tabular-nums;color:var(--texto)}
+.linha-render{margin:4px auto 2px;text-align:center}
 .linha-render .quadro-atual{font-size:14px}
 .calibracao{display:flex;align-items:center;justify-content:center;gap:8px;
   margin:8px 0 2px;font-size:15px;font-weight:650;color:var(--texto)}
@@ -372,8 +364,6 @@ body.renderizando .calibracao-pontos i{
 
 @media(min-width:760px){
   main{max-width:680px}
-  .pauta{grid-template-columns:112px 1fr}
-  .pauta img{width:112px}
 }
 @media(prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
