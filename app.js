@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.8.3';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.8.4';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -251,7 +251,7 @@ function limparCartazes() {
   cartazesSalvos = {};
   fecharCartazTelaCheia();
   if ($('aba-postagem-cartazes')) $('aba-postagem-cartazes').hidden = true;
-  selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'), 'materia');
+  selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'), 'video');
   for (const id of ['cartazes-salvar-lista']) {
     if ($(id)) $(id).innerHTML = '';
   }
@@ -264,8 +264,9 @@ function desenharCartazes() {
   const cartazes = (pacoteAtual && pacoteAtual.cartazes) || {};
   const temCartazes = PECAS_CARTAZ.every((peca) => cartazes[peca.campo]);
   if ($('aba-postagem-cartazes')) $('aba-postagem-cartazes').hidden = !temCartazes;
-  selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'),
-    temCartazes ? 'cartazes' : 'materia');
+  if (!temCartazes) {
+    selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'), 'video');
+  }
   if (!temCartazes) return;
   for (const idLista of ['cartazes-salvar-lista']) {
     const lista = $(idLista);
@@ -1323,6 +1324,7 @@ async function renderizar(opcoes = {}) {
     if ($('status-copiar-legenda')) $('status-copiar-legenda').textContent = '';
     estadoRetomadaAtual = null;
     await registrarRenderizacaoHistorico(relatorio, arquivo).catch(() => {});
+    selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'), 'video');
     mostrarEtapa(4);
     $('passo4').focus({ preventScroll: true });
     statusRender(defeitos.length

@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.8.3">
-<link rel="modulepreload" href="nucleo.js?v=0.8.3">
+<link rel="stylesheet" href="styles.css?v=0.8.4">
+<link rel="modulepreload" href="nucleo.js?v=0.8.4">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -129,6 +129,13 @@
 
   <section class="card" id="cartao-pronto" hidden aria-labelledby="passo4">
     <h2 id="passo4" tabindex="-1">Vídeo pronto</h2>
+    <div data-abas>
+      <div class="abas" role="tablist" aria-label="Peças da postagem">
+        <button class="aba" id="aba-postagem-video" type="button" role="tab" data-aba="video" aria-controls="painel-postagem-video" aria-selected="true">Vídeo</button>
+        <button class="aba" id="aba-postagem-cartazes" type="button" role="tab" data-aba="cartazes" aria-controls="cartazes-salvar" aria-selected="false" tabindex="-1" hidden>Cartazes</button>
+        <button class="aba" id="aba-postagem-textos" type="button" role="tab" data-aba="textos" aria-controls="painel-postagem-textos" aria-selected="false" tabindex="-1">Matéria e legenda</button>
+      </div>
+      <div id="painel-postagem-video" role="tabpanel" data-painel-aba="video" aria-labelledby="aba-postagem-video" tabindex="0">
     <div class="moldura"><video id="video-pronto" controls playsinline preload="metadata" aria-label="Vídeo renderizado, pronto para assistir e salvar"></video></div>
     <p id="resumo-pronto"></p>
     <p id="aviso-pronto" role="alert" hidden></p>
@@ -138,30 +145,23 @@
     </details>
     <button id="btn-salvar-fotos" class="primary">Salvar em Fotos</button>
     <p id="status-salvar" role="status" aria-live="polite"></p>
-    <section class="textos-postagem" data-abas aria-label="Peças da postagem">
-      <div class="abas" role="tablist" aria-label="Peças da postagem">
-        <button class="aba" id="aba-postagem-cartazes" type="button" role="tab" data-aba="cartazes" aria-controls="cartazes-salvar" aria-selected="true" hidden>Cartazes</button>
-        <button class="aba" id="aba-postagem-materia" type="button" role="tab" data-aba="materia" aria-controls="painel-postagem-materia" aria-selected="false" tabindex="-1">Matéria</button>
-        <button class="aba" id="aba-postagem-legenda" type="button" role="tab" data-aba="legenda" aria-controls="painel-postagem-legenda" aria-selected="false" tabindex="-1">Legenda</button>
       </div>
       <div id="cartazes-salvar" role="tabpanel" data-painel-aba="cartazes" aria-labelledby="aba-postagem-cartazes" tabindex="0" hidden>
         <div class="cartazes" id="cartazes-salvar-lista"></div>
       </div>
-      <div id="painel-postagem-materia" role="tabpanel" data-painel-aba="materia" aria-labelledby="aba-postagem-materia" tabindex="0" hidden>
+      <div id="painel-postagem-textos" role="tabpanel" data-painel-aba="textos" aria-labelledby="aba-postagem-textos" tabindex="0" hidden>
       <div class="linha-texto"><h4>Matéria</h4><button id="btn-copiar-materia" class="secondary discreto btn-icone" aria-label="Copiar matéria" title="Copiar matéria"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <details><summary>Ver matéria</summary>
       <textarea id="texto-materia" readonly rows="12" aria-label="Texto completo da matéria"></textarea>
       </details>
       <p id="status-copiar-materia" role="status" aria-live="polite"></p>
-      </div>
-      <div id="painel-postagem-legenda" role="tabpanel" data-painel-aba="legenda" aria-labelledby="aba-postagem-legenda" tabindex="0" hidden>
       <div class="linha-texto"><h4>Legenda</h4><button id="btn-copiar-legenda" class="secondary discreto btn-icone" aria-label="Copiar legenda" title="Copiar legenda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <details><summary>Ver legenda</summary>
       <textarea id="texto-legenda" readonly rows="7" aria-label="Texto completo da legenda da postagem"></textarea>
       </details>
       <p id="status-copiar-legenda" role="status" aria-live="polite"></p>
       </div>
-    </section>
+    </div>
     <div class="linha-acoes">
     <button id="btn-voltar-pauta-final" class="secondary discreto btn-icone" aria-label="Voltar à pauta" title="Voltar à pauta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
     <button id="btn-relatorio-render" class="secondary discreto btn-icone" aria-label="Relatório" title="Relatório"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg></button>
@@ -189,7 +189,7 @@
       <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg></button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.8.3</p>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.8.4</p>
   </section>
   <div data-abas>
   <div class="abas abas-menu" role="tablist" aria-label="Seções do menu">
@@ -348,6 +348,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.8.3"></script>
+<script type="module" src="app.js?v=0.8.4"></script>
 </body>
 </html>
