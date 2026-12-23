@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.8.7">
-<link rel="modulepreload" href="nucleo.js?v=0.8.7">
+<link rel="stylesheet" href="styles.css?v=0.8.8">
+<link rel="modulepreload" href="nucleo.js?v=0.8.8">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -29,7 +29,7 @@
 
   </header>
 
-  <section class="card" id="cartao-recuperacao" hidden aria-labelledby="titulo-recuperacao">
+  <section class="fase" id="cartao-recuperacao" hidden aria-labelledby="titulo-recuperacao">
     <h2 id="titulo-recuperacao">O aplicativo não terminou de abrir</h2>
     <p id="texto-recuperacao">Recarregue. Se continuar, limpe a cópia guardada ou abra no Safari.</p>
     <button id="btn-recarregar" class="primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg>Recarregar</button>
@@ -37,7 +37,7 @@
     <button id="btn-abrir-safari" class="secondary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4L11 13"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>Abrir no Safari</button>
   </section>
 
-  <section class="card" id="cartao-atualizacao" hidden aria-labelledby="titulo-atualizacao">
+  <section class="fase" id="cartao-atualizacao" hidden aria-labelledby="titulo-atualizacao">
     <h2 id="titulo-atualizacao">Versão nova disponível</h2>
     <p id="texto-atualizacao">Atualize antes de começar.</p>
     <button id="btn-atualizar" class="primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg>Atualizar</button>
@@ -45,7 +45,7 @@
   </section>
 
 
-  <section class="card" id="cartao-passo1" aria-labelledby="passo1">
+  <section class="fase" id="cartao-passo1" aria-labelledby="passo1">
     <h2 id="passo1" class="so-leitor" tabindex="-1">Adicionar pacote ZIP</h2>
     <div class="zona-pacote">
       <!-- Um único botão com múltiplas capacidades: atrás dele vivem
@@ -72,7 +72,7 @@
     </details>
   </section>
 
-  <section class="card" id="cartao-pauta" hidden aria-labelledby="passo2">
+  <section class="fase" id="cartao-pauta" hidden aria-labelledby="passo2">
     <h2 id="passo2" class="so-leitor" tabindex="-1">Pauta</h2>
     <div class="pauta">
       <img id="miniatura-pauta" alt="Miniatura de abertura da peça">
@@ -95,14 +95,14 @@
     </details>
   </section>
 
-  <section class="card" id="cartao-retomada" hidden aria-labelledby="titulo-retomada">
+  <section class="fase" id="cartao-retomada" hidden aria-labelledby="titulo-retomada">
     <h2 id="titulo-retomada">Renderização interrompida</h2>
     <p id="texto-retomada" role="status" aria-live="polite"></p>
     <button id="btn-retomar-render" class="primary" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>Retomar de onde parou</button>
     <button id="btn-descartar-retomada" class="secondary discreto btn-icone" type="button" aria-label="Descartar progresso" title="Descartar progresso"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></svg></button>
   </section>
 
-  <section class="card" id="cartao-render" hidden aria-labelledby="passo3">
+  <section class="fase" id="cartao-render" hidden aria-labelledby="passo3">
     <h2 id="passo3" class="so-leitor" tabindex="-1">Renderização</h2>
     <button id="btn-renderizar" class="primary" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>Renderizar de novo</button>
     <button id="btn-voltar-pauta" class="secondary discreto btn-icone" hidden aria-label="Voltar à pauta" title="Voltar à pauta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
@@ -127,7 +127,7 @@
     <button id="btn-cancelar-render" class="secondary perigo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Cancelar</button>
   </section>
 
-  <section class="card" id="cartao-pronto" hidden aria-labelledby="passo4">
+  <section class="fase" id="cartao-pronto" hidden aria-labelledby="passo4">
     <h2 id="passo4" class="so-leitor" tabindex="-1">Vídeo pronto</h2>
     <div data-abas>
       <div class="abas" role="tablist" aria-label="Peças da postagem">
@@ -195,7 +195,7 @@
       <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg></button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.8.7</p>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.8.8</p>
   </section>
   <div data-abas>
   <div class="abas abas-menu" role="tablist" aria-label="Seções do menu">
@@ -350,6 +350,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.8.7"></script>
+<script type="module" src="app.js?v=0.8.8"></script>
 </body>
 </html>
