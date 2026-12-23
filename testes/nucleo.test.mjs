@@ -946,7 +946,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.8.4');
+  assert.equal(VERSAO_APLICATIVO, '0.8.5');
   assert.equal(VERSAO_FORMATO, '1.2');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });

@@ -15,7 +15,6 @@
   --sobre-escuro:#FFFFFF;
   --sobre-escuro-2:rgba(255,255,255,.78);
   --escuro:#06132B;
-  --escuro-pressionado:rgba(6,19,43,.88);
   --detalhe:#FF6A00;
   --erro:#F20D19;
   --erro-fundo:rgba(242,13,25,.07);
@@ -70,25 +69,32 @@ p,li{line-height:1.5;font-size:15px}
 .card>p{color:var(--texto-2);margin:8px 0}
 
 /* ---------- Botões ---------- */
-button{display:block;width:100%;min-height:48px;border-radius:var(--r-botao);border:0;
-  font-family:inherit;font-size:16px;font-weight:650;line-height:1.3;
-  margin:12px 0;padding:12px 16px;text-align:center;cursor:pointer;
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  width:auto;min-height:44px;border-radius:var(--r-botao);border:0;
+  font-family:inherit;font-size:15px;font-weight:600;line-height:1.3;
+  margin:8px 0;padding:9px 14px;text-align:center;cursor:pointer;
   transition:background .15s ease,opacity .15s ease}
+button svg{flex:0 0 auto;width:18px;height:18px}
 button:active{opacity:.86}
 button:disabled{opacity:.45;cursor:not-allowed}
-.primary{min-height:52px;background:var(--escuro);color:var(--sobre-escuro)}
-.primary:not(:disabled):hover{background:var(--escuro-pressionado)}
+/* Ação principal: ícone discreto com nome discreto, em botão compacto.
+   Sem faixa de fundo tomando a tela; o destaque fica no ícone, em
+   detalhe quente, e na presença única em cada fase. */
+.primary{background:var(--superficie);color:var(--texto);
+  border:1px solid var(--borda-forte)}
+.primary svg{color:var(--detalhe)}
+.primary:not(:disabled):hover{background:var(--apoio)}
 .secondary{background:var(--superficie);color:var(--texto);border:1px solid var(--borda-forte)}
 .secondary:not(:disabled):hover{background:var(--apoio)}
 .discreto{width:auto;min-height:44px;margin:4px auto;padding:10px 14px;
   font-size:15px;font-weight:600;background:transparent;border-color:transparent;
   color:var(--texto-2);text-decoration:underline;text-underline-offset:4px}
 .discreto:hover{background:var(--apoio);color:var(--texto)}
-.perigo{background:var(--superficie);border:1px solid var(--erro);color:var(--texto)}
+.perigo{background:transparent;border:1px solid transparent;color:var(--texto-2)}
+.perigo svg{color:var(--erro)}
+.perigo:not(:disabled):hover{background:var(--erro-fundo);color:var(--texto)}
 .perigo-texto{color:var(--texto)}
-.acoes-duplas{display:grid;gap:0}
-.acoes-duplas:has(.discreto){display:block}
-@media(min-width:560px){.acoes-duplas{grid-template-columns:1fr 1fr;gap:12px}}
+.acoes-duplas{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .linha-acoes{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px}
 .linha-acoes .discreto{margin:4px 0}
 .linha-texto{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px}
@@ -112,12 +118,11 @@ button:disabled{opacity:.45;cursor:not-allowed}
    atrás dele: no aplicativo instalado, cada forma pode se comportar
    de um jeito ao abrir a folha do iOS, e o botão alterna entre elas
    sem poluir a tela. */
-.zona-pacote{margin:16px 0 4px;text-align:center}
-.botao-arquivo{display:flex;align-items:center;justify-content:center;
-  width:100%;min-height:52px;margin:12px 0;padding:12px 16px;
-  border:0;border-radius:var(--r-botao);background:var(--escuro);
-  color:var(--sobre-escuro);font-family:inherit;font-size:16px;font-weight:650;
-  cursor:pointer;text-align:center}
+.zona-pacote{margin:8px 0 4px}
+.botao-arquivo{background:var(--superficie);color:var(--texto);
+  border:1px solid var(--borda-forte)}
+.botao-arquivo svg{color:var(--detalhe)}
+.botao-arquivo:not(:disabled):hover{background:var(--apoio)}
 .botao-arquivo:active{opacity:.86}
 /* O campo persistente vive atrás do botão único, fora da vista: ele é
    uma das formas de acionamento que o botão alterna, não um controle
@@ -171,7 +176,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--apoio);
 #link-pacote,#busca-historico{display:block;width:100%;min-height:48px;padding:10px 12px;
   border:1px solid var(--borda-forte);border-radius:var(--r-botao);
   background:var(--superficie);color:var(--texto);font-family:inherit;font-size:16px}
-#btn-importar-link{margin:12px 0 14px}
+#btn-importar-link{margin:8px 0 14px}
 textarea{box-sizing:border-box;width:100%;resize:vertical;
   border:1px solid var(--borda-forte);border-radius:var(--r-botao);
   background:var(--superficie);color:var(--texto);padding:12px;
@@ -186,8 +191,8 @@ textarea:focus{border-color:var(--escuro);outline:2px solid var(--escuro);outlin
   letter-spacing:.08em;font-size:12px;margin:0 0 4px}
 #manchete-pauta{margin:0;font-size:18px;line-height:1.35;font-weight:700}
 #resumo-pauta{color:var(--texto-2);margin:6px 0 0;font-size:15px}
-.quadros-declarados{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:12px 0}
-.quadros-declarados button{margin:0;min-height:48px;font-size:15px}
+.quadros-declarados{display:flex;flex-wrap:wrap;gap:4px 8px;margin:8px 0}
+.quadros-declarados button{margin:0;min-height:44px;font-size:14px}
 .moldura{width:min(100%,320px);margin:14px auto}
 #previa,#previa-render,#video-pronto{display:block;width:100%;height:auto;aspect-ratio:9/16;
   background:var(--escuro);border:1px solid var(--borda);border-radius:var(--r-pequeno)}
@@ -195,7 +200,6 @@ textarea:focus{border-color:var(--escuro);outline:2px solid var(--escuro);outlin
 @media(max-width:420px){
   .pauta{grid-template-columns:80px 1fr}
   .pauta img{width:80px}
-  .quadros-declarados{grid-template-columns:1fr}
 }
 
 /* ---------- Renderização ---------- */
@@ -295,7 +299,7 @@ body.menu-aberto{overflow:hidden}
 .painel-aba{margin:0;padding:14px 0 0}
 .painel-aba:focus{outline:none}
 .lista-historico{list-style:none;padding:0;margin:12px 0;display:grid;gap:8px}
-.lista-historico button{margin:0;min-height:52px;padding:10px 0;text-align:left;
+.lista-historico button{display:block;width:100%;margin:0;min-height:52px;padding:10px 0;text-align:left;
   background:transparent;border:0;border-bottom:1px solid var(--borda);color:var(--texto);
   border-radius:0;font-size:15px;line-height:1.4}
 .lista-historico button strong{display:block;font-size:15px;line-height:1.35}
