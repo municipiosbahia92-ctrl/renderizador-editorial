@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.8.9';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.0';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -291,7 +291,7 @@ function desenharCartazes() {
       salvar.className = 'secondary discreto btn-icone';
       salvar.setAttribute('aria-label', `Salvar cartaz ${peca.nome}`);
       salvar.title = `Salvar cartaz ${peca.nome}`;
-      salvar.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
+      salvar.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>Salvar</span>';
       salvar.addEventListener('click', () => salvarCartaz(peca.campo));
       const status = document.createElement('p');
       status.className = 'status-cartaz';
@@ -1195,18 +1195,12 @@ function formatarTempo(ms) {
   return `${Math.floor(segundos / 60)} min ${String(segundos % 60).padStart(2, '0')} s`;
 }
 function statusRender(texto) { $('status-render').textContent = texto; }
-// O progresso circula as bordas do vídeo: o traço nasce no centro do
-// topo, percorre o contorno inteiro e fecha ao chegar em cem por
-// cento. O elemento de progresso segue vivo para leitor de tela.
+// A barra de progresso fica abaixo do vídeo, no limite da largura
+// dele, junto à porcentagem e aos quadros executados.
 function atualizarProgressoRender(fracao) {
   const limitada = Math.min(1, Math.max(0, Number(fracao) || 0));
   $('progresso-render').value = limitada;
   $('percentual-render').textContent = `${Math.floor(limitada * 100)}%`;
-  const contorno = $('progresso-contorno-valor');
-  if (contorno) {
-    contorno.style.strokeDasharray = '100';
-    contorno.style.strokeDashoffset = String(100 * (1 - limitada));
-  }
 }
 async function renderizar(opcoes = {}) {
   if (!pacoteAtual || !renderizadorAtual || sinalRender) return null;

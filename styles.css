@@ -60,9 +60,9 @@ header{padding:4px 0 0}
 .marca-icone svg{width:24px;height:24px}
 .marca>div{flex:1;min-width:0}
 h1{margin:0;font-size:20px;line-height:1.25;font-weight:700}
-.btn-menu{flex:0 0 auto;width:44px;height:44px;min-height:44px;margin:0;padding:0;
-  display:grid;place-items:center;border-radius:0;
-  background:transparent;border:0;color:var(--texto)}
+.btn-menu{flex:0 0 auto;width:auto;height:44px;min-height:44px;margin:0;padding:10px 8px;
+  display:inline-flex;align-items:center;gap:8px;border-radius:0;
+  background:transparent;border:0;color:var(--texto);font-size:15px;font-weight:600;white-space:nowrap}
 .btn-menu svg{width:22px;height:22px}
 
 /* ---------- Superfícies ---------- */
@@ -104,37 +104,38 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .perigo svg{color:var(--erro)}
 .perigo:not(:disabled):hover{color:var(--erro)}
 .perigo-texto{color:var(--texto)}
-.acoes-duplas{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 8px}
-.acoes-duplas .primary{margin:8px 0}
-.linha-acoes{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px}
+/* Barra de ícones: todas as ações do grupo enfileiradas numa única
+   linha, cada ícone com seu nome discreto ao lado, sem empilhar. */
+.barra-icones{display:flex;flex-wrap:nowrap;align-items:center;
+  justify-content:safe center;gap:2px 6px;width:fit-content;max-width:100%;
+  margin:8px auto;overflow-x:auto;scrollbar-width:none;
+  -webkit-overflow-scrolling:touch}
+.barra-icones::-webkit-scrollbar{display:none}
+.barra-icones>button{flex:0 0 auto;margin:0;padding:10px 8px;white-space:nowrap}
+.barra-icones .primary{margin:0}
+.barra-icones-direita{width:100%;justify-content:flex-end;margin:0}
 /* Posição estratégica por fase: a ação do momento fica centrada sob
    o conteúdo dela, com respiro; secundárias acompanham em volta. */
-#btn-cancelar-render{display:flex;width:fit-content;margin:14px auto 8px}
+#btn-cancelar-render{display:inline-flex;width:auto;margin:0}
 #cartao-recuperacao,#cartao-atualizacao{text-align:center}
-#cartao-recuperacao .secondary,#cartao-atualizacao .secondary{margin:4px 6px}
-.linha-acoes .discreto{margin:4px 0}
+#cartao-recuperacao .secondary,#cartao-atualizacao .secondary{margin:0}
 .linha-texto{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px}
 .linha-texto h4{margin:0}
 .linha-texto .discreto{margin:0}
 
-/* Botão só de ícone: o desenho basta, o nome fica no rótulo para
-   leitor de tela e na dica ao passar o cursor. */
-.btn-icone{width:44px;height:44px;min-height:44px;margin:4px auto;padding:0;
-  display:grid;place-items:center;text-decoration:none}
+/* Ícone com nome discreto ao lado, direto sobre o fundo. */
+.btn-icone{width:auto;height:auto;min-height:44px;margin:0;padding:10px 8px;
+  display:inline-flex;align-items:center;gap:8px;text-decoration:none;white-space:nowrap}
 .btn-icone svg{width:20px;height:20px}
-.linha-acoes .btn-icone{margin:4px 0}
 .linha-texto .btn-icone{margin:0}
-.linha-copiar{display:flex;justify-content:flex-end}
-.linha-copiar .btn-icone{margin:0}
-.previa-caixa>summary{display:flex;align-items:center;justify-content:center;
-  width:44px;height:44px;margin:0 auto;list-style:none;cursor:pointer;
-  color:var(--texto-2)}
+.previa-caixa>summary{display:flex;align-items:center;justify-content:center;gap:8px;
+  width:fit-content;min-height:44px;margin:0 auto;padding:10px 8px;list-style:none;cursor:pointer;
+  color:var(--texto-2);font-size:15px;font-weight:600}
 .previa-caixa>summary::-webkit-details-marker{display:none}
 .previa-caixa>summary svg{width:20px;height:20px}
 .previa-caixa>summary:hover{color:var(--detalhe)}
 .previa-caixa>summary::after{display:none}
-.acoes-duplas .btn-icone{margin:8px auto}
-#btn-buscar-atualizacao.btn-icone{width:44px;min-height:44px;margin:0;padding:0}
+#btn-buscar-atualizacao.btn-icone{margin:0}
 #btn-fechar-cartaz.btn-icone{color:var(--sobre-escuro)}
 .cartaz .btn-icone{margin:2px auto}
 
@@ -156,8 +157,8 @@ button:disabled{opacity:.45;cursor:not-allowed}
   margin-left:auto;margin-right:auto;text-align:left}
 #status-pacote,#status-render{text-align:center}
 .zona-pacote{margin:0;text-align:center}
-.botao-arquivo{display:inline-flex;background:transparent;color:var(--texto);
-  border:0}
+.botao-arquivo{display:inline-flex;flex-direction:column;align-items:center;gap:8px;
+  background:transparent;color:var(--texto);border:0;font-size:15px;font-weight:600}
 .botao-arquivo{min-width:64px;min-height:64px;padding:14px}
 .botao-arquivo svg{width:32px;height:32px;color:var(--detalhe)}
 .botao-arquivo:not(:disabled):hover{color:var(--detalhe)}
@@ -245,18 +246,12 @@ textarea:focus{outline:2px solid var(--escuro);outline-offset:1px}
   margin:10px 0 2px;font-variant-numeric:tabular-nums;color:var(--texto)}
 .quadro-atual{font-size:15px;font-weight:600;margin:4px 0;
   font-variant-numeric:tabular-nums;color:var(--texto-2)}
-.moldura-render{width:min(52vw,220px)}
+.moldura-render{width:min(52vw,220px);margin-bottom:0}
 .moldura-render[hidden]{display:none}
-/* Progresso no contorno do vídeo: o traço circula as bordas da
-   moldura e fecha o contorno inteiro em cem por cento. */
-.progresso-contorno{position:absolute;inset:0;width:100%;height:100%;
-  overflow:visible;pointer-events:none}
-.progresso-contorno path{fill:none;stroke-linecap:round;
-  vector-effect:non-scaling-stroke}
-.progresso-contorno-trilho{stroke:rgba(255,255,255,.22);stroke-width:3}
-.progresso-contorno-valor{stroke:var(--detalhe);stroke-width:3;
-  stroke-dasharray:100;stroke-dashoffset:100}
-.linha-render{margin:8px 0 2px;text-align:center}
+/* Barra de progresso abaixo do vídeo, somente no limite da largura
+   dele, junto à porcentagem e aos quadros executados. */
+.progresso-render{display:block;width:min(52vw,220px);margin:10px auto 4px}
+.linha-render{width:min(52vw,220px);margin:4px auto 2px;text-align:center}
 .linha-render .percentual{font-size:20px;font-weight:700;margin:0;
   font-variant-numeric:tabular-nums;color:var(--texto)}
 .linha-render .quadro-atual{font-size:14px}
@@ -337,9 +332,9 @@ body.menu-aberto{overflow:hidden}
 @keyframes menu-entra{from{transform:translateX(16px)}to{transform:none}}
 .menu-topo{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .menu-topo h2{margin:0}
-.btn-fechar-menu{flex:0 0 auto;width:44px;height:44px;min-height:44px;margin:0;padding:0;
-  display:grid;place-items:center;border-radius:0;
-  background:transparent;border:0;color:var(--texto)}
+.btn-fechar-menu{flex:0 0 auto;width:auto;height:44px;min-height:44px;margin:0;padding:10px 8px;
+  display:inline-flex;align-items:center;gap:8px;border-radius:0;
+  background:transparent;border:0;color:var(--texto);font-size:15px;font-weight:600;white-space:nowrap}
 .btn-fechar-menu svg{width:22px;height:22px}
 .menu-estado{margin:12px 0 0;padding:0}
 .linha-estado{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -348,7 +343,7 @@ body.menu-aberto{overflow:hidden}
 .pilula .ponto{width:8px;height:8px;border-radius:50%;background:var(--escuro);flex:0 0 auto}
 #offline{margin:0}
 #status-atualizacao{display:inline;margin:0}
-#btn-buscar-atualizacao{width:auto;min-height:44px;margin:0;padding:10px 14px;font-size:15px}
+#btn-buscar-atualizacao{width:auto;min-height:44px;margin:0;padding:10px 8px;font-size:15px}
 .painel-aba{margin:0;padding:14px 0 0}
 .painel-aba:focus{outline:none}
 .lista-historico{list-style:none;padding:0;margin:12px 0;display:grid;gap:8px}
@@ -359,7 +354,7 @@ body.menu-aberto{overflow:hidden}
 .lista-historico button span{display:inline;color:var(--texto-2);font-size:13px}
 .lista-historico .vazio{padding:12px 0;color:var(--texto-2);line-height:1.5;font-size:14px}
 #detalhe-historico{margin-top:14px}
-#btn-exportar-historico,#btn-importar-historico{margin:8px 0}
+#btn-exportar-historico,#btn-importar-historico{margin:0}
 #diagnostico-entrada li{font-size:13px;overflow-wrap:anywhere}
 
 /* ---------- Leveza durante a renderização ----------
