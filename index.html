@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.9.8">
-<link rel="modulepreload" href="nucleo.js?v=0.9.8">
+<link rel="stylesheet" href="styles.css?v=0.9.9">
+<link rel="modulepreload" href="nucleo.js?v=0.9.9">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -129,9 +129,9 @@
   <section class="fase" id="cartao-pronto" hidden aria-labelledby="passo4">
     <h2 id="passo4" class="so-leitor" tabindex="-1">Vídeo pronto</h2>
     <div data-abas>
-      <div class="abas" role="tablist" aria-label="Peças da postagem">
+      <div class="abas abas-rolavel" role="tablist" aria-label="Peças da postagem">
         <button class="aba" id="aba-postagem-video" type="button" role="tab" data-aba="video" aria-controls="painel-postagem-video" aria-selected="true">Vídeo</button>
-        <button class="aba" id="aba-postagem-cartazes" type="button" role="tab" data-aba="cartazes" aria-controls="cartazes-salvar" aria-selected="false" tabindex="-1" hidden>Cartazes</button>
+        <button class="aba" id="aba-postagem-cartazes" type="button" role="tab" data-aba="cartazes" aria-controls="cartazes-salvar" aria-selected="false" tabindex="-1">Cartazes</button>
         <button class="aba" id="aba-postagem-textos" type="button" role="tab" data-aba="textos" aria-controls="painel-postagem-textos" aria-selected="false" tabindex="-1">Matéria e legenda</button>
         <button class="aba" id="aba-postagem-conferencia" type="button" role="tab" data-aba="conferencia" aria-controls="painel-postagem-conferencia" aria-selected="false" tabindex="-1" hidden>Conferência</button>
       </div>
@@ -191,7 +191,7 @@
   </div>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
-      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.9.8</span>
+      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.9.9</span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg><span>Atualizar</span></button>
     </div>
   </section>
@@ -351,6 +351,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.9.8"></script>
+<script type="module" src="app.js?v=0.9.9"></script>
 </body>
 </html>

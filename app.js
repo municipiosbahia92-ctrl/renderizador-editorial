@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.8';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.9';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -222,9 +222,9 @@ function registrarConferencia(id, titulo, detalhe) {
   else conferenciasPacote.push(item);
   desenharConferencias();
 }
-// Cartazes Feed e Stories dentro do pacote: aparecem na tela final,
-// ao lado de matéria e legenda, no momento de salvar e postar.
-// Pacote sem cartazes não mostra a seção. Tocar na miniatura abre em
+// Cartazes Feed e Stories dentro do pacote: a aba Cartazes fica
+// sempre na tela final, ao lado de Vídeo e de Matéria e legenda, no
+// momento de salvar e postar. Tocar na miniatura abre em
 // tela cheia; o botão de baixar salva pela folha de compartilhamento
 // com os bytes exatos do pacote.
 const PECAS_CARTAZ = [{ campo: 'feed', nome: 'Feed' },
@@ -285,7 +285,6 @@ function limparCartazes() {
   cartazesUrls = {};
   cartazesSalvos = {};
   fecharCartazTelaCheia();
-  if ($('aba-postagem-cartazes')) $('aba-postagem-cartazes').hidden = true;
   mostrarConferencia(null, []);
   selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'), 'video');
   for (const id of ['cartazes-salvar-lista']) {
@@ -298,17 +297,23 @@ function statusCartaz(campo) {
 }
 function desenharCartazes() {
   const cartazes = (pacoteAtual && pacoteAtual.cartazes) || {};
-  const temCartazes = PECAS_CARTAZ.every((peca) => cartazes[peca.campo]);
-  if ($('aba-postagem-cartazes')) $('aba-postagem-cartazes').hidden = !temCartazes;
-  if (!temCartazes) {
-    selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'), 'video');
+  const presentes = PECAS_CARTAZ.filter((peca) => cartazes[peca.campo]);
+  if (!presentes.length) {
+    const lista = $('cartazes-salvar-lista');
+    if (lista) {
+      lista.innerHTML = '';
+      const aviso = document.createElement('p');
+      aviso.className = 'status-cartaz';
+      aviso.textContent = 'Este pacote não traz cartazes.';
+      lista.appendChild(aviso);
+    }
+    return;
   }
-  if (!temCartazes) return;
   for (const idLista of ['cartazes-salvar-lista']) {
     const lista = $(idLista);
     if (!lista) continue;
     lista.innerHTML = '';
-    for (const peca of PECAS_CARTAZ) {
+    for (const peca of presentes) {
       const figura = document.createElement('figure');
       figura.className = `cartaz cartaz-${peca.campo}`;
       const miniatura = document.createElement('button');
@@ -1358,6 +1363,7 @@ async function renderizar(opcoes = {}) {
     $('resumo-pronto').textContent =
       `${relatorio.pacote.manchete}, ${formatarTempo(esp.duracaoSegundos * 1000)}, ` +
       `${(arquivo.size / 1048576).toFixed(1).replace('.', ',')} MB`;
+    atualizarCartazes();
     const defeitos = relatorio.defeitos || resultadoRender.defeitos || [];
     mostrarConferencia(relatorio, defeitos);
     if (defeitos.length) {
