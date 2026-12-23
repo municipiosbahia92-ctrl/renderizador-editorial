@@ -56,33 +56,14 @@ header{padding:4px 0 0}
 .marca-icone svg{width:24px;height:24px}
 .marca>div{flex:1;min-width:0}
 h1{margin:0;font-size:20px;line-height:1.25;font-weight:700}
-.versao-cabecalho{margin:0;color:var(--texto-2);font-size:13px}
 .btn-menu{flex:0 0 auto;width:44px;height:44px;min-height:44px;margin:0;padding:0;
   display:grid;place-items:center;border-radius:var(--r-botao);
   background:var(--superficie);border:1px solid var(--borda);color:var(--texto)}
 .btn-menu svg{width:22px;height:22px}
 
-/* ---------- Trilha de etapas ---------- */
-.trilha{position:sticky;top:max(8px,env(safe-area-inset-top));z-index:20;
-  display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:16px 0 0;padding:4px;
-  background:var(--superficie);border:1px solid var(--borda);border-radius:var(--r-superficie)}
-.trilha button{margin:0;min-height:44px;padding:6px 2px;border-radius:var(--r-pequeno);
-  background:transparent;border:0;color:var(--texto-2);
-  font-size:13px;font-weight:600;line-height:1.2;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
-.trilha .num{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;
-  border:1px solid var(--borda-forte);font-size:12px;font-variant-numeric:tabular-nums}
-.trilha button[aria-current="step"]{color:var(--texto);background:var(--apoio);
-  box-shadow:inset 0 -3px 0 var(--detalhe)}
-.trilha button[aria-current="step"] .num{background:var(--escuro);
-  border-color:var(--escuro);color:var(--sobre-escuro)}
-.trilha button.feita{color:var(--texto)}
-.trilha button.feita .num{background:var(--escuro);border-color:var(--escuro);
-  color:var(--sobre-escuro)}
-
 /* ---------- Superfícies ---------- */
 .card{background:var(--superficie);border:1px solid var(--borda);
-  border-radius:var(--r-superficie);padding:16px;margin:16px 0;scroll-margin-top:84px}
+  border-radius:var(--r-superficie);padding:16px;margin:16px 0;scroll-margin-top:16px}
 h2{margin:0 0 8px;font-size:20px;line-height:1.3;font-weight:700}
 h3{margin:20px 0 8px;font-size:16px;line-height:1.35;font-weight:700}
 h4{margin:16px 0 6px;font-size:15px;font-weight:650}
@@ -115,15 +96,24 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .linha-texto h4{margin:0}
 .linha-texto .discreto{margin:0}
 
+/* Botão só de ícone: o desenho basta, o nome fica no rótulo para
+   leitor de tela e na dica ao passar o cursor. */
+.btn-icone{width:44px;height:44px;min-height:44px;margin:4px auto;padding:0;
+  display:grid;place-items:center;text-decoration:none}
+.btn-icone svg{width:20px;height:20px}
+.linha-acoes .btn-icone{margin:4px 0}
+.linha-texto .btn-icone{margin:0}
+.acoes-duplas .btn-icone{margin:8px auto}
+#btn-buscar-atualizacao.btn-icone{width:44px;min-height:44px;margin:0;padding:0}
+#btn-fechar-cartaz.btn-icone{color:var(--sobre-escuro)}
+.cartaz .btn-icone{margin:2px auto}
+
 /* ---------- Recebimento do pacote ----------
    Um único botão visível, com as formas de acionamento do seletor
    atrás dele: no aplicativo instalado, cada forma pode se comportar
    de um jeito ao abrir a folha do iOS, e o botão alterna entre elas
    sem poluir a tela. */
 .zona-pacote{margin:16px 0 4px;text-align:center}
-.zona-pacote .icone-zip{display:grid;place-items:center;width:32px;height:32px;
-  margin:0 auto;color:var(--texto)}
-.zona-pacote .icone-zip svg{width:24px;height:24px}
 .botao-arquivo{display:flex;align-items:center;justify-content:center;
   width:100%;min-height:52px;margin:12px 0;padding:12px 16px;
   border:0;border-radius:var(--r-botao);background:var(--escuro);
@@ -164,8 +154,6 @@ progress::-moz-progress-bar{background:var(--detalhe);border-radius:999px}
 .bad{color:var(--texto);font-weight:700}
 #aviso-pronto{border:1px solid var(--erro);background:var(--erro-fundo);color:var(--texto);
   border-radius:var(--r-pequeno);padding:12px;line-height:1.5}
-.aviso-preparo{border-left:3px solid var(--detalhe);background:var(--aviso-fundo);
-  padding:8px 12px;line-height:1.5;color:var(--texto-2);font-size:14px;margin:12px 0}
 details{border:1px solid var(--borda);background:var(--superficie);
   border-radius:var(--r-superficie);margin:12px 0;padding:0 14px}
 details summary{min-height:48px;display:flex;align-items:center;justify-content:space-between;

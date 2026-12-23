@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.8.1">
-<link rel="modulepreload" href="nucleo.js?v=0.8.1">
+<link rel="stylesheet" href="styles.css?v=0.8.2">
+<link rel="modulepreload" href="nucleo.js?v=0.8.2">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -22,18 +22,11 @@
       <span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10 9.2v5.6L15 12z" fill="currentColor" stroke="none"/></svg></span>
       <div>
         <h1>Renderizador Editorial</h1>
-        <p class="versao-cabecalho">Versão <span id="versao-app">0.8.1</span></p>
       </div>
       <button id="btn-menu" class="btn-menu" type="button" aria-label="Abrir menu" aria-haspopup="true" aria-expanded="false" aria-controls="menu-painel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
 
 
-  <nav class="trilha" aria-label="Etapas da renderização">
-    <button type="button" data-etapa="1" aria-current="step"><span class="num">1</span>Pacote</button>
-    <button type="button" data-etapa="2"><span class="num">2</span>Pauta</button>
-    <button type="button" data-etapa="3"><span class="num">3</span>Renderizar</button>
-    <button type="button" data-etapa="4"><span class="num">4</span>Salvar</button>
-  </nav>
   </header>
 
   <section class="card" id="cartao-recuperacao" hidden aria-labelledby="titulo-recuperacao">
@@ -54,9 +47,7 @@
 
   <section class="card" id="cartao-passo1" aria-labelledby="passo1">
     <h2 id="passo1" tabindex="-1">Adicionar pacote ZIP</h2>
-    <p>Processamento local, neste aparelho.</p>
     <div class="zona-pacote">
-      <span class="icone-zip" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span>
       <!-- Um único botão com múltiplas capacidades: atrás dele vivem
            as formas de acionamento do seletor nativo. Cada toque usa
            uma forma; se a folha voltar sem escolha, o toque seguinte
@@ -66,8 +57,7 @@
       <button id="btn-escolher-pacote" class="botao-arquivo" type="button">Escolher o pacote ZIP</button>
       <input id="arquivo-pacote" type="file" tabindex="-1" aria-hidden="true">
     </div>
-    <p class="dica-arquivo"><strong>Recentes</strong> ou <strong>Downloads</strong> · arquivo <strong>.zip</strong> da pauta. Folha branca? Toque de novo.</p>
-    <details id="alternativa-importacao" class="alternativa-importacao">
+    <details id="alternativa-importacao" class="alternativa-importacao" hidden>
       <summary>Importar pelo link</summary>
       <label class="campo-link" for="link-pacote">Link direto do ZIP</label>
       <input id="link-pacote" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://…/pacote.zip">
@@ -92,15 +82,10 @@
         <p id="resumo-pauta"></p>
       </div>
     </div>
-    <p class="aviso-preparo">Na tomada e com a tela acesa rende mais. Se sair do aplicativo, o progresso fica guardado para retomar.</p>
     <div class="acoes-duplas">
       <button id="btn-renderizar-topo" class="primary">Renderizar</button>
-      <button id="btn-trocar-pacote" class="secondary discreto">Trocar pacote</button>
+      <button id="btn-trocar-pacote" class="secondary discreto btn-icone" aria-label="Trocar pacote" title="Trocar pacote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg></button>
     </div>
-    <details class="cartazes-caixa" id="cartazes-pauta" hidden>
-      <summary>Cartazes</summary>
-      <div class="cartazes" id="cartazes-pauta-lista"></div>
-    </details>
     <details class="previa-caixa" id="caixa-previa">
       <summary>Prévia</summary>
     <div class="quadros-declarados" id="quadros-declarados" aria-label="Quadros declarados da prévia"></div>
@@ -114,13 +99,13 @@
     <h2 id="titulo-retomada">Renderização interrompida</h2>
     <p id="texto-retomada" role="status" aria-live="polite"></p>
     <button id="btn-retomar-render" class="primary" type="button">Retomar de onde parou</button>
-    <button id="btn-descartar-retomada" class="secondary discreto" type="button">Descartar progresso</button>
+    <button id="btn-descartar-retomada" class="secondary discreto btn-icone" type="button" aria-label="Descartar progresso" title="Descartar progresso"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></svg></button>
   </section>
 
   <section class="card" id="cartao-render" hidden aria-labelledby="passo3">
     <h2 id="passo3" tabindex="-1">Renderização</h2>
     <button id="btn-renderizar" class="primary" hidden>Renderizar de novo</button>
-    <button id="btn-voltar-pauta" class="secondary discreto" hidden>Voltar à pauta</button>
+    <button id="btn-voltar-pauta" class="secondary discreto btn-icone" hidden aria-label="Voltar à pauta" title="Voltar à pauta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
     <div class="painel-render">
       <progress id="progresso-render" max="1" value="0" hidden aria-label="Progresso da renderização"></progress>
       <p class="percentual" id="percentual-render" hidden aria-hidden="true">0%</p>
@@ -128,7 +113,7 @@
       <div class="moldura moldura-render" id="moldura-previa-render" hidden><canvas id="previa-render" width="270" height="480" role="img" aria-label="Prévia do vídeo em renderização"></canvas></div>
       <p class="calibracao" id="calibracao-render" hidden><span class="calibracao-pulso" aria-hidden="true"></span>Calibrando taxa de bits<span class="calibracao-pontos" aria-hidden="true"><i></i><i></i><i></i></span></p>
     </div>
-    <details class="medidas-caixa">
+    <details class="medidas-caixa" id="detalhes-render" hidden>
       <summary>Detalhes</summary>
     <dl class="medidas" id="medidas-render" hidden>
       <div><dt>Etapa</dt><dd id="medida-etapa">—</dd></div>
@@ -147,10 +132,9 @@
     <div class="moldura"><video id="video-pronto" controls playsinline preload="metadata" aria-label="Vídeo renderizado, pronto para assistir e salvar"></video></div>
     <p id="resumo-pronto"></p>
     <p id="aviso-pronto" role="alert" hidden></p>
-    <details id="conferencias-pronto-caixa">
+    <details id="conferencias-pronto-caixa" hidden>
       <summary>Conferência</summary>
       <ul id="conferencias-pronto" class="resultados"></ul>
-      <button id="btn-relatorio-render" class="secondary">Relatório</button>
     </details>
     <button id="btn-salvar-fotos" class="primary">Salvar em Fotos</button>
     <p id="status-salvar" role="status" aria-live="polite"></p>
@@ -160,19 +144,21 @@
         <div class="cartazes" id="cartazes-salvar-lista"></div>
       </div>
       <h3 id="titulo-textos-postagem">Matéria e legenda</h3>
-      <div class="linha-texto"><h4>Matéria</h4><button id="btn-copiar-materia" class="secondary discreto">Copiar matéria</button></div>
+      <div class="linha-texto"><h4>Matéria</h4><button id="btn-copiar-materia" class="secondary discreto btn-icone" aria-label="Copiar matéria" title="Copiar matéria"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <details><summary>Ver matéria</summary>
       <textarea id="texto-materia" readonly rows="12" aria-label="Texto completo da matéria"></textarea>
       </details>
       <p id="status-copiar-materia" role="status" aria-live="polite"></p>
-      <div class="linha-texto"><h4>Legenda</h4><button id="btn-copiar-legenda" class="secondary discreto">Copiar legenda</button></div>
+      <div class="linha-texto"><h4>Legenda</h4><button id="btn-copiar-legenda" class="secondary discreto btn-icone" aria-label="Copiar legenda" title="Copiar legenda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <details><summary>Ver legenda</summary>
       <textarea id="texto-legenda" readonly rows="7" aria-label="Texto completo da legenda da postagem"></textarea>
       </details>
       <p id="status-copiar-legenda" role="status" aria-live="polite"></p>
     </section>
     <div class="linha-acoes">
-    <button id="btn-outro-pacote" class="secondary discreto">Outro pacote</button>
+    <button id="btn-voltar-pauta-final" class="secondary discreto btn-icone" aria-label="Voltar à pauta" title="Voltar à pauta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+    <button id="btn-relatorio-render" class="secondary discreto btn-icone" aria-label="Relatório" title="Relatório"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg></button>
+    <button id="btn-outro-pacote" class="secondary discreto btn-icone" aria-label="Outro pacote" title="Outro pacote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
     </div>
   </section>
 
@@ -181,7 +167,7 @@
 </main>
 
 <div id="cartaz-tela-cheia" class="cartaz-tela-cheia" hidden role="dialog" aria-modal="true" aria-label="Cartaz em tela cheia">
-  <button id="btn-fechar-cartaz" class="secondary discreto" type="button">Voltar</button>
+  <button id="btn-fechar-cartaz" class="secondary discreto btn-icone" type="button" aria-label="Voltar" title="Voltar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   <img id="cartaz-tela-cheia-img" alt="">
 </div>
 
@@ -194,9 +180,9 @@
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
       <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span>
-      <button id="btn-buscar-atualizacao" class="secondary">Buscar atualização</button>
+      <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg></button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.8.1</p>  </section>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.8.2</p>  </section>
   <section class="card" id="cartao-historico" aria-labelledby="titulo-historico">
     <h2 id="titulo-historico" tabindex="-1">Histórico</h2>
     <label class="campo-link" for="busca-historico">Buscar</label>
@@ -206,24 +192,24 @@
     <div id="detalhe-historico" hidden>
       <h3 id="historico-titulo"></h3>
       <dl class="medidas historico-medidas" id="historico-dados"></dl>
-      <div class="linha-texto"><h4>Matéria</h4><button id="btn-historico-copiar-materia" class="secondary discreto" type="button">Copiar matéria</button></div>
+      <div class="linha-texto"><h4>Matéria</h4><button id="btn-historico-copiar-materia" class="secondary discreto btn-icone" type="button" aria-label="Copiar matéria" title="Copiar matéria"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <details><summary>Ver matéria</summary>
       <textarea id="historico-materia" readonly rows="12" aria-label="Texto completo da matéria guardada"></textarea>
       </details>
       <p id="status-historico-materia" role="status" aria-live="polite"></p>
-      <div class="linha-texto"><h4>Legenda</h4><button id="btn-historico-copiar-legenda" class="secondary discreto" type="button">Copiar legenda</button></div>
+      <div class="linha-texto"><h4>Legenda</h4><button id="btn-historico-copiar-legenda" class="secondary discreto btn-icone" type="button" aria-label="Copiar legenda" title="Copiar legenda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div>
       <details><summary>Ver legenda</summary>
       <textarea id="historico-legenda" readonly rows="7" aria-label="Texto completo da legenda guardada"></textarea>
       </details>
       <p id="status-historico-legenda" role="status" aria-live="polite"></p>
       <div class="linha-acoes">
-        <button id="btn-historico-fechar" class="secondary discreto" type="button">Voltar</button>
-        <button id="btn-historico-apagar" class="secondary discreto perigo-texto" type="button">Apagar registro</button>
+        <button id="btn-historico-fechar" class="secondary discreto btn-icone" type="button" aria-label="Voltar" title="Voltar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+        <button id="btn-historico-apagar" class="secondary discreto perigo-texto btn-icone" type="button" aria-label="Apagar registro" title="Apagar registro"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></svg></button>
       </div>
     </div>
     <div class="acoes-duplas">
-      <button id="btn-exportar-historico" class="secondary" type="button">Exportar histórico</button>
-      <button id="btn-importar-historico" class="secondary" type="button">Importar histórico</button>
+      <button id="btn-exportar-historico" class="secondary btn-icone" type="button" aria-label="Exportar histórico" title="Exportar histórico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></button>
+      <button id="btn-importar-historico" class="secondary btn-icone" type="button" aria-label="Importar histórico" title="Importar histórico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></button>
     </div>
     <input id="arquivo-historico" type="file" accept=".zip,application/zip" tabindex="-1" aria-hidden="true" class="seletor-temporario">
     <p id="status-historico" role="status" aria-live="polite"></p>
@@ -253,7 +239,7 @@
     </details>
     <details>
       <summary>Salvar vídeo, cartazes e copiar textos</summary>
-      <p><strong>Salvar em Fotos → Salvar Vídeo</strong> na folha. Cartazes: <strong>Salvar Feed</strong> ou <strong>Salvar Stories → Salvar Imagem</strong>. Matéria e legenda têm botão de copiar na tela final.</p>
+      <p><strong>Salvar em Fotos → Salvar Vídeo</strong> na folha. Cartazes: ícone de baixar sob cada um, depois <strong>Salvar Imagem</strong>. Matéria e legenda têm ícone de copiar na tela final.</p>
     </details>
     <details>
       <summary>Histórico</summary>
@@ -267,8 +253,8 @@
   <section class="card" aria-labelledby="titulo-diagnostico">
     <h2 id="titulo-diagnostico">Diagnóstico da entrada</h2>
       <ul id="diagnostico-entrada" class="resultados"></ul>
-      <button id="btn-diagnostico-entrada" class="secondary" type="button">Compartilhar diagnóstico</button>
-      <button id="btn-limpar-diagnostico-entrada" class="secondary discreto" type="button">Limpar diagnóstico</button>
+      <button id="btn-diagnostico-entrada" class="secondary btn-icone" type="button" aria-label="Compartilhar diagnóstico" title="Compartilhar diagnóstico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 7l4-4 4 4"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></button>
+      <button id="btn-limpar-diagnostico-entrada" class="secondary discreto btn-icone" type="button" aria-label="Limpar diagnóstico" title="Limpar diagnóstico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></svg></button>
   </section>
 </aside>
 <script>
@@ -328,6 +314,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.8.1"></script>
+<script type="module" src="app.js?v=0.8.2"></script>
 </body>
 </html>

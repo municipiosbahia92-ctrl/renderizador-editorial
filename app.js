@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.8.1';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.8.2';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -206,8 +206,9 @@ function escaparHtml(texto) {
   }[c]));
 }
 function statusPacote(texto) { $('status-pacote').textContent = texto; }
-// Uma etapa por tela, organizada pelo fluxo de trabalho: só o cartão da
-// etapa atual fica à vista, com uma ação principal por tela.
+// Uma fase por tela: só o cartão da fase atual fica à vista, com o
+// que o editor usa nela e uma ação principal. O processo interno não
+// aparece; cada coisa surge na fase em que é usada.
 function mostrarEtapa(etapa) {
   const cartoes = { 1: 'cartao-passo1', 2: 'cartao-pauta', 3: 'cartao-render', 4: 'cartao-pronto' };
   for (const [numero, id] of Object.entries(cartoes)) $(id).hidden = Number(numero) !== etapa;
@@ -217,8 +218,9 @@ function desenharConferencias() {
     `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
   const caixaConferencias = $('conferencias-pacote-caixa');
   if (caixaConferencias) {
-    caixaConferencias.hidden = conferenciasPacote.length === 0;
-    if (conferenciasPacote.some((x) => !x.ok)) caixaConferencias.open = true;
+    const temDefeito = conferenciasPacote.some((x) => !x.ok);
+    caixaConferencias.hidden = !temDefeito;
+    if (temDefeito) caixaConferencias.open = true;
   }
 }
 function registrarConferencia(id, titulo, detalhe) {
@@ -228,12 +230,11 @@ function registrarConferencia(id, titulo, detalhe) {
   else conferenciasPacote.push(item);
   desenharConferencias();
 }
-// Cartazes Feed e Stories dentro do pacote: seção própria e discreta
-// na tela Pauta, recolhida, e na seção final da tela Salvar, ao lado
-// de matéria e legenda. Uma única função desenha a seção nas duas
-// telas a partir de pacote.cartazes; pacote sem cartazes não mostra
-// a seção. Tocar na miniatura abre em tela cheia; salvar usa a folha
-// de compartilhamento com os bytes exatos do pacote.
+// Cartazes Feed e Stories dentro do pacote: aparecem na tela final,
+// ao lado de matéria e legenda, no momento de salvar e postar.
+// Pacote sem cartazes não mostra a seção. Tocar na miniatura abre em
+// tela cheia; o botão de baixar salva pela folha de compartilhamento
+// com os bytes exatos do pacote.
 const PECAS_CARTAZ = [{ campo: 'feed', nome: 'Feed' },
   { campo: 'stories', nome: 'Stories' }];
 let cartazesUrls = {};
@@ -249,14 +250,12 @@ function limparCartazes() {
   cartazesUrls = {};
   cartazesSalvos = {};
   fecharCartazTelaCheia();
-  for (const id of ['cartazes-pauta', 'cartazes-salvar']) {
+  for (const id of ['cartazes-salvar']) {
     if ($(id)) $(id).hidden = true;
   }
-  for (const id of ['cartazes-pauta-lista', 'cartazes-salvar-lista']) {
+  for (const id of ['cartazes-salvar-lista']) {
     if ($(id)) $(id).innerHTML = '';
   }
-  const caixaPauta = $('cartazes-pauta');
-  if (caixaPauta) caixaPauta.open = false;
 }
 function statusCartaz(campo) {
   const peca = PECAS_CARTAZ.find((x) => x.campo === campo);
@@ -265,11 +264,11 @@ function statusCartaz(campo) {
 function desenharCartazes() {
   const cartazes = (pacoteAtual && pacoteAtual.cartazes) || {};
   const temCartazes = PECAS_CARTAZ.every((peca) => cartazes[peca.campo]);
-  for (const id of ['cartazes-pauta', 'cartazes-salvar']) {
+  for (const id of ['cartazes-salvar']) {
     if ($(id)) $(id).hidden = !temCartazes;
   }
   if (!temCartazes) return;
-  for (const idLista of ['cartazes-pauta-lista', 'cartazes-salvar-lista']) {
+  for (const idLista of ['cartazes-salvar-lista']) {
     const lista = $(idLista);
     if (!lista) continue;
     lista.innerHTML = '';
@@ -289,8 +288,10 @@ function desenharCartazes() {
       nome.textContent = peca.nome;
       const salvar = document.createElement('button');
       salvar.type = 'button';
-      salvar.className = 'secondary discreto';
-      salvar.textContent = `Salvar ${peca.nome}`;
+      salvar.className = 'secondary discreto btn-icone';
+      salvar.setAttribute('aria-label', `Salvar cartaz ${peca.nome}`);
+      salvar.title = `Salvar cartaz ${peca.nome}`;
+      salvar.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>';
       salvar.addEventListener('click', () => salvarCartaz(peca.campo));
       const status = document.createElement('p');
       status.className = 'status-cartaz';
@@ -445,8 +446,7 @@ async function carregarPacote(arquivo) {
     $('portal-pauta').textContent = pacoteAtual.manifesto.producao.portal;
     $('manchete-pauta').textContent = pacoteAtual.manifesto.producao.manchete;
     $('resumo-pauta').textContent =
-      `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s · ` +
-      `${pacoteAtual.manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros · 1080 × 1920 · 30 fps`;
+      `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s`;
     atualizarCartazes();
     const controle = $('quadro-controle');
     controle.max = pacoteAtual.linha.duracao_quadros - 1;
@@ -646,7 +646,7 @@ function vigiarRetornoDoSeletor(tentativa) {
         falhasSeguidas: falhasSeguidasEntrada });
       if (falhasSeguidasEntrada >= FORMAS_ENTRADA.length) {
         const alternativa = $('alternativa-importacao');
-        if (alternativa) alternativa.open = true;
+        if (alternativa) { alternativa.hidden = false; alternativa.open = true; }
         const rota = $('rota-safari');
         if (rota && modoInstalado()) rota.hidden = false;
         statusPacote('Folha sem escolha. Importe pelo link ou abra no Safari.');
@@ -734,6 +734,8 @@ $('btn-escolher-pacote').addEventListener('click', () => {
     tentativa.resolvida = true;
     if (tentativaEntrada === tentativa) tentativaEntrada = null;
     avancarFormaEntrada();
+    const alternativa = $('alternativa-importacao');
+    if (alternativa) { alternativa.hidden = false; alternativa.open = true; }
     statusPacote('Não foi possível abrir os arquivos. Toque de novo ou importe pelo link.');
   }
 });
@@ -893,8 +895,7 @@ $('btn-limpar-diagnostico-entrada').addEventListener('click', () => {
       $('portal-pauta').textContent = pacoteAtual.manifesto.producao.portal;
       $('manchete-pauta').textContent = pacoteAtual.manifesto.producao.manchete;
       $('resumo-pauta').textContent =
-        `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s · ` +
-        `${pacoteAtual.manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros · 1080 × 1920 · 30 fps`;
+        `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s`;
       $('quadro-controle').max = pacoteAtual.linha.duracao_quadros - 1;
       atualizarCartazes();
       mostrarEtapa(2);
@@ -1214,7 +1215,8 @@ async function renderizar(opcoes = {}) {
   $('percentual-render').hidden = false;
   $('progresso-render').value = 0;
   $('percentual-render').textContent = '0%';
-  $('quadro-render').hidden = false;
+  $('quadro-render').hidden = true;
+  if ($('detalhes-render')) { $('detalhes-render').hidden = true; $('detalhes-render').open = false; }
   $('medidas-render').hidden = false;
   $('quadro-render').textContent = 'Preparando…';
   if ($('calibracao-render')) $('calibracao-render').hidden = true;
@@ -1302,7 +1304,10 @@ async function renderizar(opcoes = {}) {
       `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
     const defeitos = relatorio.defeitos || resultadoRender.defeitos || [];
     const caixaPronto = $('conferencias-pronto-caixa');
-    if (caixaPronto) caixaPronto.open = defeitos.length > 0;
+    if (caixaPronto) {
+      caixaPronto.hidden = defeitos.length === 0;
+      caixaPronto.open = defeitos.length > 0;
+    }
     if (defeitos.length) {
       $('aviso-pronto').textContent =
         'Defeito na conferência: ' +
@@ -1329,6 +1334,7 @@ async function renderizar(opcoes = {}) {
   } catch (erro) {
     $('btn-renderizar').hidden = false;
     $('btn-voltar-pauta').hidden = false;
+    if ($('detalhes-render')) $('detalhes-render').hidden = false;
     if (erro && erro.retomada) mostrarRetomada(erro.retomada);
     if (erro instanceof ErroCancelamento || (erro && erro.cancelado)) {
       registrarTentativaHistorico('cancelada').catch(() => {});
@@ -1447,7 +1453,6 @@ window.__renderizador = {
 
 
 // Navegação entre etapas.
-$('versao-app').textContent = VERSAO;
 function irParaPasso(idCartao, idTitulo) {
   $(idCartao).scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
   $(idTitulo).focus({ preventScroll: true });
@@ -1455,58 +1460,15 @@ function irParaPasso(idCartao, idTitulo) {
 $('btn-trocar-pacote').addEventListener('click', () => { mostrarEtapa(1); irParaPasso('cartao-passo1', 'passo1'); });
 $('btn-outro-pacote').addEventListener('click', () => { mostrarEtapa(1); irParaPasso('cartao-passo1', 'passo1'); });
 $('btn-voltar-pauta')?.addEventListener('click', () => { mostrarEtapa(2); irParaPasso('cartao-pauta', 'passo2'); });
+$('btn-voltar-pauta-final')?.addEventListener('click', () => { mostrarEtapa(2); irParaPasso('cartao-pauta', 'passo2'); });
 
 // Abertura concluída: a vigia da página recolhe o cartão de recuperação.
 window.__renderizadorPronto = true;
 if ($('cartao-recuperacao')) $('cartao-recuperacao').hidden = true;
 
-// Trilha de etapas (somente apresentação): reflete o estado real dos
-// cartões e leva ao cartão da etapa tocada, sem tocar no fluxo.
-(function trilhaDeEtapas() {
-  const botoes = [...document.querySelectorAll('.trilha button[data-etapa]')];
-  if (!botoes.length) return;
-  const cartoes = { 1: 'cartao-passo1', 2: 'cartao-pauta', 3: 'cartao-render', 4: 'cartao-pronto' };
-  function etapaAtual() {
-    if (!$('cartao-pronto').hidden) return 4;
-    if (!$('cartao-render').hidden) return 3;
-    if (!$('cartao-pauta').hidden) return 2;
-    return 1;
-  }
-  function etapaAlcancada(etapa) {
-    if (etapa === 1) return true;
-    if (etapa === 2) return !!pacoteAtual;
-    if (etapa === 3) return !!pacoteAtual && (!$('progresso-render').hidden || !!resultadoRender);
-    return !!resultadoRender;
-  }
-  function sincronizar() {
-    const atual = etapaAtual();
-    for (const botao of botoes) {
-      const etapa = Number(botao.dataset.etapa);
-      botao.classList.toggle('feita', etapa < atual);
-      if (etapa === atual) botao.setAttribute('aria-current', 'step');
-      else botao.removeAttribute('aria-current');
-      botao.querySelector('.num').textContent = etapa < atual ? '✓' : String(etapa);
-    }
-  }
-  for (const botao of botoes) {
-    botao.addEventListener('click', () => {
-      const etapa = Number(botao.dataset.etapa);
-      if (!etapaAlcancada(etapa) || sinalRender) return;
-      mostrarEtapa(etapa);
-      $(cartoes[etapa]).scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
-      sincronizar();
-    });
-  }
-  const observador = new MutationObserver(sincronizar);
-  for (const id of ['cartao-passo1', 'cartao-pauta', 'cartao-render', 'cartao-pronto', 'progresso-render']) {
-    observador.observe($(id), { attributes: true, attributeFilter: ['hidden'] });
-  }
-  sincronizar();
-})();
-
 // Menu (somente apresentação): ajuda, configurações, diagnóstico, estado
 // e atualização recolhidos na gaveta; a tela principal fica só com o
-// fluxo diário das quatro etapas, sem tocar no motor.
+// fluxo diário, uma fase por tela, sem tocar no motor.
 (function menu() {
   const painel = $('menu-painel'), fundo = $('menu-fundo'), abrir = $('btn-menu');
   if (!painel || !fundo || !abrir) return;
