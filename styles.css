@@ -149,7 +149,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
   margin-left:auto;margin-right:auto}
 #alternativa-importacao,#conferencias-pacote-caixa{width:min(100%,420px);
   margin-left:auto;margin-right:auto;text-align:left}
-#status-pacote,#status-render{text-align:center}
+#status-pacote{text-align:center}
 .zona-pacote{margin:0;text-align:center}
 .botao-arquivo{display:inline-flex;flex-direction:column;align-items:center;gap:8px;
   background:transparent;color:var(--texto);border:0;font-size:15px;font-weight:600}
@@ -184,12 +184,12 @@ progress::-moz-progress-bar{background:var(--detalhe);border-radius:999px}
   transition:stroke-dashoffset .2s ease}
 .carregamento-percentual{position:absolute;inset:0;display:grid;place-items:center;
   font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--texto)}
-#status-pacote,#status-quadro,#status-render,#resumo-pronto,#status-salvar,
+#status-pacote,#status-quadro,#resumo-pronto,#status-salvar,
 #status-copiar-materia,#status-copiar-legenda,#resumo-historico,#status-historico,
 #status-historico-materia,#status-historico-legenda,#status-atualizacao{
   color:var(--texto-2);font-size:14px;line-height:1.5;margin:8px 0}
 #status-pacote:empty,#status-quadro:empty,#status-copiar-materia:empty,
-#status-copiar-legenda:empty,#status-render:empty,#status-salvar:empty,
+#status-copiar-legenda:empty,#status-salvar:empty,
 #resumo-historico:empty,#status-historico:empty,#status-historico-materia:empty,
 #status-historico-legenda:empty{min-height:0;margin:0}
 .resultados{list-style:none;padding:0;margin:12px 0;display:grid;gap:8px}
@@ -254,32 +254,6 @@ textarea:focus{outline:2px solid var(--escuro);outline-offset:1px}
   font-variant-numeric:tabular-nums;color:var(--sobre-escuro)}
 .linha-render{margin:4px auto 2px;text-align:center}
 .linha-render .quadro-atual{font-size:14px}
-.calibracao{display:flex;align-items:center;justify-content:center;gap:8px;
-  margin:8px 0 2px;font-size:15px;font-weight:650;color:var(--texto)}
-.calibracao[hidden]{display:none}
-.calibracao-pulso{flex:0 0 auto;width:10px;height:10px;border-radius:50%;
-  background:var(--detalhe);animation:calibracao-pulso 1s ease-in-out infinite}
-.calibracao-pontos{display:inline-flex;gap:4px;margin-left:-2px}
-.calibracao-pontos i{width:5px;height:5px;border-radius:50%;background:var(--detalhe);
-  animation:calibracao-ponto 1.2s ease-in-out infinite}
-.calibracao-pontos i:nth-child(2){animation-delay:.2s}
-.calibracao-pontos i:nth-child(3){animation-delay:.4s}
-@keyframes calibracao-pulso{0%,100%{transform:scale(1);opacity:1}
-  50%{transform:scale(1.4);opacity:.5}}
-@keyframes calibracao-ponto{0%,100%{opacity:.3;transform:translateY(0)}
-  50%{opacity:1;transform:translateY(-3px)}}
-/* Informações curtas aproveitam a mesma linha, separadas por
-   vírgulas, quebrando só quando a largura exige. */
-.medidas{display:block;margin:14px 0;text-align:left;line-height:1.6}
-.medidas>div{display:inline;padding:0}
-.medidas>div:not(:last-child)::after{content:", "}
-.medidas dt{display:inline;color:var(--texto-2);font-size:13px;
-  font-weight:650}
-.medidas dt::after{content:" "}
-.medidas dd{display:inline;margin:0;font-size:15px;font-weight:650;
-  font-variant-numeric:tabular-nums;line-height:1.5}
-.historico-medidas dd{font-size:14px;overflow-wrap:anywhere}
-
 /* ---------- Resultado e textos ---------- */
 .textos-postagem{margin-top:16px}
 
@@ -352,7 +326,8 @@ body.menu-aberto{overflow:hidden}
   border-radius:0;font-size:15px;line-height:1.4}
 .lista-historico .historico-abrir strong{display:inline;font-size:15px;line-height:1.4}
 .lista-historico .historico-abrir span{display:inline;color:var(--texto-2);font-size:13px}
-.lista-historico .historico-limpar{flex:0 0 auto;margin:0;padding:10px 4px}
+.lista-historico .historico-limpar{flex:0 0 auto;width:44px;height:44px;min-height:44px;margin:0;padding:10px;color:var(--erro)}
+.lista-historico .historico-limpar svg{width:22px;height:22px;color:var(--erro)}
 .lista-historico .vazio{padding:12px 0;color:var(--texto-2);line-height:1.5;font-size:14px}
 #detalhe-historico{margin-top:14px}
 #btn-exportar-historico,#btn-importar-historico,#btn-limpar-historico{margin:0}
@@ -363,10 +338,6 @@ body.menu-aberto{overflow:hidden}
    repintando a tela enquanto os quadros são desenhados e codificados. */
 body.renderizando *,body.renderizando *::before,body.renderizando *::after{
   transition:none!important;animation:none!important}
-body.renderizando .calibracao-pulso{
-  animation:calibracao-pulso 1s ease-in-out infinite!important}
-body.renderizando .calibracao-pontos i{
-  animation:calibracao-ponto 1.2s ease-in-out infinite!important}
 
 @media(min-width:760px){
   main{max-width:680px}

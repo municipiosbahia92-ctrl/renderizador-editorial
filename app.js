@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.7';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.8';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1093,7 +1093,7 @@ function desenharHistorico() {
     const rotulo = `Limpar ${registro.titulo || 'pauta sem título'} do histórico`;
     limpar.setAttribute('aria-label', rotulo);
     limpar.title = rotulo;
-    limpar.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></svg><span>Limpar</span>';
+    limpar.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
     limpar.addEventListener('click', () => limparRegistroHistorico(registro.id));
     item.appendChild(botao);
     item.appendChild(limpar);
@@ -1244,7 +1244,11 @@ function formatarTempo(ms) {
   if (segundos < 60) return `${segundos} s`;
   return `${Math.floor(segundos / 60)} min ${String(segundos % 60).padStart(2, '0')} s`;
 }
-function statusRender(texto) { $('status-render').textContent = texto; }
+function statusRender(texto) {
+  const estado = $('quadro-render');
+  estado.hidden = false;
+  estado.textContent = texto;
+}
 // O progresso da renderização aparece em círculo com porcentagem
 // sobreposto ao vídeo, bem no meio, no mesmo espírito do
 // carregamento do pacote: o arco avança fechando o círculo ao
@@ -1281,13 +1285,12 @@ async function renderizar(opcoes = {}) {
   if ($('detalhes-render')) { $('detalhes-render').hidden = true; $('detalhes-render').open = false; }
   $('medidas-render').hidden = false;
   $('quadro-render').textContent = 'Preparando…';
-  if ($('calibracao-render')) $('calibracao-render').hidden = true;
   if ($('moldura-previa-render')) { $('moldura-previa-render').hidden = false; $('moldura-previa-render').dataset.previa = 'nao'; }
   try {
     if (navigator.wakeLock) travaTelaRender = await navigator.wakeLock.request('screen').catch(() => null);
     const etapas = { preparando: 'Preparando…',
       calibrando: 'Preparando…',
-      renderizando: 'Renderizando vídeo…', finalizando: 'Finalizando…',
+      renderizando: 'Renderizando…', finalizando: 'Finalizando…',
       conferindo: 'Conferindo…', concluido: 'Concluído' };
     let ultimoStatus = 0;
     if ($('cartao-retomada')) $('cartao-retomada').hidden = true;
@@ -1324,9 +1327,6 @@ async function renderizar(opcoes = {}) {
             : progresso.fracao;
           atualizarProgressoRender(fracaoTela);
           ultimoStatus = agora;
-          if ($('calibracao-render')) {
-            $('calibracao-render').hidden = !calibrando;
-          }
           // O contorno do vídeo fica na tela desde o preparo: na
           // calibragem a moldura está vazia, sem o vídeo, e o traço
           // circula as bordas dela; na renderização completa, a
@@ -1336,15 +1336,17 @@ async function renderizar(opcoes = {}) {
             $('moldura-previa-render').dataset.previa =
               calibrando || progresso.etapa === 'preparando' ? 'nao' : 'sim';
           }
-          $('quadro-render').textContent = calibrando
-            ? 'Preparando…' : 'Renderizando…';
+          // Um estado só na tela, na linha abaixo do vídeo:
+          // preparando, renderizando, finalizando e conferindo
+          // aparecem uma vez cada, sem repetição em outro lugar.
+          $('quadro-render').textContent =
+            etapas[progresso.etapa] || progresso.etapa;
           $('medida-decorrido').textContent = formatarTempo(progresso.decorridoMs);
           $('medida-restante').textContent = calibrando ? 'estimando…'
             : progresso.restanteMs != null
             ? `cerca de ${formatarTempo(progresso.restanteMs)}` : 'estimando…';
           $('medida-tamanho').textContent = calibrando ? '—'
             : `${(progresso.bytesEscritos / 1048576).toFixed(1).replace('.', ',')} MB`;
-          statusRender(etapas[progresso.etapa] || progresso.etapa);
         }
       },
     });

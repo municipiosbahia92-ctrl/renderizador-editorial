@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.9.7">
-<link rel="modulepreload" href="nucleo.js?v=0.9.7">
+<link rel="stylesheet" href="styles.css?v=0.9.8">
+<link rel="modulepreload" href="nucleo.js?v=0.9.8">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -114,8 +114,7 @@
         </div>
         <button id="btn-cancelar-render" class="secondary perigo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Cancelar</button>
       </div>
-      <p class="linha-info linha-render"><span class="quadro-atual" id="quadro-render" hidden></span></p>
-      <p class="calibracao" id="calibracao-render" hidden><span class="calibracao-pulso" aria-hidden="true"></span>Preparando<span class="calibracao-pontos" aria-hidden="true"><i></i><i></i><i></i></span></p>
+      <p class="linha-info linha-render"><span class="quadro-atual" id="quadro-render" role="status" aria-live="polite" hidden></span></p>
     </div>
     <details class="medidas-caixa" id="detalhes-render" hidden>
       <summary>Detalhes</summary>
@@ -125,7 +124,6 @@
       <div><dt>Arquivo</dt><dd id="medida-tamanho">—</dd></div>
     </dl>
     </details>
-    <p id="status-render" role="status" aria-live="polite"></p>
   </section>
 
   <section class="fase" id="cartao-pronto" hidden aria-labelledby="passo4">
@@ -193,7 +191,7 @@
   </div>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
-      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.9.7</span>
+      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.9.8</span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg><span>Atualizar</span></button>
     </div>
   </section>
@@ -279,7 +277,7 @@
         </div>
     <div id="painel-ajuda-6" role="tabpanel" data-painel-aba="tema-6" aria-labelledby="aba-ajuda-6" tabindex="0" hidden>
       <h3>Histórico</h3>
-      <p>Título, matéria e legenda guardados neste aparelho, sem ZIP, vídeo nem imagens dos cartazes. <strong>Exportar</strong> gera ZIP leve para os Arquivos; <strong>Importar</strong> restaura sem duplicar. <strong>Limpar</strong> em cada pauta tira só ela; <strong>Limpar histórico</strong> tira todas, com confirmação.</p>
+      <p>Título, matéria e legenda guardados neste aparelho, sem ZIP, vídeo nem imagens dos cartazes. <strong>Exportar</strong> gera ZIP leve para os Arquivos; <strong>Importar</strong> restaura sem duplicar. O <strong>X vermelho</strong> ao lado de cada pauta tira só ela; <strong>Limpar histórico</strong> tira todas, com confirmação.</p>
         </div>
     <div id="painel-ajuda-7" role="tabpanel" data-painel-aba="tema-7" aria-labelledby="aba-ajuda-7" tabindex="0" hidden>
       <h3>Temporários</h3>
@@ -353,6 +351,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.9.7"></script>
+<script type="module" src="app.js?v=0.9.8"></script>
 </body>
 </html>
