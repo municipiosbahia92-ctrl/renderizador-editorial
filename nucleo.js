@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.8.8';
+export const VERSAO_APLICATIVO = '0.8.9';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.2';
 export const QUADROS_POR_SEGUNDO = 30;

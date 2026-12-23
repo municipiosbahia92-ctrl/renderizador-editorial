@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.8.8">
-<link rel="modulepreload" href="nucleo.js?v=0.8.8">
+<link rel="stylesheet" href="styles.css?v=0.8.9">
+<link rel="modulepreload" href="nucleo.js?v=0.8.9">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -77,9 +77,8 @@
     <div class="pauta">
       <img id="miniatura-pauta" alt="Miniatura de abertura da peça">
       <div>
-        <p class="portal" id="portal-pauta"></p>
+        <p class="linha-info"><span class="portal" id="portal-pauta"></span>, <span id="resumo-pauta"></span></p>
         <h3 id="manchete-pauta"></h3>
-        <p id="resumo-pauta"></p>
       </div>
     </div>
     <div class="acoes-duplas">
@@ -107,10 +106,12 @@
     <button id="btn-renderizar" class="primary" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>Renderizar de novo</button>
     <button id="btn-voltar-pauta" class="secondary discreto btn-icone" hidden aria-label="Voltar à pauta" title="Voltar à pauta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
     <div class="painel-render">
-      <progress id="progresso-render" max="1" value="0" hidden aria-label="Progresso da renderização"></progress>
-      <p class="percentual" id="percentual-render" hidden aria-hidden="true">0%</p>
-      <p class="quadro-atual" id="quadro-render" hidden></p>
-      <div class="moldura moldura-render" id="moldura-previa-render" hidden><canvas id="previa-render" width="270" height="480" role="img" aria-label="Prévia do vídeo em renderização"></canvas></div>
+      <progress id="progresso-render" class="so-leitor" max="1" value="0" hidden aria-label="Progresso da renderização"></progress>
+      <div class="moldura moldura-render" id="moldura-previa-render" hidden>
+        <canvas id="previa-render" width="270" height="480" role="img" aria-label="Prévia do vídeo em renderização"></canvas>
+        <svg class="progresso-contorno" viewBox="0 0 90 160" preserveAspectRatio="none" aria-hidden="true"><path class="progresso-contorno-trilho" d="M45 1.5 H84.5 A4 4 0 0 1 88.5 5.5 V154.5 A4 4 0 0 1 84.5 158.5 H5.5 A4 4 0 0 1 1.5 154.5 V5.5 A4 4 0 0 1 5.5 1.5 Z" pathLength="100"/><path class="progresso-contorno-valor" id="progresso-contorno-valor" d="M45 1.5 H84.5 A4 4 0 0 1 88.5 5.5 V154.5 A4 4 0 0 1 84.5 158.5 H5.5 A4 4 0 0 1 1.5 154.5 V5.5 A4 4 0 0 1 5.5 1.5 Z" pathLength="100"/></svg>
+      </div>
+      <p class="linha-info linha-render"><span class="percentual" id="percentual-render" hidden aria-hidden="true">0%</span><span id="separador-render" hidden>, </span><span class="quadro-atual" id="quadro-render" hidden></span></p>
       <p class="calibracao" id="calibracao-render" hidden><span class="calibracao-pulso" aria-hidden="true"></span>Calibrando taxa de bits<span class="calibracao-pontos" aria-hidden="true"><i></i><i></i><i></i></span></p>
     </div>
     <details class="medidas-caixa" id="detalhes-render" hidden>
@@ -192,10 +193,9 @@
   </div>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
-      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span>
+      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.8.9</span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg></button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.8.8</p>
   </section>
   <div data-abas>
   <div class="abas abas-menu" role="tablist" aria-label="Seções do menu">
@@ -350,6 +350,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.8.8"></script>
+<script type="module" src="app.js?v=0.8.9"></script>
 </body>
 </html>

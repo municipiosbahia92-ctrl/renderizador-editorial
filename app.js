@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.8.8';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.8.9';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -431,7 +431,7 @@ async function carregarPacote(arquivo) {
         if (agora - ultimoProgresso >= 150 || progresso.fracao >= 1) {
           ultimoProgresso = agora;
           $('progresso-pacote').value = progresso.fracao;
-          statusPacote(`Conferindo · ${Math.round(progresso.fracao * 100)}%`);
+          statusPacote(`Conferindo, ${Math.round(progresso.fracao * 100)}%`);
         }
       }
     });
@@ -446,7 +446,7 @@ async function carregarPacote(arquivo) {
     $('portal-pauta').textContent = pacoteAtual.manifesto.producao.portal;
     $('manchete-pauta').textContent = pacoteAtual.manifesto.producao.manchete;
     $('resumo-pauta').textContent =
-      `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s`;
+      `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s, ${pacoteAtual.linha.duracao_quadros.toLocaleString('pt-BR')} quadros`;
     atualizarCartazes();
     const controle = $('quadro-controle');
     controle.max = pacoteAtual.linha.duracao_quadros - 1;
@@ -455,7 +455,7 @@ async function carregarPacote(arquivo) {
     for (const declarado of quadrosDeclarados(pacoteAtual.linha)) {
       const botao = document.createElement('button');
       botao.className = 'secondary';
-      botao.textContent = `${declarado.rotulo} · quadro ${declarado.quadro.toLocaleString('pt-BR')}`;
+      botao.textContent = `${declarado.rotulo}, quadro ${declarado.quadro.toLocaleString('pt-BR')}`;
       botao.addEventListener('click', () => enfileirarDesenho(declarado.quadro, declarado.rotulo));
       caixaQuadros.appendChild(botao);
     }
@@ -546,9 +546,9 @@ function desenharDiagnosticoEntrada() {
   caixa.innerHTML = lista.length ? lista.map((r) => {
     const detalhes = Object.entries(r)
       .filter(([k]) => !['em', 'versao', 'instalado', 'evento'].includes(k))
-      .map(([k, v]) => `${k}: ${v}`).join(' · ');
+      .map(([k, v]) => `${k}: ${v}`).join(', ');
     return `<li><b>${escaparHtml(r.evento)}</b>${r.instalado ? 'aplicativo instalado' : 'navegador'}` +
-      `${detalhes ? ' · ' + escaparHtml(detalhes) : ''}<br>${escaparHtml(r.em)}</li>`;
+      `${detalhes ? ', ' + escaparHtml(detalhes) : ''}, ${escaparHtml(r.em)}</li>`;
   }).join('') : '<li>Sem registros.</li>';
 }
 function faixaTamanho(bytes) {
@@ -895,7 +895,7 @@ $('btn-limpar-diagnostico-entrada').addEventListener('click', () => {
       $('portal-pauta').textContent = pacoteAtual.manifesto.producao.portal;
       $('manchete-pauta').textContent = pacoteAtual.manifesto.producao.manchete;
       $('resumo-pauta').textContent =
-        `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s`;
+        `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s, ${pacoteAtual.linha.duracao_quadros.toLocaleString('pt-BR')} quadros`;
       $('quadro-controle').max = pacoteAtual.linha.duracao_quadros - 1;
       atualizarCartazes();
       mostrarEtapa(2);
@@ -1039,8 +1039,8 @@ function desenharHistorico() {
   const pendentes = registrosHistorico.filter((r) => !r.exportadoEm).length;
   const bytes = new Blob([JSON.stringify(registrosHistorico)]).size;
   $('resumo-historico').textContent = registrosHistorico.length
-    ? `${registrosHistorico.length} ${registrosHistorico.length === 1 ? 'pauta' : 'pautas'} · ${Math.max(1, Math.round(bytes / 1024))} KB` +
-      (pendentes ? ` · ${pendentes} sem exportar` : '')
+    ? `${registrosHistorico.length} ${registrosHistorico.length === 1 ? 'pauta' : 'pautas'}, ${Math.max(1, Math.round(bytes / 1024))} KB` +
+      (pendentes ? `, ${pendentes} sem exportar` : '')
     : 'Nenhuma pauta guardada.';
   lista.innerHTML = '';
   if (!visiveis.length) {
@@ -1058,9 +1058,9 @@ function desenharHistorico() {
     botao.type = 'button';
     const render = registro.ultimaRenderizacao;
     botao.innerHTML = `<strong>${escaparHtml(registro.titulo || 'Pauta sem título')}</strong>` +
-      `<span>${escaparHtml(registro.pauta.portal || '')} · ${escaparHtml(formatarDataHora(registro.lidoEm))}` +
-      (render ? ` · ${escaparHtml(formatarDataHora(render.em))}` : '') +
-      (registro.exportadoEm ? '' : ' · sem exportar') + '</span>';
+      `<span>, ${escaparHtml(registro.pauta.portal || '')}, ${escaparHtml(formatarDataHora(registro.lidoEm))}` +
+      (render ? `, ${escaparHtml(formatarDataHora(render.em))}` : '') +
+      (registro.exportadoEm ? '' : ', sem exportar') + '</span>';
     botao.addEventListener('click', () => abrirRegistroHistorico(registro.id));
     item.appendChild(botao);
     lista.appendChild(item);
@@ -1080,19 +1080,19 @@ function abrirRegistroHistorico(id) {
     ['Última renderização', render ? formatarDataHora(render.em) : '—'],
     ['Estado', render
       ? (render.estado === 'concluida' ? 'concluída' : 'com defeito')
-      : (registro.ultimaTentativa ? `${registro.ultimaTentativa.estado} · ${formatarDataHora(registro.ultimaTentativa.em)}` : '—')],
+      : (registro.ultimaTentativa ? `${registro.ultimaTentativa.estado}, ${formatarDataHora(registro.ultimaTentativa.em)}` : '—')],
     ['Duração', pauta.duracaoSegundos != null
-      ? `${Number(pauta.duracaoSegundos).toFixed(2).replace('.', ',')} s · ${Number(pauta.duracaoQuadros || 0).toLocaleString('pt-BR')} quadros` : '—'],
+      ? `${Number(pauta.duracaoSegundos).toFixed(2).replace('.', ',')} s, ${Number(pauta.duracaoQuadros || 0).toLocaleString('pt-BR')} quadros` : '—'],
     ['Vídeo', render && render.arquivoVideo
-      ? `${render.arquivoVideo}${render.bytesVideo ? ` · ${(render.bytesVideo / 1048576).toFixed(1).replace('.', ',')} MB` : ''}` : '—'],
+      ? `${render.arquivoVideo}${render.bytesVideo ? `, ${(render.bytesVideo / 1048576).toFixed(1).replace('.', ',')} MB` : ''}` : '—'],
     ['Taxa de vídeo', render && render.video && render.video.taxaMbps != null
-      ? `${Number(render.video.taxaMbps).toFixed(2).replace('.', ',')} Mbps · ${render.video.largura} × ${render.video.altura}` : '—'],
+      ? `${Number(render.video.taxaMbps).toFixed(2).replace('.', ',')} Mbps, ${render.video.largura} × ${render.video.altura}` : '—'],
     ['Áudio', render && render.audio && render.audio.taxaKbps != null
-      ? `AAC dual-mono · ${render.audio.amostragemHz} Hz · ${Number(render.audio.taxaKbps).toFixed(1).replace('.', ',')} kbps` : '—'],
+      ? `AAC dual-mono, ${render.audio.amostragemHz} Hz, ${Number(render.audio.taxaKbps).toFixed(1).replace('.', ',')} kbps` : '—'],
     ['Tempo', render && render.tempoMs != null
-      ? `${formatarTempo(render.tempoMs)}${render.quadrosPorSegundo ? ` · ${String(render.quadrosPorSegundo).replace('.', ',')} quadros/s` : ''}` : '—'],
+      ? `${formatarTempo(render.tempoMs)}${render.quadrosPorSegundo ? `, ${String(render.quadrosPorSegundo).replace('.', ',')} quadros/s` : ''}` : '—'],
     ...(registro.cartazes
-      ? [['Cartazes', 'Feed 1080 × 1350 · Stories 1080 × 1920']] : []),
+      ? [['Cartazes', 'Feed 1080 × 1350, Stories 1080 × 1920']] : []),
     ['Pacote', pauta.arquivoPacote || pauta.pacoteId || '—'],
     ['Exportado', registro.exportadoEm
       ? formatarDataHora(registro.exportadoEm) : 'não'],
@@ -1195,6 +1195,19 @@ function formatarTempo(ms) {
   return `${Math.floor(segundos / 60)} min ${String(segundos % 60).padStart(2, '0')} s`;
 }
 function statusRender(texto) { $('status-render').textContent = texto; }
+// O progresso circula as bordas do vídeo: o traço nasce no centro do
+// topo, percorre o contorno inteiro e fecha ao chegar em cem por
+// cento. O elemento de progresso segue vivo para leitor de tela.
+function atualizarProgressoRender(fracao) {
+  const limitada = Math.min(1, Math.max(0, Number(fracao) || 0));
+  $('progresso-render').value = limitada;
+  $('percentual-render').textContent = `${Math.floor(limitada * 100)}%`;
+  const contorno = $('progresso-contorno-valor');
+  if (contorno) {
+    contorno.style.strokeDasharray = '100';
+    contorno.style.strokeDashoffset = String(100 * (1 - limitada));
+  }
+}
 async function renderizar(opcoes = {}) {
   if (!pacoteAtual || !renderizadorAtual || sinalRender) return null;
   // Desenho de prévia em andamento termina antes: os dois usam os
@@ -1213,14 +1226,14 @@ async function renderizar(opcoes = {}) {
   $('btn-cancelar-render').hidden = false;
   $('progresso-render').hidden = false;
   $('percentual-render').hidden = false;
-  $('progresso-render').value = 0;
-  $('percentual-render').textContent = '0%';
-  $('quadro-render').hidden = true;
+  if ($('separador-render')) $('separador-render').hidden = false;
+  atualizarProgressoRender(0);
+  $('quadro-render').hidden = false;
   if ($('detalhes-render')) { $('detalhes-render').hidden = true; $('detalhes-render').open = false; }
   $('medidas-render').hidden = false;
   $('quadro-render').textContent = 'Preparando…';
   if ($('calibracao-render')) $('calibracao-render').hidden = true;
-  if ($('moldura-previa-render')) $('moldura-previa-render').hidden = true;
+  if ($('moldura-previa-render')) { $('moldura-previa-render').hidden = false; $('moldura-previa-render').dataset.previa = 'nao'; }
   try {
     if (navigator.wakeLock) travaTelaRender = await navigator.wakeLock.request('screen').catch(() => null);
     const etapas = { preparando: 'Preparando…',
@@ -1240,7 +1253,8 @@ async function renderizar(opcoes = {}) {
         // trinta quadros, sem disputar o aparelho com o codificador.
         const moldura = $('moldura-previa-render');
         const previa = $('previa-render');
-        if (!moldura || !previa || moldura.hidden) return;
+        if (!moldura || !previa || moldura.hidden ||
+            moldura.dataset.previa !== 'sim') return;
         previa.getContext('2d').drawImage(canvas, 0, 0,
           previa.width, previa.height);
       },
@@ -1259,17 +1273,19 @@ async function renderizar(opcoes = {}) {
           const fracaoTela = calibrando
             ? (progresso.calibracaoFracao ?? progresso.fracao)
             : progresso.fracao;
-          $('progresso-render').value = fracaoTela;
-          $('percentual-render').textContent = `${Math.floor(fracaoTela * 100)}%`;
+          atualizarProgressoRender(fracaoTela);
           ultimoStatus = agora;
           if ($('calibracao-render')) {
             $('calibracao-render').hidden = !calibrando;
           }
-          // O vídeo só aparece na renderização completa: durante a
-          // calibragem, a tela mostra a animação e a porcentagem.
+          // O contorno do vídeo fica na tela desde o preparo: na
+          // calibragem a moldura está vazia, sem o vídeo, e o traço
+          // circula as bordas dela; na renderização completa, a
+          // prévia aparece dentro do mesmo contorno.
           if ($('moldura-previa-render')) {
-            $('moldura-previa-render').hidden =
-              calibrando || progresso.etapa === 'preparando';
+            $('moldura-previa-render').hidden = false;
+            $('moldura-previa-render').dataset.previa =
+              calibrando || progresso.etapa === 'preparando' ? 'nao' : 'sim';
           }
           $('quadro-render').textContent = calibrando
             ? (progresso.calibracaoTotal
@@ -1297,8 +1313,8 @@ async function renderizar(opcoes = {}) {
     $('video-pronto').src = urlVideoPronto;
     const esp = relatorio.especificacoes;
     $('resumo-pronto').textContent =
-      `${relatorio.pacote.manchete} · ${esp.duracaoSegundos.toFixed(2).replace('.', ',')} s · ` +
-      `${(arquivo.size / 1048576).toFixed(1).replace('.', ',')} MB · ` +
+      `${relatorio.pacote.manchete}, ${esp.duracaoSegundos.toFixed(2).replace('.', ',')} s, ` +
+      `${(arquivo.size / 1048576).toFixed(1).replace('.', ',')} MB, ` +
       `${formatarTempo(relatorio.renderizacao.tempoMs)}`;
     $('conferencias-pronto').innerHTML = relatorio.conferencias.map((x) =>
       `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
