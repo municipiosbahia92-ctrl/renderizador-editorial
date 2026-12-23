@@ -901,6 +901,191 @@ test('exportação do histórico é ZIP leve legível e importável de volta', a
   assert.equal(restaurados[0].legenda, registro.legenda);
 });
 
+import { CARTAZES_PACOTE, DIMENSOES_CARTAZES_PACOTE, VERSAO_APLICATIVO,
+  VERSAO_FORMATO, criarZip, dimensoesPng, formatoComCartazes,
+  lerCartazesPacote } from '../nucleo.js';
+
+function manifestoCompleto({ versaoFormato = '1.2', nivel = 'registrado',
+    cartazes = { ...CARTAZES_PACOTE }, comCartazesNoInventario = true } = {}) {
+  const caminhos = ['linha-do-tempo.json', 'LEIA-ME.txt',
+    TEXTOS_PACOTE.materia, TEXTOS_PACOTE.legenda,
+    'midia/foto-inferior.jpg', 'graficos/titulo-e-selo.png',
+    'graficos/marca-dagua.png', 'graficos/miniatura-abertura.jpg',
+    'graficos/miniatura-meio.jpg', 'graficos/miniatura-fecho.jpg',
+    'audio/audio-master.wav',
+    ...(comCartazesNoInventario ? Object.values(CARTAZES_PACOTE) : [])];
+  const arquivos = caminhos.map((caminho) => ({ caminho, bytes: 10,
+    sha256: caminho === CARTAZES_PACOTE.feed ? 'c'.repeat(64)
+      : caminho === CARTAZES_PACOTE.stories ? 'd'.repeat(64)
+      : 'a'.repeat(64) }));
+  const manifesto = {
+    formato: 'pacote-render-celular', versao_formato: versaoFormato,
+    versao_minima_aplicativo: '0.8.0', pacote_id: 'pauta-teste-abc123',
+    gerado_em: '2026-12-22T01:00:00.000Z',
+    producao: { slug: 'pauta-teste', portal: 'Municípios Bahia',
+      manchete: 'Manchete da pauta de teste', hash_montagem: 'b'.repeat(64),
+      formato_visual: 'tela-dividida', encerramento: 'falado', nivel },
+    textos: { ...TEXTOS_PACOTE }, cartazes,
+    saida: { video_codec: 'h264', largura: 1080, altura: 1920,
+      quadros_por_segundo: 30, taxa_video_mbps_alvo: 12,
+      espaco_cor: 'bt709-limitado', audio_codec: 'aac', audio_canais: 2,
+      audio_dual_mono: true, audio_amostragem_hz: 48000,
+      audio_taxa_kbps: 128 },
+    duracao_quadros: 60, duracao_segundos: 2, arquivos,
+  };
+  manifesto.hash_pacote = hashPacote(arquivos);
+  return manifesto;
+}
+function cabecalhoPng(largura, altura) {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  bytes.set(new TextEncoder().encode('IHDR'), 12);
+  const vista = new DataView(bytes.buffer);
+  vista.setUint32(16, largura); vista.setUint32(20, altura);
+  return bytes;
+}
+
+test('cartazes do pacote têm caminhos e dimensões declarados', () => {
+  assert.equal(VERSAO_APLICATIVO, '0.8.0');
+  assert.equal(VERSAO_FORMATO, '1.2');
+  assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
+    stories: 'cartazes/cartaz-stories.png' });
+  assert.deepEqual(DIMENSOES_CARTAZES_PACOTE,
+    { feed: [1080, 1350], stories: [1080, 1920] });
+  assert.deepEqual(dimensoesPng(cabecalhoPng(1080, 1350)),
+    { largura: 1080, altura: 1350 });
+  assert.equal(dimensoesPng(new Uint8Array(33)), null);
+});
+
+test('manifesto 1.2 completo vale em qualquer nível, com os dois cartazes', () => {
+  for (const nivel of ['registrado', 'outro-nivel', 2]) {
+    assert.deepEqual(validarManifesto(manifestoCompleto({ nivel })), []);
+  }
+  const semNivel = manifestoCompleto();
+  delete semNivel.producao.nivel;
+  assert.ok(validarManifesto(semNivel).some((d) =>
+    d.item === 'produção.nivel' && d.vigente === 'preenchido'));
+});
+
+test('manifesto com cartaz faltando, divergente ou a mais reprova nomeado', () => {
+  const faltando = manifestoCompleto({
+    cartazes: { feed: CARTAZES_PACOTE.feed } });
+  assert.ok(validarManifesto(faltando).some((d) =>
+    d.item === 'cartazes.stories' &&
+    d.vigente === 'cartazes/cartaz-stories.png'));
+  const divergente = manifestoCompleto({ cartazes: {
+    feed: 'cartazes/feed.png', stories: CARTAZES_PACOTE.stories } });
+  assert.ok(validarManifesto(divergente).some((d) =>
+    d.item === 'cartazes.feed' && d.medido === 'cartazes/feed.png' &&
+    d.vigente === 'cartazes/cartaz-feed.png'));
+  const aMais = manifestoCompleto({ cartazes: {
+    ...CARTAZES_PACOTE, extra: 'cartazes/cartaz-extra.png' } });
+  assert.ok(validarManifesto(aMais).some((d) =>
+    d.item === 'cartazes.extra' && d.vigente === 'somente feed e stories'));
+  const foraDoInventario = manifestoCompleto(
+    { comCartazesNoInventario: false });
+  assert.ok(validarManifesto(foraDoInventario).some((d) =>
+    d.item === 'arquivo obrigatório do pacote' &&
+    d.medido === 'ausente: cartazes/cartaz-feed.png'));
+  assert.ok(validarManifesto(foraDoInventario).some((d) =>
+    d.item === 'arquivo obrigatório do pacote' &&
+    d.medido === 'ausente: cartazes/cartaz-stories.png'));
+});
+
+test('pacote 1.1 abre sem campo de cartazes e sem seção de cartazes', async () => {
+  const manifesto = manifestoCompleto({ versaoFormato: '1.1',
+    comCartazesNoInventario: false });
+  delete manifesto.cartazes;
+  delete manifesto.producao.nivel;
+  manifesto.versao_minima_aplicativo = '0.7.6';
+  assert.deepEqual(validarManifesto(manifesto), []);
+  assert.equal(formatoComCartazes(manifesto), false);
+  const cartazes = await lerCartazesPacote({ manifesto,
+    arquivo: async () => { throw new Error('não deve ler cartaz'); } });
+  assert.deepEqual(cartazes, {});
+});
+
+test('leitura dos cartazes confere presença e dimensões oficiais', async () => {
+  const manifesto = manifestoCompleto();
+  const arquivos = {
+    [CARTAZES_PACOTE.feed]: new Blob([cabecalhoPng(1080, 1350)],
+      { type: 'image/png' }),
+    [CARTAZES_PACOTE.stories]: new Blob([cabecalhoPng(1080, 1920)],
+      { type: 'image/png' }),
+  };
+  const cartazes = await lerCartazesPacote({ manifesto,
+    arquivo: async (caminho) => arquivos[caminho] });
+  assert.equal(cartazes.feed.caminho, 'cartazes/cartaz-feed.png');
+  assert.equal(cartazes.feed.largura, 1080);
+  assert.equal(cartazes.feed.altura, 1350);
+  assert.equal(cartazes.feed.sha256, 'c'.repeat(64));
+  assert.equal(cartazes.stories.caminho, 'cartazes/cartaz-stories.png');
+  assert.equal(cartazes.stories.largura, 1080);
+  assert.equal(cartazes.stories.altura, 1920);
+  assert.equal(cartazes.stories.sha256, 'd'.repeat(64));
+  const divergente = { ...arquivos,
+    [CARTAZES_PACOTE.feed]: new Blob([cabecalhoPng(1080, 1080)]) };
+  await assert.rejects(lerCartazesPacote({ manifesto,
+    arquivo: async (caminho) => divergente[caminho] }),
+    (erro) => erro.defeitos.some((d) =>
+      d.item === 'dimensões do cartaz feed' &&
+      d.medido === '1080 × 1080' && d.vigente === '1080 × 1350'));
+  await assert.rejects(lerCartazesPacote({ manifesto,
+    arquivo: async () => { throw new Error('ausente'); } }),
+    (erro) => erro.defeitos.some((d) => d.item === 'cartaz feed' &&
+      d.medido === 'ausente: cartazes/cartaz-feed.png'));
+});
+
+test('histórico declara os dois cartazes do pacote sem guardar imagem', async () => {
+  const registro = montarRegistroHistorico({
+    manifesto: manifestoCompleto(), textos: textosHistorico,
+    arquivoPacote: 'renderizar-pauta-teste.zip',
+    agora: new Date('2026-12-22T04:30:00.000Z') });
+  assert.deepEqual(registro.cartazes, {
+    feed: { caminho: 'cartazes/cartaz-feed.png', largura: 1080,
+      altura: 1350, bytes: 10, sha256: 'c'.repeat(64) },
+    stories: { caminho: 'cartazes/cartaz-stories.png', largura: 1080,
+      altura: 1920, bytes: 10, sha256: 'd'.repeat(64) },
+  });
+  assert.ok(!JSON.stringify(registro).includes('data:image'));
+  const zip = historicoParaZip([registro],
+    new Date('2026-12-22T07:00:00.000Z'));
+  const arquivo = new Blob([zip], { type: 'application/zip' });
+  const entradas = (await listarZip(arquivo)).map((e) => e.caminho);
+  assert.ok(!entradas.some((c) => c.endsWith('.png')));
+  const restaurados = await lerHistoricoZip(arquivo);
+  assert.deepEqual(restaurados[0].cartazes, registro.cartazes);
+  const relido = aplicarLeituraHistorico(registro,
+    montarRegistroHistorico({ manifesto: manifestoCompleto(),
+      textos: textosHistorico,
+      agora: new Date('2026-12-22T05:00:00.000Z') }));
+  assert.deepEqual(relido.cartazes, registro.cartazes);
+});
+
+test('importação de histórico exportado antes dos cartazes segue valendo', async () => {
+  const antigo = montarRegistroHistorico({ manifesto: manifestoHistorico,
+    textos: textosHistorico, agora: new Date('2026-12-22T04:30:00.000Z') });
+  delete antigo.cartazes;
+  const zipAntigo = criarZip([{ caminho: 'historico.json',
+    conteudo: JSON.stringify({ formato: 'historico-renderizador-editorial',
+      versao: '1.0', exportadoEm: '2026-12-22T07:00:00.000Z',
+      aplicativo: 'Renderizador Editorial', versaoAplicativo: '0.7.6',
+      registros: [antigo] }) }], new Date('2026-12-22T07:00:00.000Z'));
+  const importados = await lerHistoricoZip(
+    new Blob([zipAntigo], { type: 'application/zip' }));
+  assert.equal(importados.length, 1);
+  assert.equal(importados[0].titulo, antigo.titulo);
+  assert.equal(mesclarHistorico([], importados).length, 1);
+  // Registro antigo mais novo não apaga a declaração dos cartazes.
+  const novo = montarRegistroHistorico({ manifesto: manifestoCompleto(),
+    textos: textosHistorico, agora: new Date('2026-12-22T04:30:00.000Z') });
+  const antigoMesmoId = { ...novo, atualizadoEm: '2026-12-22T06:00:00.000Z' };
+  delete antigoMesmoId.cartazes;
+  const mesclado = mesclarHistorico([novo], [antigoMesmoId]);
+  assert.equal(mesclado.length, 1);
+  assert.deepEqual(mesclado[0].cartazes, novo.cartazes);
+});
+
 import { FonteVideo } from '../nucleo.js';
 
 test('montador coalesce amostras em blocos de escrita com contrafluxo', async () => {

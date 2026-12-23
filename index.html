@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#06132B}body{background:#06132B;color:#FFFFFF}</style>
-<link rel="stylesheet" href="styles.css?v=0.7.6">
-<link rel="modulepreload" href="nucleo.js?v=0.7.6">
+<link rel="stylesheet" href="styles.css?v=0.8.0">
+<link rel="modulepreload" href="nucleo.js?v=0.8.0">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -22,7 +22,7 @@
       <span class="marca-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M10 9.2v5.6L15 12z" fill="currentColor" stroke="none"/></svg></span>
       <div>
         <h1>Renderizador Editorial</h1>
-        <p class="versao-cabecalho">Versão <span id="versao-app">0.7.6</span></p>
+        <p class="versao-cabecalho">Versão <span id="versao-app">0.8.0</span></p>
       </div>
       <button id="btn-menu" class="btn-menu" type="button" aria-label="Abrir menu" aria-haspopup="true" aria-expanded="false" aria-controls="menu-painel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </div>
@@ -97,6 +97,10 @@
       <button id="btn-renderizar-topo" class="primary">Renderizar</button>
       <button id="btn-trocar-pacote" class="secondary discreto">Trocar pacote</button>
     </div>
+    <details class="cartazes-caixa" id="cartazes-pauta" hidden>
+      <summary>Cartazes</summary>
+      <div class="cartazes" id="cartazes-pauta-lista"></div>
+    </details>
     <details class="previa-caixa" id="caixa-previa">
       <summary>Prévia</summary>
     <div class="quadros-declarados" id="quadros-declarados" aria-label="Quadros declarados da prévia"></div>
@@ -150,10 +154,11 @@
     </details>
     <button id="btn-salvar-fotos" class="primary">Salvar em Fotos</button>
     <p id="status-salvar" role="status" aria-live="polite"></p>
-    <div class="linha-acoes">
-    <button id="btn-outro-pacote" class="secondary discreto">Outro pacote</button>
-    </div>
     <section class="textos-postagem" aria-labelledby="titulo-textos-postagem">
+      <div id="cartazes-salvar" hidden>
+        <h3>Cartazes</h3>
+        <div class="cartazes" id="cartazes-salvar-lista"></div>
+      </div>
       <h3 id="titulo-textos-postagem">Matéria e legenda</h3>
       <div class="linha-texto"><h4>Matéria</h4><button id="btn-copiar-materia" class="secondary discreto">Copiar matéria</button></div>
       <details><summary>Ver matéria</summary>
@@ -166,11 +171,19 @@
       </details>
       <p id="status-copiar-legenda" role="status" aria-live="polite"></p>
     </section>
+    <div class="linha-acoes">
+    <button id="btn-outro-pacote" class="secondary discreto">Outro pacote</button>
+    </div>
   </section>
 
 
 
 </main>
+
+<div id="cartaz-tela-cheia" class="cartaz-tela-cheia" hidden role="dialog" aria-modal="true" aria-label="Cartaz em tela cheia">
+  <button id="btn-fechar-cartaz" class="secondary discreto" type="button">Voltar</button>
+  <img id="cartaz-tela-cheia-img" alt="">
+</div>
 
 <div id="menu-fundo" class="menu-fundo" hidden></div>
 <aside id="menu-painel" class="menu-painel" hidden role="dialog" aria-modal="true" aria-labelledby="titulo-menu">
@@ -183,7 +196,7 @@
       <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span>
       <button id="btn-buscar-atualizacao" class="secondary">Buscar atualização</button>
     </div>
-    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.7.6</p>  </section>
+    <p id="status-atualizacao" role="status" aria-live="polite">Versão 0.8.0</p>  </section>
   <section class="card" id="cartao-historico" aria-labelledby="titulo-historico">
     <h2 id="titulo-historico" tabindex="-1">Histórico</h2>
     <label class="campo-link" for="busca-historico">Buscar</label>
@@ -239,12 +252,12 @@
       <p>Em segundo plano, o iPhone suspende a renderização — nenhum aplicativo web continua renderizando fora da tela. O progresso fica guardado a cada trecho: ao voltar, a renderização continua; se o aplicativo tiver sido encerrado, toque em <strong>Retomar de onde parou</strong>. Na tomada e com a tela acesa, rende mais rápido.</p>
     </details>
     <details>
-      <summary>Salvar e copiar textos</summary>
-      <p><strong>Salvar em Fotos → Salvar Vídeo</strong> na folha. Matéria e legenda têm botão de copiar na tela final.</p>
+      <summary>Salvar vídeo, cartazes e copiar textos</summary>
+      <p><strong>Salvar em Fotos → Salvar Vídeo</strong> na folha. Cartazes: <strong>Salvar Feed</strong> ou <strong>Salvar Stories → Salvar Imagem</strong>. Matéria e legenda têm botão de copiar na tela final.</p>
     </details>
     <details>
       <summary>Histórico</summary>
-      <p>Título, matéria e legenda guardados neste aparelho, sem ZIP nem vídeo. <strong>Exportar</strong> gera ZIP leve para os Arquivos; <strong>Importar</strong> restaura sem duplicar.</p>
+      <p>Título, matéria e legenda guardados neste aparelho, sem ZIP, vídeo nem imagens dos cartazes. <strong>Exportar</strong> gera ZIP leve para os Arquivos; <strong>Importar</strong> restaura sem duplicar.</p>
     </details>
     <details>
       <summary>Temporários</summary>
@@ -315,6 +328,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.7.6"></script>
+<script type="module" src="app.js?v=0.8.0"></script>
 </body>
 </html>

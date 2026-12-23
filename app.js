@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.7.6';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.8.0';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -228,6 +228,131 @@ function registrarConferencia(id, titulo, detalhe) {
   else conferenciasPacote.push(item);
   desenharConferencias();
 }
+// Cartazes Feed e Stories dentro do pacote: seção própria e discreta
+// na tela Pauta, recolhida, e na seção final da tela Salvar, ao lado
+// de matéria e legenda. Uma única função desenha a seção nas duas
+// telas a partir de pacote.cartazes; pacote sem cartazes não mostra
+// a seção. Tocar na miniatura abre em tela cheia; salvar usa a folha
+// de compartilhamento com os bytes exatos do pacote.
+const PECAS_CARTAZ = [{ campo: 'feed', nome: 'Feed' },
+  { campo: 'stories', nome: 'Stories' }];
+let cartazesUrls = {};
+let cartazesSalvos = {};
+function fecharCartazTelaCheia() {
+  const caixa = $('cartaz-tela-cheia');
+  if (caixa) caixa.hidden = true;
+  const img = $('cartaz-tela-cheia-img');
+  if (img) img.removeAttribute('src');
+}
+function limparCartazes() {
+  for (const url of Object.values(cartazesUrls)) URL.revokeObjectURL(url);
+  cartazesUrls = {};
+  cartazesSalvos = {};
+  fecharCartazTelaCheia();
+  for (const id of ['cartazes-pauta', 'cartazes-salvar']) {
+    if ($(id)) $(id).hidden = true;
+  }
+  for (const id of ['cartazes-pauta-lista', 'cartazes-salvar-lista']) {
+    if ($(id)) $(id).innerHTML = '';
+  }
+  const caixaPauta = $('cartazes-pauta');
+  if (caixaPauta) caixaPauta.open = false;
+}
+function statusCartaz(campo) {
+  const peca = PECAS_CARTAZ.find((x) => x.campo === campo);
+  return cartazesSalvos[campo] ? `${peca.nome} salvo.` : '';
+}
+function desenharCartazes() {
+  const cartazes = (pacoteAtual && pacoteAtual.cartazes) || {};
+  const temCartazes = PECAS_CARTAZ.every((peca) => cartazes[peca.campo]);
+  for (const id of ['cartazes-pauta', 'cartazes-salvar']) {
+    if ($(id)) $(id).hidden = !temCartazes;
+  }
+  if (!temCartazes) return;
+  for (const idLista of ['cartazes-pauta-lista', 'cartazes-salvar-lista']) {
+    const lista = $(idLista);
+    if (!lista) continue;
+    lista.innerHTML = '';
+    for (const peca of PECAS_CARTAZ) {
+      const figura = document.createElement('figure');
+      figura.className = `cartaz cartaz-${peca.campo}`;
+      const miniatura = document.createElement('button');
+      miniatura.type = 'button';
+      miniatura.className = 'cartaz-miniatura';
+      miniatura.setAttribute('aria-label', `Ver cartaz ${peca.nome} em tela cheia`);
+      const img = document.createElement('img');
+      img.src = cartazesUrls[peca.campo];
+      img.alt = `Cartaz ${peca.nome}`;
+      miniatura.appendChild(img);
+      miniatura.addEventListener('click', () => abrirCartazTelaCheia(peca.campo));
+      const nome = document.createElement('figcaption');
+      nome.textContent = peca.nome;
+      const salvar = document.createElement('button');
+      salvar.type = 'button';
+      salvar.className = 'secondary discreto';
+      salvar.textContent = `Salvar ${peca.nome}`;
+      salvar.addEventListener('click', () => salvarCartaz(peca.campo));
+      const status = document.createElement('p');
+      status.className = 'status-cartaz';
+      status.setAttribute('role', 'status');
+      status.setAttribute('aria-live', 'polite');
+      status.dataset.statusCartaz = peca.campo;
+      status.textContent = statusCartaz(peca.campo);
+      figura.append(miniatura, nome, salvar, status);
+      lista.appendChild(figura);
+    }
+  }
+}
+function atualizarCartazes() {
+  limparCartazes();
+  const cartazes = (pacoteAtual && pacoteAtual.cartazes) || {};
+  for (const peca of PECAS_CARTAZ) {
+    if (cartazes[peca.campo]) {
+      cartazesUrls[peca.campo] =
+        URL.createObjectURL(cartazes[peca.campo].arquivo);
+    }
+  }
+  desenharCartazes();
+}
+function abrirCartazTelaCheia(campo) {
+  const caixa = $('cartaz-tela-cheia');
+  const img = $('cartaz-tela-cheia-img');
+  if (!caixa || !img || !cartazesUrls[campo]) return;
+  const peca = PECAS_CARTAZ.find((x) => x.campo === campo);
+  img.src = cartazesUrls[campo];
+  img.alt = `Cartaz ${peca.nome}`;
+  caixa.hidden = false;
+  $('btn-fechar-cartaz')?.focus({ preventScroll: true });
+}
+async function salvarCartaz(campo) {
+  const cartaz = pacoteAtual && pacoteAtual.cartazes &&
+    pacoteAtual.cartazes[campo];
+  if (!cartaz) return;
+  const slug = String(pacoteAtual.manifesto.producao.slug || 'pauta')
+    .replace(/[^a-zA-Z0-9-_]+/g, '-').replace(/^-+|-+$/g, '') || 'pauta';
+  const arquivo = new File([cartaz.arquivo],
+    `cartaz-${campo}-${slug}.png`, { type: 'image/png' });
+  const desfecho = await compartilharArquivo(arquivo,
+    pacoteAtual.manifesto.producao.manchete);
+  // Cancelar a folha não muda estado nenhum e não marca como salvo;
+  // o estado curto só aparece com o compartilhamento concluído.
+  if (desfecho === 'cancelado') return;
+  cartazesSalvos[campo] = true;
+  for (const status of document.querySelectorAll(
+      `[data-status-cartaz="${campo}"]`)) {
+    status.textContent = statusCartaz(campo);
+  }
+}
+$('btn-fechar-cartaz')?.addEventListener('click', fecharCartazTelaCheia);
+$('cartaz-tela-cheia')?.addEventListener('click', (evento) => {
+  if (evento.target === $('cartaz-tela-cheia') ||
+      evento.target === $('cartaz-tela-cheia-img')) {
+    fecharCartazTelaCheia();
+  }
+});
+document.addEventListener('keydown', (evento) => {
+  if (evento.key === 'Escape') fecharCartazTelaCheia();
+});
 async function desenharQuadro(quadro, rotulo = '') {
   if (!renderizadorAtual || !pacoteAtual) return;
   const total = pacoteAtual.linha.duracao_quadros;
@@ -287,6 +412,7 @@ async function carregarPacote(arquivo) {
   if (renderizadorAtual) renderizadorAtual.fechar();
   renderizadorAtual = null;
   pacoteAtual = null;
+  limparCartazes();
   conferenciasPacote = [];
   previaDesenhada = false;
   mostrarEtapa(1);
@@ -321,6 +447,7 @@ async function carregarPacote(arquivo) {
     $('resumo-pauta').textContent =
       `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s · ` +
       `${pacoteAtual.manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros · 1080 × 1920 · 30 fps`;
+    atualizarCartazes();
     const controle = $('quadro-controle');
     controle.max = pacoteAtual.linha.duracao_quadros - 1;
     const caixaQuadros = $('quadros-declarados');
@@ -769,6 +896,7 @@ $('btn-limpar-diagnostico-entrada').addEventListener('click', () => {
         `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s · ` +
         `${pacoteAtual.manifesto.duracao_quadros.toLocaleString('pt-BR')} quadros · 1080 × 1920 · 30 fps`;
       $('quadro-controle').max = pacoteAtual.linha.duracao_quadros - 1;
+      atualizarCartazes();
       mostrarEtapa(2);
     } catch (_) { /* pacote guardado ilegível: o cartão nomeia a rota */ }
   }
@@ -962,6 +1090,8 @@ function abrirRegistroHistorico(id) {
       ? `AAC dual-mono · ${render.audio.amostragemHz} Hz · ${Number(render.audio.taxaKbps).toFixed(1).replace('.', ',')} kbps` : '—'],
     ['Tempo', render && render.tempoMs != null
       ? `${formatarTempo(render.tempoMs)}${render.quadrosPorSegundo ? ` · ${String(render.quadrosPorSegundo).replace('.', ',')} quadros/s` : ''}` : '—'],
+    ...(registro.cartazes
+      ? [['Cartazes', 'Feed 1080 × 1350 · Stories 1080 × 1920']] : []),
     ['Pacote', pauta.arquivoPacote || pauta.pacoteId || '—'],
     ['Exportado', registro.exportadoEm
       ? formatarDataHora(registro.exportadoEm) : 'não'],

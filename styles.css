@@ -367,3 +367,27 @@ body.renderizando .calibracao-pontos i{
 .historico-medidas dd{font-size:.98rem;overflow-wrap:anywhere}
 .perigo-texto{color:#ffb3b7}
 #btn-exportar-historico,#btn-importar-historico{margin:8px 0}
+
+/* ---------- Cartazes Feed e Stories dentro do pacote ----------
+   Seção discreta nas telas Pauta e Salvar, miniaturas proporcionais
+   ao formato de cada peça e toque para conferir em tela cheia. A
+   ação principal de cada tela segue sendo Renderizar e Salvar em
+   Fotos; salvar cada cartaz é botão discreto. */
+.cartazes{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0 6px;align-items:start}
+.cartaz{margin:0;text-align:center}
+.cartaz-miniatura{display:block;width:100%;margin:0;padding:0;background:transparent;border:0;cursor:pointer}
+.cartaz-miniatura img{display:block;width:100%;height:auto;object-fit:cover;border-radius:14px;
+  border:1px solid var(--line-strong);background:#000;box-shadow:0 14px 34px rgba(0,0,0,.45)}
+.cartaz-feed .cartaz-miniatura img{aspect-ratio:4/5}
+.cartaz-stories .cartaz-miniatura img{aspect-ratio:9/16}
+.cartaz figcaption{margin:8px 0 0;font-weight:750}
+.cartaz .discreto{margin:2px auto}
+.status-cartaz{color:var(--muted);line-height:1.55;margin:0}
+.status-cartaz:empty{min-height:0}
+.cartaz-tela-cheia{position:fixed;inset:0;z-index:50;background:rgba(2,7,18,.96);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+  padding:max(14px,env(safe-area-inset-top)) 14px max(18px,env(safe-area-inset-bottom))}
+.cartaz-tela-cheia[hidden]{display:none!important}
+.cartaz-tela-cheia img{display:block;max-width:100%;max-height:calc(100dvh - 110px);
+  width:auto;height:auto;object-fit:contain;border-radius:10px;background:#000}
+#btn-fechar-cartaz{color:var(--text)}

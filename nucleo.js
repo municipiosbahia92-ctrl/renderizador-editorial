@@ -6,9 +6,9 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.7.6';
+export const VERSAO_APLICATIVO = '0.8.0';
 export const FORMATO_PACOTE = 'pacote-render-celular';
-export const VERSAO_FORMATO = '1.1';
+export const VERSAO_FORMATO = '1.2';
 export const QUADROS_POR_SEGUNDO = 30;
 export const LARGURA = 1080;
 export const ALTURA = 1920;
@@ -25,6 +25,15 @@ const TIPOS_COM_ARQUIVO = TIPOS_CAMADA.filter((t) => t !== 'degrade');
 const TIPOS_AREA_SUPERIOR = ['segmento-video', 'fotografia'];
 export const TEXTOS_PACOTE = { materia: 'textos/materia.txt',
   legenda: 'textos/legenda.txt' };
+// Os dois cartazes de postagem vivem dentro do pacote, sempre Feed e
+// Stories, qualquer que seja o nível da pauta, nos PNG finais
+// aprovados, byte a byte. O nível é dado registrado da pauta e não
+// recorta o conjunto de peças: vídeo, os dois cartazes, matéria e
+// legenda vão sempre dentro do pacote único.
+export const CARTAZES_PACOTE = { feed: 'cartazes/cartaz-feed.png',
+  stories: 'cartazes/cartaz-stories.png' };
+export const DIMENSOES_CARTAZES_PACOTE = { feed: [1080, 1350],
+  stories: [1080, 1920] };
 const ARQUIVOS_OBRIGATORIOS = ['linha-do-tempo.json', 'LEIA-ME.txt',
   TEXTOS_PACOTE.materia, TEXTOS_PACOTE.legenda,
   'midia/foto-inferior.jpg', 'graficos/titulo-e-selo.png',
@@ -58,6 +67,25 @@ function compararVersao(a, b) {
     if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
   }
   return 0;
+}
+// O pacote carrega os dois cartazes do formato 1.2 em diante; o
+// formato 1.1 já entregue segue abrindo sem eles.
+export function formatoComCartazes(manifesto) {
+  const versao = manifesto && manifesto.versao_formato;
+  return typeof versao === 'string' && compararVersao(versao, '1.2') >= 0;
+}
+// Dimensões lidas do cabeçalho do PNG (assinatura e IHDR), sem
+// decodificar a imagem: é a conferência de presença e tamanho
+// oficial de cada cartaz na abertura do pacote.
+export function dimensoesPng(bytes) {
+  if (!bytes || bytes.length < 33) return null;
+  const assinatura = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (!assinatura.every((b, i) => bytes[i] === b)) return null;
+  if (new TextDecoder('latin1').decode(bytes.subarray(12, 16)) !== 'IHDR') {
+    return null;
+  }
+  const vista = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { largura: vista.getUint32(16), altura: vista.getUint32(20) };
 }
 
 // Armazenamento de trabalho robusto. O Safari pode devolver
@@ -395,6 +423,10 @@ export function validarManifesto(manifesto) {
   if (typeof versao !== 'string' || versao.split('.')[0] !== VERSAO_FORMATO.split('.')[0]) {
     defeitos.push(defeito('versão do formato do pacote', versao, `versão maior ${VERSAO_FORMATO.split('.')[0]}`));
   }
+  // Do formato 1.2 em diante o pacote carrega os dois cartazes e o
+  // nível registrado da pauta. Pacote do formato 1.1 já entregue abre
+  // como sempre, sem campo de cartazes e sem a seção deles na tela.
+  const comCartazes = formatoComCartazes(manifesto);
   if (!/^\d+\.\d+\.\d+$/.test(String(manifesto.versao_minima_aplicativo || ''))) {
     defeitos.push(defeito('versão mínima do aplicativo', manifesto.versao_minima_aplicativo, 'padrão X.Y.Z'));
   } else if (compararVersao(VERSAO_APLICATIVO, manifesto.versao_minima_aplicativo) < 0) {
@@ -418,6 +450,28 @@ export function validarManifesto(manifesto) {
   for (const [campo, vigente] of Object.entries(TEXTOS_PACOTE)) {
     if (textos[campo] !== vigente) {
       defeitos.push(defeito(`textos.${campo}`, textos[campo], vigente));
+    }
+  }
+  if (comCartazes) {
+    // O nível entra como dado registrado da pauta: presente e legível,
+    // sem recortar o conjunto de peças do pacote.
+    const nivel = producao.nivel;
+    if (!(typeof nivel === 'string' && nivel.trim()) && !numero(nivel)) {
+      defeitos.push(defeito('produção.nivel', nivel, 'preenchido'));
+    }
+    const cartazes = (manifesto.cartazes &&
+      typeof manifesto.cartazes === 'object' &&
+      !Array.isArray(manifesto.cartazes)) ? manifesto.cartazes : {};
+    for (const [campo, vigente] of Object.entries(CARTAZES_PACOTE)) {
+      if (cartazes[campo] !== vigente) {
+        defeitos.push(defeito(`cartazes.${campo}`, cartazes[campo], vigente));
+      }
+    }
+    for (const campo of Object.keys(cartazes)) {
+      if (!Object.hasOwn(CARTAZES_PACOTE, campo)) {
+        defeitos.push(defeito(`cartazes.${campo}`, cartazes[campo],
+          'somente feed e stories'));
+      }
     }
   }
   const saida = manifesto.saida || {};
@@ -449,7 +503,10 @@ export function validarManifesto(manifesto) {
   }
   const duplicados = [...new Set(caminhos.filter((c, i) => caminhos.indexOf(c) !== i))].sort();
   if (duplicados.length) defeitos.push(defeito('arquivos duplicados no inventário', duplicados, 'cada caminho uma vez'));
-  for (const obrigatorio of ARQUIVOS_OBRIGATORIOS) {
+  const obrigatorios = comCartazes
+    ? [...ARQUIVOS_OBRIGATORIOS, ...Object.values(CARTAZES_PACOTE)]
+    : ARQUIVOS_OBRIGATORIOS;
+  for (const obrigatorio of obrigatorios) {
     if (!caminhos.includes(obrigatorio)) {
       defeitos.push(defeito('arquivo obrigatório do pacote', `ausente: ${obrigatorio}`, 'presente'));
     }
@@ -822,6 +879,40 @@ async function handleArquivoArmazenamento(raizPacote, caminho, criar = false) {
     () => dir.getFileHandle(partes[partes.length - 1], { create: criar }));
 }
 
+// Os dois cartazes declarados, lidos do armazenamento do pacote com
+// presença e dimensões oficiais conferidas. O arquivo de cada um fica
+// como está no pacote, byte a byte, para ver e salvar sem
+// recodificação. Pacote do formato 1.1 não carrega cartazes e devolve
+// o conjunto vazio, sem seção na tela.
+export async function lerCartazesPacote(pacote) {
+  if (!formatoComCartazes(pacote && pacote.manifesto)) return {};
+  const inventario = new Map(((pacote.manifesto.arquivos) || [])
+    .map((a) => [a.caminho, a]));
+  const cartazes = {};
+  for (const [campo, caminho] of Object.entries(CARTAZES_PACOTE)) {
+    let arquivo = null;
+    try { arquivo = await pacote.arquivo(caminho); } catch (_) { arquivo = null; }
+    if (!arquivo) {
+      throw new ErroPacote([defeito(`cartaz ${campo}`, `ausente: ${caminho}`,
+        'presente')]);
+    }
+    const cabecalho = new Uint8Array(
+      await arquivo.slice(0, 33).arrayBuffer());
+    const dimensoes = dimensoesPng(cabecalho);
+    const [largura, altura] = DIMENSOES_CARTAZES_PACOTE[campo];
+    if (!dimensoes || dimensoes.largura !== largura ||
+        dimensoes.altura !== altura) {
+      throw new ErroPacote([defeito(`dimensões do cartaz ${campo}`,
+        dimensoes ? `${dimensoes.largura} × ${dimensoes.altura}` : 'PNG ilegível',
+        `${largura} × ${altura}`)]);
+    }
+    const registro = inventario.get(caminho) || {};
+    cartazes[campo] = { caminho, arquivo, largura, altura,
+      bytes: arquivo.size, sha256: registro.sha256 || null };
+  }
+  return cartazes;
+}
+
 // Abre, valida e extrai o pacote em fluxo para o OPFS, conferindo
 // inventário, tamanhos e SHA-256 de cada arquivo durante a leitura.
 export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
@@ -968,6 +1059,7 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
     `${entradas.length} arquivos · SHA-256 conferido`);
 
   const pacote = { manifesto, linha, relatorio, raiz: raizPacote, textos: {},
+    cartazes: {},
     async arquivo(caminho) {
       const handle = await handleArquivoArmazenamento(raizPacote, caminho, false);
       return handle.getFile();
@@ -980,6 +1072,11 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
     pacote.textos[campo] = texto;
   }
   registrar('textos', 'Matéria e legenda', 'Textos completos.');
+  pacote.cartazes = await lerCartazesPacote(pacote);
+  if (Object.keys(pacote.cartazes).length) {
+    registrar('cartazes', 'Cartazes',
+      'Feed 1080 × 1350 · Stories 1080 × 1920.');
+  }
   await validarMidiaPacote(pacote, registrar);
   return pacote;
 }
@@ -3515,8 +3612,10 @@ export async function descartarRetomada() {
 // Pacote já extraído e conferido numa sessão anterior, relido do
 // armazenamento privado: é o que permite retomar ao reabrir o
 // aplicativo sem adicionar o ZIP de novo. A integridade foi
-// conferida na extração; aqui manifesto, linha do tempo e textos
-// são relidos e validados na forma.
+// conferida na extração; aqui manifesto, linha do tempo, textos e
+// os dois cartazes são relidos e validados na forma, pelo mesmo
+// caminho da abertura, para a pauta retomada mostrar as peças sem
+// adicionar o ZIP de novo.
 export async function abrirPacoteGuardado() {
   try {
     const raiz = await obterRaizArmazenamento();
@@ -3532,7 +3631,7 @@ export async function abrirPacoteGuardado() {
       ...validarLinhaDoTempo(linha, manifesto)];
     if (defeitos.length) return null;
     const pacote = { manifesto, linha, relatorio: { guardado: true },
-      raiz: raizPacote, textos: {},
+      raiz: raizPacote, textos: {}, cartazes: {},
       async arquivo(caminho) {
         const handle = await handleArquivoArmazenamento(raizPacote, caminho, false);
         return handle.getFile();
@@ -3542,6 +3641,7 @@ export async function abrirPacoteGuardado() {
       if (!texto.trim()) return null;
       pacote.textos[campo] = texto;
     }
+    pacote.cartazes = await lerCartazesPacote(pacote);
     return pacote;
   } catch (_) { return null; }
 }
@@ -4854,18 +4954,39 @@ export async function limparSaidasAnteriores() {
 // Histórico de textos: a cada leitura do pacote e renderização, título,
 // matéria e legenda ficam guardados no histórico interno leve do
 // aparelho, com data, horário e dados da pauta e da renderização. O
-// ZIP do pacote e o vídeo renderizado não entram: o vídeo já fica
-// salvo na galeria pelo editor, e o histórico guarda só a memória
-// editorial e técnica, em poucos kilobytes por pauta. A exportação é
-// um ZIP leve, gerado aqui sem biblioteca externa, para guardar nos
-// Arquivos pela folha de compartilhamento; a importação lê esse mesmo
-// ZIP e restaura os registros, sem duplicar.
+// ZIP do pacote, o vídeo renderizado e as imagens dos cartazes não
+// entram: o vídeo e os cartazes salvos já ficam na galeria pelo
+// editor, e o histórico guarda só a memória editorial e técnica, em
+// poucos kilobytes por pauta, declarando os dois cartazes que o
+// pacote da pauta carrega, com dimensões e hash; recuperar a imagem
+// é reabrir o pacote, que é a fonte das peças. A exportação é um ZIP
+// leve, gerado aqui sem biblioteca externa, para guardar nos Arquivos
+// pela folha de compartilhamento; a importação lê esse mesmo ZIP e
+// restaura os registros, sem duplicar, inclusive os exportados antes
+// dos cartazes entrarem no pacote.
 // ---------------------------------------------------------------------
 export const FORMATO_HISTORICO = 'historico-renderizador-editorial';
 export const VERSAO_HISTORICO = '1.0';
 
 function textoOuVazio(v) { return typeof v === 'string' ? v : ''; }
 function numeroOuNulo(v) { return numero(v) ? v : null; }
+
+// Declaração leve dos dois cartazes do pacote: caminho, dimensões,
+// tamanho e hash de cada um, sem nenhum byte de imagem.
+function declararCartazesHistorico(manifesto) {
+  if (!formatoComCartazes(manifesto)) return null;
+  const inventario = new Map(((manifesto && manifesto.arquivos) || [])
+    .map((a) => [a.caminho, a]));
+  const declaracao = {};
+  for (const [campo, caminho] of Object.entries(CARTAZES_PACOTE)) {
+    const registro = inventario.get(caminho) || {};
+    const [largura, altura] = DIMENSOES_CARTAZES_PACOTE[campo];
+    declaracao[campo] = { caminho, largura, altura,
+      bytes: numeroOuNulo(registro.bytes),
+      sha256: textoOuVazio(registro.sha256) || null };
+  }
+  return declaracao;
+}
 
 // Registro de uma pauta no histórico, a partir do manifesto conferido e
 // dos textos do pacote. A identificação é o hash do pacote: ler ou
@@ -4880,9 +5001,11 @@ export function montarRegistroHistorico({ manifesto, textos, arquivoPacote = nul
     titulo: textoOuVazio(producao.manchete),
     materia: textoOuVazio(textos && textos.materia),
     legenda: textoOuVazio(textos && textos.legenda),
+    cartazes: declararCartazesHistorico(manifesto),
     pauta: {
       portal: textoOuVazio(producao.portal),
       slug: textoOuVazio(producao.slug),
+      nivel: producao.nivel ?? null,
       formatoVisual: textoOuVazio(producao.formato_visual),
       encerramento: textoOuVazio(producao.encerramento),
       pacoteId: textoOuVazio(manifesto && manifesto.pacote_id),
@@ -4912,6 +5035,7 @@ export function aplicarLeituraHistorico(existente, novo) {
     titulo: novo.titulo || existente.titulo,
     materia: novo.materia || existente.materia,
     legenda: novo.legenda || existente.legenda,
+    cartazes: novo.cartazes ?? existente.cartazes ?? null,
     pauta: { ...existente.pauta, ...novo.pauta },
     lidoEm: novo.lidoEm,
     leituras: (existente.leituras || 0) + 1,
@@ -5002,6 +5126,7 @@ export function mesclarHistorico(existentes, importados) {
     const maisVelho = maisNovo === registro ? atual : registro;
     porId.set(registro.id, {
       ...maisVelho, ...maisNovo,
+      cartazes: maisNovo.cartazes ?? maisVelho.cartazes ?? null,
       criadoEm: [atual.criadoEm, registro.criadoEm].filter(Boolean).sort()[0] ||
         maisNovo.criadoEm,
       leituras: Math.max(atual.leituras || 0, registro.leituras || 0),

@@ -3,9 +3,9 @@
 // A atualização baixa a versão nova completa para a cópia dela e só
 // assume quando o editor confirma fora de uma renderização; até lá, a
 // versão em uso segue inteira, sem mistura de arquivos entre versões.
-const CACHE = 'renderizador-editorial-v0.7.6';
-const ASSETS = ['./index.html', './styles.css?v=0.7.6',
-  './app.js?v=0.7.6', './nucleo.js?v=0.7.6',
+const CACHE = 'renderizador-editorial-v0.8.0';
+const ASSETS = ['./index.html', './styles.css?v=0.8.0',
+  './app.js?v=0.8.0', './nucleo.js?v=0.8.0',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(
