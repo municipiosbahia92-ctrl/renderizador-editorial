@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.9.0">
-<link rel="modulepreload" href="nucleo.js?v=0.9.0">
+<link rel="stylesheet" href="styles.css?v=0.9.1">
+<link rel="modulepreload" href="nucleo.js?v=0.9.1">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -68,12 +68,12 @@
       <button id="btn-importar-link" class="secondary btn-icone" type="button" aria-label="Importar pelo link" title="Importar pelo link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/></svg><span>Importar</span></button>
       <p class="dica-arquivo" id="rota-safari" hidden>Ou <a id="link-abrir-safari" href="./index.html" target="_blank" rel="noopener">abrir no Safari</a>.</p>
     </details>
-    <progress id="progresso-pacote" max="1" value="0" hidden aria-label="Progresso da leitura e conferência do pacote"></progress>
+    <div class="carregamento-pacote" id="carregamento-pacote" hidden>
+      <svg class="circulo-progresso" viewBox="0 0 72 72" aria-hidden="true"><circle class="circulo-trilho" cx="36" cy="36" r="32"/><circle class="circulo-arco" id="circulo-progresso-arco" cx="36" cy="36" r="32"/></svg>
+      <span class="carregamento-percentual" id="carregamento-percentual" aria-hidden="true">0%</span>
+      <progress id="progresso-pacote" class="so-leitor" max="1" value="0" aria-label="Progresso da leitura e conferência do pacote"></progress>
+    </div>
     <p id="status-pacote" role="status" aria-live="polite"></p>
-    <details id="conferencias-pacote-caixa" hidden>
-      <summary>Conferências</summary>
-      <ul id="conferencias" class="resultados"></ul>
-    </details>
   </section>
 
   <section class="fase" id="cartao-pauta" hidden aria-labelledby="passo2">
@@ -87,15 +87,13 @@
     </div>
     <div class="barra-icones">
       <button id="btn-renderizar-topo" class="primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>Renderizar</button>
+      <button id="btn-previa" class="secondary discreto btn-icone" type="button" aria-label="Prévia" title="Prévia" aria-expanded="false" aria-controls="painel-previa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Prévia</span></button>
       <button id="btn-trocar-pacote" class="secondary discreto btn-icone" aria-label="Trocar pacote" title="Trocar pacote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg><span>Trocar pacote</span></button>
     </div>
-    <details class="previa-caixa" id="caixa-previa">
-      <summary aria-label="Prévia" title="Prévia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Prévia</span></summary>
-    <div class="quadros-declarados" id="quadros-declarados" aria-label="Quadros declarados da prévia"></div>
-    <div class="moldura"><canvas id="previa" width="1080" height="1920" role="img" aria-label="Prévia do quadro desenhado no aparelho"></canvas></div>
-    <p id="status-quadro" role="status" aria-live="polite"></p>
-    <input id="quadro-controle" type="range" min="0" max="0" step="1" value="0" aria-label="Escolher quadro da prévia">
-    </details>
+    <div class="painel-previa" id="painel-previa" hidden>
+      <div class="moldura"><canvas id="previa" width="1080" height="1920" role="img" aria-label="Prévia do quadro desenhado no aparelho"></canvas></div>
+      <p id="status-quadro" role="status" aria-live="polite"></p>
+    </div>
   </section>
 
   <section class="fase" id="cartao-retomada" hidden aria-labelledby="titulo-retomada">
@@ -119,15 +117,13 @@
       </div>
       <progress id="progresso-render" class="progresso-render" max="1" value="0" hidden aria-label="Progresso da renderização"></progress>
       <p class="linha-info linha-render"><span class="percentual" id="percentual-render" hidden aria-hidden="true">0%</span><span id="separador-render" hidden>, </span><span class="quadro-atual" id="quadro-render" hidden></span></p>
-      <p class="calibracao" id="calibracao-render" hidden><span class="calibracao-pulso" aria-hidden="true"></span>Calibrando taxa de bits<span class="calibracao-pontos" aria-hidden="true"><i></i><i></i><i></i></span></p>
+      <p class="calibracao" id="calibracao-render" hidden><span class="calibracao-pulso" aria-hidden="true"></span>Preparando<span class="calibracao-pontos" aria-hidden="true"><i></i><i></i><i></i></span></p>
     </div>
     <details class="medidas-caixa" id="detalhes-render" hidden>
       <summary>Detalhes</summary>
     <dl class="medidas" id="medidas-render" hidden>
-      <div><dt>Etapa</dt><dd id="medida-etapa">—</dd></div>
       <div><dt>Decorrido</dt><dd id="medida-decorrido">—</dd></div>
       <div><dt>Restante</dt><dd id="medida-restante">—</dd></div>
-      <div><dt>Velocidade</dt><dd id="medida-velocidade">—</dd></div>
       <div><dt>Arquivo</dt><dd id="medida-tamanho">—</dd></div>
     </dl>
     </details>
@@ -147,10 +143,6 @@
     <div class="moldura"><video id="video-pronto" controls playsinline preload="metadata" aria-label="Vídeo renderizado, pronto para assistir e salvar"></video></div>
     <p id="resumo-pronto"></p>
     <p id="aviso-pronto" role="alert" hidden></p>
-    <details id="conferencias-pronto-caixa" hidden>
-      <summary>Conferência</summary>
-      <ul id="conferencias-pronto" class="resultados"></ul>
-    </details>
     <button id="btn-salvar-fotos" class="primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 7l4-4 4 4"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>Salvar em Fotos</button>
     <p id="status-salvar" role="status" aria-live="polite"></p>
       </div>
@@ -200,7 +192,7 @@
   </div>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
-      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.9.0</span>
+      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.9.1</span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg><span>Atualizar</span></button>
     </div>
   </section>
@@ -359,6 +351,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.9.0"></script>
+<script type="module" src="app.js?v=0.9.1"></script>
 </body>
 </html>

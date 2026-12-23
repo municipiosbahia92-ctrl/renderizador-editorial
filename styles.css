@@ -128,13 +128,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
   display:inline-flex;align-items:center;gap:8px;text-decoration:none;white-space:nowrap}
 .btn-icone svg{width:20px;height:20px}
 .linha-texto .btn-icone{margin:0}
-.previa-caixa>summary{display:flex;align-items:center;justify-content:center;gap:8px;
-  width:fit-content;min-height:44px;margin:0 auto;padding:10px 8px;list-style:none;cursor:pointer;
-  color:var(--texto-2);font-size:15px;font-weight:600}
-.previa-caixa>summary::-webkit-details-marker{display:none}
-.previa-caixa>summary svg{width:20px;height:20px}
-.previa-caixa>summary:hover{color:var(--detalhe)}
-.previa-caixa>summary::after{display:none}
+.painel-previa{text-align:center}
 #btn-buscar-atualizacao.btn-icone{margin:0}
 #btn-fechar-cartaz.btn-icone{color:var(--sobre-escuro)}
 .cartaz .btn-icone{margin:2px auto}
@@ -178,6 +172,18 @@ progress{width:100%;height:6px;appearance:none;-webkit-appearance:none;border:0;
 progress::-webkit-progress-bar{background:var(--apoio);border-radius:999px}
 progress::-webkit-progress-value{background:var(--detalhe);border-radius:999px}
 progress::-moz-progress-bar{background:var(--detalhe);border-radius:999px}
+/* Carregamento em círculo com porcentagem: o arco avança fechando o
+   círculo, como o avanço da renderização. */
+.carregamento-pacote{position:relative;width:72px;height:72px;margin:14px auto 4px}
+.carregamento-pacote[hidden]{display:none}
+.circulo-progresso{width:72px;height:72px;transform:rotate(-90deg)}
+.circulo-progresso circle{fill:none;stroke-width:5}
+.circulo-trilho{stroke:var(--apoio)}
+.circulo-arco{stroke:var(--detalhe);stroke-linecap:round;
+  stroke-dasharray:201.06;stroke-dashoffset:201.06;
+  transition:stroke-dashoffset .2s ease}
+.carregamento-percentual{position:absolute;inset:0;display:grid;place-items:center;
+  font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--texto)}
 #status-pacote,#status-quadro,#status-render,#resumo-pronto,#status-salvar,
 #status-copiar-materia,#status-copiar-legenda,#resumo-historico,#status-historico,
 #status-historico-materia,#status-historico-legenda,#status-atualizacao{
@@ -229,12 +235,9 @@ textarea:focus{outline:2px solid var(--escuro);outline-offset:1px}
   letter-spacing:.08em;font-size:12px}
 #manchete-pauta{margin:0;font-size:18px;line-height:1.35;font-weight:700}
 #resumo-pauta{color:var(--texto-2);font-size:14px}
-.quadros-declarados{display:flex;flex-wrap:wrap;gap:4px 8px;margin:8px 0}
-.quadros-declarados button{margin:0;min-height:44px;font-size:14px}
 .moldura{position:relative;width:min(100%,320px);margin:14px auto}
 #previa,#previa-render,#video-pronto{display:block;width:100%;height:auto;aspect-ratio:9/16;
   background:var(--escuro);border-radius:var(--r-pequeno)}
-#quadro-controle{width:100%;min-height:44px;accent-color:var(--escuro);cursor:pointer}
 @media(max-width:420px){
   .pauta{grid-template-columns:80px 1fr}
   .pauta img{width:80px}

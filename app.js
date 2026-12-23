@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.0';
+import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.1';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -213,16 +213,9 @@ function mostrarEtapa(etapa) {
   const cartoes = { 1: 'cartao-passo1', 2: 'cartao-pauta', 3: 'cartao-render', 4: 'cartao-pronto' };
   for (const [numero, id] of Object.entries(cartoes)) $(id).hidden = Number(numero) !== etapa;
 }
-function desenharConferencias() {
-  $('conferencias').innerHTML = conferenciasPacote.map((x) =>
-    `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
-  const caixaConferencias = $('conferencias-pacote-caixa');
-  if (caixaConferencias) {
-    const temDefeito = conferenciasPacote.some((x) => !x.ok);
-    caixaConferencias.hidden = !temDefeito;
-    if (temDefeito) caixaConferencias.open = true;
-  }
-}
+// Conferências detalhadas vivem internamente, para relatório e
+// análise; a tela mostra somente o desfecho em linguagem simples.
+function desenharConferencias() {}
 function registrarConferencia(id, titulo, detalhe) {
   const item = { id, titulo, ok: true, detalhe };
   const i = conferenciasPacote.findIndex((x) => x.id === id);
@@ -358,18 +351,29 @@ async function desenharQuadro(quadro, rotulo = '') {
   if (!renderizadorAtual || !pacoteAtual) return;
   const total = pacoteAtual.linha.duracao_quadros;
   const alvo = Math.min(total - 1, Math.max(0, Math.round(Number(quadro) || 0)));
-  $('quadro-controle').value = alvo;
-  $('status-quadro').textContent = `Quadro ${alvo.toLocaleString('pt-BR')} de ${total.toLocaleString('pt-BR')}…`;
   const inicio = performance.now();
   const ctx = $('previa').getContext('2d');
   const resultado = await renderizadorAtual.desenhar(ctx, alvo);
   previaDesenhada = true;
-  const tempoMs = Math.round(performance.now() - inicio);
-  $('status-quadro').textContent =
-    `Quadro ${alvo.toLocaleString('pt-BR')} · ${tempoMs} ms` +
-    (rotulo ? ` · ${rotulo}` : '');
+  void inicio; void rotulo;
+  $('status-quadro').textContent = '';
   desenharConferencias();
   return resultado;
+}
+// Carregamento do pacote em círculo com porcentagem, na mesma
+// animação do avanço da renderização: o arco fecha o círculo ao
+// chegar em cem por cento.
+function mostrarProgressoPacote(fracao) {
+  const valor = Math.min(1, Math.max(0, Number(fracao) || 0));
+  $('carregamento-pacote').hidden = false;
+  $('progresso-pacote').value = valor;
+  $('circulo-progresso-arco').style.strokeDashoffset =
+    String(201.06 * (1 - valor));
+  $('carregamento-percentual').textContent =
+    `${Math.round(valor * 100)}%`;
+}
+function esconderProgressoPacote() {
+  $('carregamento-pacote').hidden = true;
 }
 function enfileirarDesenho(quadro, rotulo = '') {
   filaDesenho = filaDesenho.then(() => desenharQuadro(quadro, rotulo)).catch((erro) => {
@@ -391,13 +395,9 @@ function mostrarRetomada(estado) {
   const mesmoPacote = pacoteAtual &&
     pacoteAtual.manifesto.hash_pacote === estado.hashPacote;
   $('texto-retomada').textContent = mesmoPacote
-    ? `${estado.manchete || 'Pauta'} · parou no quadro ` +
-      `${estado.proximoQuadro.toLocaleString('pt-BR')} de ` +
-      `${estado.totalQuadros.toLocaleString('pt-BR')} (${pct}%). ` +
+    ? `${estado.manchete || 'Pauta'}, parou em ${pct}%. ` +
       'O progresso está guardado neste aparelho.'
-    : `${estado.manchete || 'Pauta'} · parou no quadro ` +
-      `${estado.proximoQuadro.toLocaleString('pt-BR')} de ` +
-      `${estado.totalQuadros.toLocaleString('pt-BR')} (${pct}%). ` +
+    : `${estado.manchete || 'Pauta'}, parou em ${pct}%. ` +
       'Adicione o pacote desta pauta para retomar.';
   $('btn-retomar-render').hidden = !mesmoPacote;
   cartao.hidden = false;
@@ -416,9 +416,10 @@ async function carregarPacote(arquivo) {
   limparCartazes();
   conferenciasPacote = [];
   previaDesenhada = false;
+  $('painel-previa').hidden = true;
+  $('btn-previa').setAttribute('aria-expanded', 'false');
   mostrarEtapa(1);
-  $('progresso-pacote').hidden = false;
-  $('progresso-pacote').value = 0;
+  mostrarProgressoPacote(0);
   statusPacote(`Lendo ${arquivo.name}…`);
   desenharConferencias();
   try {
@@ -430,7 +431,7 @@ async function carregarPacote(arquivo) {
         const agora = performance.now();
         if (agora - ultimoProgresso >= 150 || progresso.fracao >= 1) {
           ultimoProgresso = agora;
-          $('progresso-pacote').value = progresso.fracao;
+          mostrarProgressoPacote(progresso.fracao);
           statusPacote(`Conferindo, ${Math.round(progresso.fracao * 100)}%`);
         }
       }
@@ -446,19 +447,8 @@ async function carregarPacote(arquivo) {
     $('portal-pauta').textContent = pacoteAtual.manifesto.producao.portal;
     $('manchete-pauta').textContent = pacoteAtual.manifesto.producao.manchete;
     $('resumo-pauta').textContent =
-      `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s, ${pacoteAtual.linha.duracao_quadros.toLocaleString('pt-BR')} quadros`;
+      formatarTempo(pacoteAtual.manifesto.duracao_segundos * 1000);
     atualizarCartazes();
-    const controle = $('quadro-controle');
-    controle.max = pacoteAtual.linha.duracao_quadros - 1;
-    const caixaQuadros = $('quadros-declarados');
-    caixaQuadros.innerHTML = '';
-    for (const declarado of quadrosDeclarados(pacoteAtual.linha)) {
-      const botao = document.createElement('button');
-      botao.className = 'secondary';
-      botao.textContent = `${declarado.rotulo}, quadro ${declarado.quadro.toLocaleString('pt-BR')}`;
-      botao.addEventListener('click', () => enfileirarDesenho(declarado.quadro, declarado.rotulo));
-      caixaQuadros.appendChild(botao);
-    }
     registrarDiagnosticoEntrada('entrega-conferida', { resultado: 'pacote-aprovado' });
     // Título, matéria e legenda entram no histórico já na leitura do
     // pacote; a renderização completa o registro com data, horário e
@@ -466,26 +456,26 @@ async function carregarPacote(arquivo) {
     await registrarLeituraHistorico(arquivo).catch(() => {});
     mostrarEtapa(2);
     await verificarRetomadaDoPacote().catch(() => {});
-    $('progresso-pacote').value = 1;
+    mostrarProgressoPacote(1);
     statusPacote('');
     // O botão de renderizar aparece logo no cartão da pauta e a tela
     // rola até ele: a prévia dos quadros vem depois, sem esconder a ação.
     $('cartao-pauta').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
     $('btn-renderizar-topo').focus({ preventScroll: true });
-    // A prévia do quadro de abertura nasce ao abrir a caixa da
-    // prévia, não escondida atrás dela disputando decodificador com
-    // a renderização que o editor pode começar em seguida.
+    // A prévia do quadro de abertura nasce ao tocar em Prévia, na
+    // linha dos ícones da pauta, sem disputar decodificador com a
+    // renderização que o editor pode começar em seguida.
   } catch (erro) {
     registrarDiagnosticoEntrada('entrega-conferida', {
       resultado: erro instanceof ErroPacote ? 'pacote-recusado' : 'falha-ao-abrir',
       excecao: erro && erro.name ? erro.name : 'Error' });
-    $('progresso-pacote').hidden = true;
+    esconderProgressoPacote();
     if (erro instanceof ErroPacote) {
       for (const d of erro.defeitos) {
         conferenciasPacote.push({ id: d.item, titulo: d.item, ok: false,
           detalhe: `Medido: ${JSON.stringify(d.medido)}. Vigente: ${JSON.stringify(d.vigente)}. Rota: ${d.rota}.` });
       }
-      statusPacote('Pacote recusado. Veja abaixo.');
+      statusPacote('Este pacote não pôde ser usado. Adicione o pacote da pauta de novo.');
     } else {
       statusPacote('Não foi possível abrir: ' + (erro.message || erro));
     }
@@ -789,8 +779,7 @@ async function importarPacotePorLink() {
   botao.disabled = true;
   registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'inicio' });
   try {
-    $('progresso-pacote').hidden = false;
-    $('progresso-pacote').value = 0;
+    mostrarProgressoPacote(0);
     statusPacote('Baixando pacote…');
     const resposta = await fetch(url.href, { credentials: 'omit' });
     if (!resposta.ok) throw new Error('resposta ' + resposta.status);
@@ -813,7 +802,7 @@ async function importarPacotePorLink() {
           if (agoraProgresso - ultimoProgressoLink >= 150 ||
               recebidos >= total) {
             ultimoProgressoLink = agoraProgresso;
-            $('progresso-pacote').value = recebidos / total;
+            mostrarProgressoPacote(recebidos / total);
             statusPacote(`Baixando pacote · ${Math.round(recebidos / total * 100)}%`);
           }
         }
@@ -828,7 +817,7 @@ async function importarPacotePorLink() {
     if (cabeca[0] !== 0x50 || cabeca[1] !== 0x4b) {
       registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'conteudo-nao-zip',
         faixaTamanho: faixaTamanho(blob.size) });
-      $('progresso-pacote').hidden = true;
+      esconderProgressoPacote();
       statusPacote('O link não entregou um ZIP. Use o link direto do arquivo.');
       return;
     }
@@ -843,7 +832,7 @@ async function importarPacotePorLink() {
   } catch (erro) {
     registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'falha',
       excecao: erro && erro.name ? erro.name : 'Error' });
-    $('progresso-pacote').hidden = true;
+    esconderProgressoPacote();
     statusPacote('Não foi possível baixar. Confira o link ou abra no Safari.');
   } finally {
     importandoPorLink = false;
@@ -895,9 +884,8 @@ $('btn-limpar-diagnostico-entrada').addEventListener('click', () => {
       $('portal-pauta').textContent = pacoteAtual.manifesto.producao.portal;
       $('manchete-pauta').textContent = pacoteAtual.manifesto.producao.manchete;
       $('resumo-pauta').textContent =
-        `${pacoteAtual.manifesto.duracao_segundos.toFixed(2).replace('.', ',')} s, ${pacoteAtual.linha.duracao_quadros.toLocaleString('pt-BR')} quadros`;
-      $('quadro-controle').max = pacoteAtual.linha.duracao_quadros - 1;
-      atualizarCartazes();
+        formatarTempo(pacoteAtual.manifesto.duracao_segundos * 1000);
+        atualizarCartazes();
       mostrarEtapa(2);
     } catch (_) { /* pacote guardado ilegível: o cartão nomeia a rota */ }
   }
@@ -907,13 +895,15 @@ if (window.matchMedia('(display-mode: standalone)').matches || navigator.standal
   const rota = $('rota-safari');
   if (rota) rota.hidden = false;
 }
-$('caixa-previa')?.addEventListener('toggle', (evento) => {
-  if (evento.target.open && pacoteAtual && renderizadorAtual &&
+$('btn-previa')?.addEventListener('click', () => {
+  const painel = $('painel-previa');
+  painel.hidden = !painel.hidden;
+  $('btn-previa').setAttribute('aria-expanded', String(!painel.hidden));
+  if (!painel.hidden && pacoteAtual && renderizadorAtual &&
       !previaDesenhada) {
     enfileirarDesenho(0, 'Abertura');
   }
 });
-$('quadro-controle').addEventListener('change', (evento) => enfileirarDesenho(evento.target.value));
 
 
 // Histórico de textos: título, matéria e legenda guardados
@@ -1039,7 +1029,7 @@ function desenharHistorico() {
   const pendentes = registrosHistorico.filter((r) => !r.exportadoEm).length;
   const bytes = new Blob([JSON.stringify(registrosHistorico)]).size;
   $('resumo-historico').textContent = registrosHistorico.length
-    ? `${registrosHistorico.length} ${registrosHistorico.length === 1 ? 'pauta' : 'pautas'}, ${Math.max(1, Math.round(bytes / 1024))} KB` +
+    ? `${registrosHistorico.length} ${registrosHistorico.length === 1 ? 'pauta' : 'pautas'}` +
       (pendentes ? `, ${pendentes} sem exportar` : '')
     : 'Nenhuma pauta guardada.';
   lista.innerHTML = '';
@@ -1082,18 +1072,7 @@ function abrirRegistroHistorico(id) {
       ? (render.estado === 'concluida' ? 'concluída' : 'com defeito')
       : (registro.ultimaTentativa ? `${registro.ultimaTentativa.estado}, ${formatarDataHora(registro.ultimaTentativa.em)}` : '—')],
     ['Duração', pauta.duracaoSegundos != null
-      ? `${Number(pauta.duracaoSegundos).toFixed(2).replace('.', ',')} s, ${Number(pauta.duracaoQuadros || 0).toLocaleString('pt-BR')} quadros` : '—'],
-    ['Vídeo', render && render.arquivoVideo
-      ? `${render.arquivoVideo}${render.bytesVideo ? `, ${(render.bytesVideo / 1048576).toFixed(1).replace('.', ',')} MB` : ''}` : '—'],
-    ['Taxa de vídeo', render && render.video && render.video.taxaMbps != null
-      ? `${Number(render.video.taxaMbps).toFixed(2).replace('.', ',')} Mbps, ${render.video.largura} × ${render.video.altura}` : '—'],
-    ['Áudio', render && render.audio && render.audio.taxaKbps != null
-      ? `AAC dual-mono, ${render.audio.amostragemHz} Hz, ${Number(render.audio.taxaKbps).toFixed(1).replace('.', ',')} kbps` : '—'],
-    ['Tempo', render && render.tempoMs != null
-      ? `${formatarTempo(render.tempoMs)}${render.quadrosPorSegundo ? `, ${String(render.quadrosPorSegundo).replace('.', ',')} quadros/s` : ''}` : '—'],
-    ...(registro.cartazes
-      ? [['Cartazes', 'Feed 1080 × 1350, Stories 1080 × 1920']] : []),
-    ['Pacote', pauta.arquivoPacote || pauta.pacoteId || '—'],
+      ? formatarTempo(Number(pauta.duracaoSegundos) * 1000) : '—'],
     ['Exportado', registro.exportadoEm
       ? formatarDataHora(registro.exportadoEm) : 'não'],
   ];
@@ -1231,7 +1210,7 @@ async function renderizar(opcoes = {}) {
   try {
     if (navigator.wakeLock) travaTelaRender = await navigator.wakeLock.request('screen').catch(() => null);
     const etapas = { preparando: 'Preparando…',
-      calibrando: 'Calibrando taxa de bits…',
+      calibrando: 'Preparando…',
       renderizando: 'Renderizando vídeo…', finalizando: 'Finalizando…',
       conferindo: 'Conferindo…', concluido: 'Concluído' };
     let ultimoStatus = 0;
@@ -1282,19 +1261,11 @@ async function renderizar(opcoes = {}) {
               calibrando || progresso.etapa === 'preparando' ? 'nao' : 'sim';
           }
           $('quadro-render').textContent = calibrando
-            ? (progresso.calibracaoTotal
-              ? `Amostra de ${progresso.calibracaoFeitos.toLocaleString('pt-BR')} de ${progresso.calibracaoTotal.toLocaleString('pt-BR')} quadros da amostra`
-              : 'Pré-renderização de calibragem')
-            : `Quadro ${progresso.quadro.toLocaleString('pt-BR')} de ${progresso.totalQuadros.toLocaleString('pt-BR')}`;
-          $('medida-etapa').textContent =
-            etapas[progresso.etapa] || progresso.etapa;
+            ? 'Preparando…' : 'Renderizando…';
           $('medida-decorrido').textContent = formatarTempo(progresso.decorridoMs);
           $('medida-restante').textContent = calibrando ? 'estimando…'
             : progresso.restanteMs != null
             ? `cerca de ${formatarTempo(progresso.restanteMs)}` : 'estimando…';
-          $('medida-velocidade').textContent = calibrando ? '—'
-            : progresso.decorridoMs > 0
-            ? `${(progresso.quadro / (progresso.decorridoMs / 1000)).toFixed(1).replace('.', ',')} quadros/s` : '—';
           $('medida-tamanho').textContent = calibrando ? '—'
             : `${(progresso.bytesEscritos / 1048576).toFixed(1).replace('.', ',')} MB`;
           statusRender(etapas[progresso.etapa] || progresso.etapa);
@@ -1307,22 +1278,14 @@ async function renderizar(opcoes = {}) {
     $('video-pronto').src = urlVideoPronto;
     const esp = relatorio.especificacoes;
     $('resumo-pronto').textContent =
-      `${relatorio.pacote.manchete}, ${esp.duracaoSegundos.toFixed(2).replace('.', ',')} s, ` +
-      `${(arquivo.size / 1048576).toFixed(1).replace('.', ',')} MB, ` +
-      `${formatarTempo(relatorio.renderizacao.tempoMs)}`;
-    $('conferencias-pronto').innerHTML = relatorio.conferencias.map((x) =>
-      `<li><b class="${x.ok ? 'ok' : 'bad'}">${x.ok ? '✓ Aprovado:' : '✗ Reprovado:'} ${escaparHtml(x.titulo)}</b><span>${escaparHtml(x.detalhe)}</span></li>`).join('');
+      `${relatorio.pacote.manchete}, ${formatarTempo(esp.duracaoSegundos * 1000)}, ` +
+      `${(arquivo.size / 1048576).toFixed(1).replace('.', ',')} MB`;
+    // Conferências detalhadas vivem no relatório, fora da tela.
     const defeitos = relatorio.defeitos || resultadoRender.defeitos || [];
-    const caixaPronto = $('conferencias-pronto-caixa');
-    if (caixaPronto) {
-      caixaPronto.hidden = defeitos.length === 0;
-      caixaPronto.open = defeitos.length > 0;
-    }
     if (defeitos.length) {
       $('aviso-pronto').textContent =
-        'Defeito na conferência: ' +
-        defeitos.map((d) => `${d.item} — medido ${JSON.stringify(d.medido)}, vigente ${JSON.stringify(d.vigente)}. Rota: ${d.rota}.`).join(' ') +
-        ' Vídeo preservado.';
+        'Algo não conferiu no vídeo. Ele está preservado; ' +
+        'os detalhes estão no relatório.';
       $('aviso-pronto').hidden = false;
     } else {
       $('aviso-pronto').textContent = '';
@@ -1337,9 +1300,7 @@ async function renderizar(opcoes = {}) {
     selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'), 'video');
     mostrarEtapa(4);
     $('passo4').focus({ preventScroll: true });
-    statusRender(defeitos.length
-      ? 'Concluído com defeito nomeado.'
-      : 'Concluído e conferido.');
+    statusRender(defeitos.length ? 'Concluído, com aviso.' : 'Concluído.');
     $('cartao-pronto').scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
     return resultadoRender;
   } catch (erro) {
@@ -1354,8 +1315,8 @@ async function renderizar(opcoes = {}) {
       statusRender('Cancelada. Progresso guardado apagado.');
     } else if (erro instanceof ErroPacote) {
       registrarTentativaHistorico('interrompida-na-conferencia').catch(() => {});
-      statusRender('Parou na conferência: ' +
-        erro.defeitos.map((d) => `${d.item} — medido ${JSON.stringify(d.medido)}, vigente ${JSON.stringify(d.vigente)}. Rota: ${d.rota}.`).join(' '));
+      statusRender('Parou na conferência. Adicione o pacote de novo; ' +
+        'se continuar, o detalhe está no diagnóstico.');
     } else {
       registrarTentativaHistorico('falha').catch(() => {});
       statusRender('Não foi possível renderizar: ' + (erro.message || erro) + ' Tente de novo.');
