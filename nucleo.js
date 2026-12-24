@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.10.1';
+export const VERSAO_APLICATIVO = '0.11.0';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 export const QUADROS_POR_SEGUNDO = 30;
@@ -166,12 +166,16 @@ export function formatoComMaterialMaior(manifesto) {
 }
 
 // Metadados descritivos da pauta, verdadeiros e específicos de cada
-// vídeo: o pacote declara autor, título e descrição no manifesto e o
-// aplicativo grava os declarados. Pacote sem a declaração usa a
-// manchete que já carrega, a descrição nascida da abertura da matéria
-// e o autor do portal da peça, com a origem de cada campo nomeada
-// para o relatório. Nenhum dado de aparelho, câmera ou localização
-// entra: o que se grava é autoria e contexto da produção.
+// vídeo: o pacote declara no manifesto o máximo que a produção sabe
+// da peça — autor, título, descrições, hashtags, editoria, categoria,
+// coleção, URL, identificador, local do fato nomeado, perfis e
+// créditos, formato, capas, legenda com tempos e capítulos — e o
+// aplicativo grava os declarados dentro do MP4. Pacote sem a
+// declaração usa a manchete que já carrega, a descrição nascida da
+// abertura da matéria e o autor do portal da peça, com a origem de
+// cada campo e cada ausência nomeadas para o relatório. Nenhum dado
+// de aparelho, câmera, GPS ou data inventada entra: campo sem fonte
+// verdadeira fica ausente.
 export function metadadosDescritivosPacote(pacoteOuManifesto, textos = null) {
   const manifesto = pacoteOuManifesto && pacoteOuManifesto.manifesto
     ? pacoteOuManifesto.manifesto : pacoteOuManifesto || {};
@@ -207,11 +211,50 @@ export function metadadosDescritivosPacote(pacoteOuManifesto, textos = null) {
       descricao = corte.slice(0, fimFrase > 120 ? fimFrase + 1 : 300).trim();
     }
   }
-  return {
+  const palavrasChave = Array.isArray(declarado.palavras_chave)
+    ? declarado.palavras_chave.filter((p) => texto(p)).map((p) => p.trim())
+    : [];
+  const legendaDeclarada = declarado.legenda_embbutida &&
+    typeof declarado.legenda_embbutida === 'object' &&
+    Array.isArray(declarado.legenda_embbutida.frases)
+    ? { idioma: texto(declarado.legenda_embbutida.idioma) || 'pt-BR',
+        frases: declarado.legenda_embbutida.frases
+          .filter((f) => f && numero(f.inicio) && numero(f.fim) &&
+            f.fim > f.inicio && texto(f.texto))
+          .map((f) => ({ inicio: f.inicio, fim: f.fim,
+            texto: f.texto.trim() })) }
+    : null;
+  const capitulos = Array.isArray(declarado.capitulos)
+    ? declarado.capitulos
+        .filter((c) => c && numero(c.inicio) && numero(c.fim) &&
+          c.fim > c.inicio && texto(c.nome))
+        .map((c) => ({ inicio: c.inicio, fim: c.fim,
+          nome: c.nome.trim() }))
+    : [];
+  const capasDeclaradas = Array.isArray(declarado.capas)
+    ? declarado.capas.filter((c) => caminhoSeguro(c)) : [];
+  const resultado = {
     autor, titulo, descricao: descricao || titulo,
+    tituloOrdenacao: texto(declarado.titulo_ordenacao) || titulo,
+    autorColecao: texto(declarado.autor_colecao) || autor,
+    autorOrdenacao: texto(declarado.autor_ordenacao) || autor,
+    colecao: texto(declarado.colecao) || autor,
+    editoria: texto(declarado.editoria),
+    categoria: texto(declarado.categoria) || 'jornalismo',
+    palavrasChave,
+    descricaoLonga: texto(declarado.descricao_longa),
     idioma: texto(declarado.idioma) || 'pt-BR',
-    genero: texto(declarado.genero) || 'Jornalismo',
+    genero: texto(declarado.genero) || 'jornalismo',
     copyright: texto(declarado.copyright) || autor,
+    url: texto(declarado.url),
+    identificador: texto(declarado.identificador),
+    localDoFato: texto(declarado.local_do_fato),
+    perfisECreditos: texto(declarado.perfis_e_creditos),
+    formato: texto(declarado.formato),
+    capasDeclaradas,
+    legendaEmbutida: legendaDeclarada && legendaDeclarada.frases.length
+      ? legendaDeclarada : null,
+    capitulos,
     origem: {
       autor: autorDeclarado ? 'declarado-no-pacote' : 'portal-da-peca',
       titulo: tituloDeclarado ? 'declarado-no-pacote' : 'manchete-do-pacote',
@@ -219,6 +262,22 @@ export function metadadosDescritivosPacote(pacoteOuManifesto, textos = null) {
         : 'abertura-da-materia-do-pacote',
     },
   };
+  // Ausências nomeadas: campo sem fonte verdadeira no pacote não é
+  // inventado na gravação e o relatório declara cada um.
+  resultado.ausentes = [
+    ['editoria', resultado.editoria],
+    ['palavras-chave', palavrasChave.length ? palavrasChave : null],
+    ['descrição longa', resultado.descricaoLonga],
+    ['URL do portal', resultado.url],
+    ['identificador', resultado.identificador],
+    ['local do fato', resultado.localDoFato],
+    ['perfis e créditos', resultado.perfisECreditos],
+    ['formato da peça', resultado.formato],
+    ['capas', capasDeclaradas.length ? capasDeclaradas : null],
+    ['legenda embutida', resultado.legendaEmbutida],
+    ['capítulos', capitulos.length ? capitulos : null],
+  ].filter(([, valor]) => !valor).map(([nome]) => nome);
+  return resultado;
 }
 
 // Origem do material de cada renderização, declarada no relatório:
@@ -667,12 +726,73 @@ export function validarManifesto(manifesto) {
       defeitos.push(defeito('metadados do manifesto',
         typeof metadadosDeclarados, 'objeto com autor, título e descrição'));
     } else {
-      for (const campo of ['autor', 'titulo', 'descricao']) {
+      for (const campo of ['autor', 'titulo', 'descricao',
+        'titulo_ordenacao', 'autor_colecao', 'autor_ordenacao',
+        'colecao', 'editoria', 'categoria', 'descricao_longa',
+        'idioma', 'genero', 'copyright', 'url', 'identificador',
+        'local_do_fato', 'perfis_e_creditos', 'formato']) {
         const valor = metadadosDeclarados[campo];
         if (valor != null && !(typeof valor === 'string' && valor.trim())) {
           defeitos.push(defeito(`metadados.${campo}`, valor,
             'texto preenchido'));
         }
+      }
+      const palavras = metadadosDeclarados.palavras_chave;
+      if (palavras != null &&
+          (!Array.isArray(palavras) || palavras.length !== 5 ||
+            palavras.some((p) => typeof p !== 'string' ||
+              !/^#[a-z0-9]+$/.test(p)) ||
+            new Set(palavras).size !== palavras.length)) {
+        defeitos.push(defeito('metadados.palavras_chave', palavras,
+          'cinco hashtags minúsculas sem acento, sem repetição'));
+      }
+      const duracaoSegundos = numero(manifesto.duracao_segundos)
+        ? manifesto.duracao_segundos
+        : (inteiro(manifesto.duracao_quadros)
+          ? manifesto.duracao_quadros / QUADROS_POR_SEGUNDO : null);
+      const legenda = metadadosDeclarados.legenda_embbutida;
+      if (legenda != null) {
+        const frases = legenda && Array.isArray(legenda.frases)
+          ? legenda.frases : null;
+        let anterior = 0;
+        const valida = frases && frases.length && frases.every((f) => {
+          const ok = f && numero(f.inicio) && numero(f.fim) &&
+            f.inicio >= anterior && f.fim > f.inicio &&
+            (duracaoSegundos == null || f.fim <= duracaoSegundos + 0.001) &&
+            typeof f.texto === 'string' && f.texto.trim();
+          if (ok) anterior = f.fim;
+          return ok;
+        });
+        if (!valida) {
+          defeitos.push(defeito('metadados.legenda_embbutida', legenda,
+            'frases com início, fim e texto, ordenadas dentro da duração'));
+        }
+      }
+      const capitulos = metadadosDeclarados.capitulos;
+      if (capitulos != null) {
+        let cursor = 0;
+        const validos = Array.isArray(capitulos) && capitulos.length &&
+          capitulos.every((c) => {
+            const ok = c && numero(c.inicio) && numero(c.fim) &&
+              Math.abs(c.inicio - cursor) <= 0.001 && c.fim > c.inicio &&
+              (duracaoSegundos == null ||
+                c.fim <= duracaoSegundos + 0.001) &&
+              typeof c.nome === 'string' && c.nome.trim();
+            if (ok) cursor = c.fim;
+            return ok;
+          });
+        if (!validos) {
+          defeitos.push(defeito('metadados.capitulos', capitulos,
+            'momentos contíguos desde zero, dentro da duração'));
+        }
+      }
+      const capas = metadadosDeclarados.capas;
+      if (capas != null &&
+          (!Array.isArray(capas) ||
+            capas.some((c) => !Object.values(CARTAZES_PACOTE).includes(c)) ||
+            new Set(capas).size !== capas.length)) {
+        defeitos.push(defeito('metadados.capas', capas,
+          'caminhos dos cartazes declarados, sem repetição'));
       }
     }
   }
@@ -3225,19 +3345,20 @@ function isoDoInstanteMac(segundosMac) {
   return segundosMac > 2082844800
     ? new Date((segundosMac - 2082844800) * 1000).toISOString() : null;
 }
-function caixaMvhd(duracaoMs, criadoEm) {
+function caixaMvhd(duracaoMs, criadoEm, proximaTrilha = 3) {
   const agora = instanteMac(criadoEm);
   return caixaMp4('mvhd', bytesCaixa(100, (v) => {
     v.setUint32(4, agora); v.setUint32(8, agora);
     v.setUint32(12, 1000); v.setUint32(16, duracaoMs);
     v.setUint32(20, 0x00010000); v.setUint16(24, 0x0100);
     MATRIZ_IDENTIDADE.forEach((m, i) => v.setUint32(36 + i * 4, m));
-    v.setUint32(96, 3);
+    v.setUint32(96, proximaTrilha);
   }));
 }
-function caixaTkhd(id, duracaoMs, largura, altura, volume, criadoEm) {
+function caixaTkhd(id, duracaoMs, largura, altura, volume, criadoEm,
+    flags = 7) {
   return caixaMp4('tkhd', bytesCaixa(84, (v) => {
-    v.setUint32(0, 7);
+    v.setUint32(0, flags);
     const agora = instanteMac(criadoEm);
     v.setUint32(4, agora); v.setUint32(8, agora);
     v.setUint32(12, id); v.setUint32(20, duracaoMs);
@@ -3371,11 +3492,60 @@ function entradaMp4a(taxas = null) {
   }), descritorEsds(taxas), caixaBtrt(taxas));
 }
 
-// Metadados descritivos gravados na caixa própria do MP4, nas duas
-// qualidades e também ao renderizar pacote antigo: autor do portal
-// como marca interna de autoria, título da pauta, descrição factual,
-// data única da renderização, codificador real com a versão, gênero
-// jornalismo, copyright do portal e comentário com o preset usado.
+// Capas do arquivo: os cartazes declarados no pacote, reduzidos
+// para capa JPEG com o maior lado em 960 px, na ordem declarada —
+// Cartaz Feed primeiro, Cartaz Stories depois. A redução acontece
+// no aparelho, a partir dos bytes exatos do pacote; sem desenho
+// disponível, a capa entra como o PNG declarado, sem inventar
+// imagem. Devolve as capas preparadas com dimensões e bytes reais.
+export async function prepararCapasArquivo(pacote, descritivos) {
+  const declaradas = (descritivos && descritivos.capasDeclaradas) || [];
+  const porCaminho = new Map(Object.entries(CARTAZES_PACOTE)
+    .map(([campo, caminho]) => [caminho, campo]));
+  const capas = [];
+  for (const caminho of declaradas) {
+    const campo = porCaminho.get(caminho);
+    const cartaz = campo && pacote && pacote.cartazes
+      ? pacote.cartazes[campo] : null;
+    if (!cartaz || !cartaz.arquivo) continue;
+    let preparada = null;
+    try {
+      if (typeof createImageBitmap !== 'undefined' &&
+          typeof OffscreenCanvas !== 'undefined') {
+        const bitmap = await createImageBitmap(cartaz.arquivo);
+        const escala = Math.min(1, 960 / Math.max(bitmap.width, bitmap.height));
+        const largura = Math.max(1, Math.round(bitmap.width * escala));
+        const altura = Math.max(1, Math.round(bitmap.height * escala));
+        const canvas = new OffscreenCanvas(largura, altura);
+        canvas.getContext('2d').drawImage(bitmap, 0, 0, largura, altura);
+        if (bitmap.close) bitmap.close();
+        const blob = await canvas.convertToBlob(
+          { type: 'image/jpeg', quality: 0.85 });
+        preparada = { caminho, campo, tipo: 'image/jpeg',
+          largura, altura,
+          bytes: new Uint8Array(await blob.arrayBuffer()) };
+      }
+    } catch (_) { preparada = null; }
+    if (!preparada) {
+      preparada = { caminho, campo, tipo: 'image/png',
+        largura: cartaz.largura, altura: cartaz.altura,
+        bytes: new Uint8Array(await cartaz.arquivo.arrayBuffer()) };
+    }
+    capas.push(preparada);
+  }
+  return capas;
+}
+
+// Metadados descritivos gravados dentro do MP4, nas duas qualidades
+// e também ao renderizar pacote antigo: o máximo verdadeiro que o
+// pacote declara — autor do portal como marca interna de autoria,
+// título e ordenação, coleção, editoria, categoria, gênero, as cinco
+// hashtags, descrições curta e longa, copyright, URL, identificador,
+// local do fato nomeado, perfis e créditos, formato, capas, legenda
+// com tempos e capítulos — mais o medido na renderização: data única,
+// codificador real com a versão, comentário com o preset, tipo filme
+// curto e sinal de alta definição. Campo sem fonte fica ausente e
+// nomeado em `ausentes`, para o relatório declarar.
 export function montarMetadadosArquivo(descritivos, preset = null,
     criadoEm = new Date()) {
   const escolhido = presetSaida(preset);
@@ -3384,13 +3554,39 @@ export function montarMetadadosArquivo(descritivos, preset = null,
     : new Date(criadoEm);
   // Segundos inteiros: a mesma data nos cabeçalhos e no descritivo.
   if (!Number.isNaN(criado.getTime())) criado.setMilliseconds(0);
+  const autor = base.autor || 'Municípios Bahia';
+  const capas = Array.isArray(base.capas) ? base.capas
+    .filter((c) => c && c.bytes && c.bytes.length) : [];
+  const ausentes = [...(base.ausentes || [])];
+  if ((base.capasDeclaradas || []).length && !capas.length &&
+      !ausentes.includes('capas')) ausentes.push('capas');
   return {
-    autor: base.autor || 'Municípios Bahia',
+    autor,
     titulo: base.titulo || '',
+    tituloOrdenacao: base.tituloOrdenacao || base.titulo || '',
+    autorColecao: base.autorColecao || autor,
+    autorOrdenacao: base.autorOrdenacao || autor,
+    colecao: base.colecao || autor,
+    editoria: base.editoria || null,
+    categoria: base.categoria || 'jornalismo',
+    palavrasChave: Array.isArray(base.palavrasChave)
+      ? [...base.palavrasChave] : [],
     descricao: base.descricao || base.titulo || '',
+    descricaoLonga: base.descricaoLonga || null,
     idioma: base.idioma || 'pt-BR',
-    genero: base.genero || 'Jornalismo',
-    copyright: base.copyright || base.autor || 'Municípios Bahia',
+    genero: base.genero || 'jornalismo',
+    copyright: base.copyright || autor,
+    url: base.url || null,
+    identificador: base.identificador || null,
+    localDoFato: base.localDoFato || null,
+    perfisECreditos: base.perfisECreditos || null,
+    formato: base.formato || null,
+    capas,
+    legendaEmbutida: base.legendaEmbutida || null,
+    capitulos: Array.isArray(base.capitulos) ? base.capitulos : [],
+    tipoMidia: 'filme curto',
+    altaDefinicao: true,
+    ausentes,
     criadoEm: Number.isNaN(criado.getTime())
       ? new Date().toISOString() : criado.toISOString(),
     codificador: `Renderizador Editorial ${VERSAO_APLICATIVO}`,
@@ -3399,26 +3595,223 @@ export function montarMetadadosArquivo(descritivos, preset = null,
     ...(base.origem ? { origem: base.origem } : {}),
   };
 }
+// O mesmo fato verdadeiro nas três famílias que os leitores
+// consultam, sem divergência: itens estilo iTunes em meta/ilst,
+// chaves QuickTime em meta com tabela keys e caixas 3GPP direto no
+// udta, mais a caixa de capítulos chpl. Campo sem fonte verdadeira
+// não nasce em família nenhuma: câmera, GPS, aparelho, data de
+// gravação ou compra, classificação e temporada/episódio numerados
+// ficam fora mesmo no máximo.
 function caixaMetadadosDescritivos(metadados) {
   if (!metadados) return new Uint8Array(0);
+  const codificar = (valor) => new TextEncoder().encode(String(valor));
+  const dadosTexto = (valor) => caixaMp4('data', u32s(1, 0),
+    codificar(valor));
   const item = (tipo, valor) => valor
-    ? caixaMp4(tipo, caixaMp4('data', u32s(1, 0),
-        new TextEncoder().encode(String(valor))))
+    ? caixaMp4(tipo, dadosTexto(valor)) : new Uint8Array(0);
+  const itemInteiro = (tipo, valor, bytes = 1) => caixaMp4(tipo,
+    caixaMp4('data', u32s(21, 0),
+      bytesCaixa(bytes, (v) => {
+        if (bytes === 1) v.setUint8(0, valor);
+        else v.setUint32(0, valor);
+      })));
+  // Item livre nomeado do sistema: ---- com mean, name e data.
+  const itemLivre = (nome, valor) => valor
+    ? caixaMp4('----',
+        caixaMp4('mean', u32s(0), codificar('com.municipiosbahia')),
+        caixaMp4('name', u32s(0), codificar(nome)),
+        dadosTexto(valor))
+    : new Uint8Array(0);
+  const hashtags = (metadados.palavrasChave || []).join(' ');
+  const capas = (metadados.capas || []).filter((c) => c && c.bytes);
+  const covr = capas.length
+    ? caixaMp4('covr', ...capas.map((capa) => caixaMp4('data',
+        u32s(capa.tipo === 'image/png' ? 14 : 13, 0), capa.bytes)))
     : new Uint8Array(0);
   const ilst = caixaMp4('ilst',
     item('©nam', metadados.titulo),
+    item('sonm', metadados.tituloOrdenacao),
     item('©ART', metadados.autor),
+    item('aART', metadados.autorColecao),
+    item('soar', metadados.autorOrdenacao),
+    item('soaa', metadados.autorOrdenacao),
+    item('©alb', metadados.colecao),
+    item('tvnn', metadados.autor),
+    item('tvsh', metadados.colecao),
+    item('©grp', metadados.editoria),
+    item('catg', metadados.categoria),
+    item('©gen', metadados.genero),
+    item('keyw', hashtags),
     item('desc', metadados.descricao),
+    item('ldes', metadados.descricaoLonga),
     item('©day', metadados.criadoEm),
     item('©too', metadados.codificador),
-    item('©gen', metadados.genero),
     item('cprt', metadados.copyright),
-    item('©cmt', metadados.comentario));
+    item('©cmt', metadados.comentario),
+    item('tven', metadados.identificador),
+    itemInteiro('stik', 9),
+    itemInteiro('hdvd', 1),
+    covr,
+    itemLivre('url', metadados.url),
+    itemLivre('identificador', metadados.identificador),
+    itemLivre('local-do-fato', metadados.localDoFato),
+    itemLivre('perfis-e-creditos', metadados.perfisECreditos),
+    itemLivre('formato', metadados.formato));
   const hdlr = caixaMp4('hdlr', bytesCaixa(24, (v, b) => {
-    b.set(new TextEncoder().encode('mdir'), 8);
-    b.set(new TextEncoder().encode('appl'), 16);
+    b.set(codificar('mdir'), 8);
+    b.set(codificar('appl'), 16);
   }));
-  return caixaMp4('udta', caixaMp4('meta', u32s(0), hdlr, ilst));
+  // Chaves QuickTime: tabela keys com os nomes e itens numerados a
+  // partir de 1 na mesma ordem, valor idêntico ao da família iTunes.
+  const chavesQt = [
+    ['com.apple.quicktime.title', metadados.titulo],
+    ['com.apple.quicktime.author', metadados.autor],
+    ['com.apple.quicktime.artist', metadados.autor],
+    ['com.apple.quicktime.album', metadados.colecao],
+    ['com.apple.quicktime.genre', metadados.genero],
+    ['com.apple.quicktime.description', metadados.descricao],
+    ['com.apple.quicktime.comment', metadados.comentario],
+    ['com.apple.quicktime.copyright', metadados.copyright],
+    ['com.apple.quicktime.keywords', hashtags],
+    ['com.apple.quicktime.creationdate', metadados.criadoEm],
+    ['com.apple.quicktime.software', metadados.codificador],
+    ['com.apple.quicktime.location.name', metadados.localDoFato],
+  ].filter(([, valor]) => valor);
+  const keys = caixaMp4('keys', u32s(0, chavesQt.length),
+    ...chavesQt.map(([nome]) => {
+      const nomeBytes = codificar(nome);
+      return bytesCaixa(8 + nomeBytes.length, (v, b) => {
+        v.setUint32(0, 8 + nomeBytes.length);
+        b.set(codificar('mdta'), 4);
+        b.set(nomeBytes, 8);
+      });
+    }));
+  const itensQt = chavesQt.map(([, valor], i) => caixaMp4(
+    String.fromCharCode(0, 0, 0, i + 1),
+    caixaMp4('data', u32s(1, 0), codificar(valor))));
+  const meta = caixaMp4('meta', u32s(0), hdlr, keys, ...itensQt, ilst);
+  // Caixas 3GPP com idioma português declarado: versão/flags, idioma
+  // empacotado 'por' e o texto; kywd uma caixa por hashtag.
+  const caixa3gpp = (tipo, valor) => valor
+    ? caixaMp4(tipo, bytesCaixa(6, (v) => v.setUint16(4, 0x41f2)),
+        codificar(valor))
+    : new Uint8Array(0);
+  const caixas3gpp = [
+    caixa3gpp('titl', metadados.titulo),
+    caixa3gpp('dscp', metadados.descricao),
+    caixa3gpp('auth', metadados.autor),
+    caixa3gpp('perf', metadados.autor),
+    caixa3gpp('gnre', metadados.genero),
+    caixa3gpp('cprt', metadados.copyright),
+    ...(metadados.palavrasChave || []).map((tag) => caixa3gpp('kywd', tag)),
+    caixa3gpp('albm', metadados.colecao),
+    caixa3gpp('coll', metadados.colecao),
+  ];
+  // Capítulos também na caixa chpl: versão/flags, reservado, idioma
+  // e cada momento com início em unidades de 100 ns e título.
+  const capitulos = metadados.capitulos || [];
+  const chpl = capitulos.length
+    ? caixaMp4('chpl',
+        bytesCaixa(8, (v) => {
+          v.setUint8(0, 1); v.setUint16(5, 0x41f2);
+          v.setUint8(7, capitulos.length);
+        }),
+        ...capitulos.map((capitulo) => {
+          const nome = codificar(capitulo.nome);
+          return bytesCaixa(9 + nome.length, (v, b) => {
+            v.setBigUint64(0,
+              BigInt(Math.round(capitulo.inicio * 10000000)));
+            v.setUint8(8, Math.min(255, nome.length));
+            b.set(nome.subarray(0, 255), 9);
+          });
+        }))
+    : new Uint8Array(0);
+  return caixaMp4('udta', meta, ...caixas3gpp, chpl);
+}
+
+// Amostras de texto cronometrado da legenda e dos capítulos: cada
+// amostra é o comprimento em dois bytes seguido do texto em UTF-8,
+// com amostras vazias cobrindo os intervalos sem fala, para a faixa
+// acompanhar a peça inteira nos tempos declarados no pacote. Sem
+// tempos declarados nenhuma amostra nasce: sincronia não se inventa.
+export function amostrasTextoMetadados(metadados, duracaoSegundos) {
+  const duracaoMs = Math.round(duracaoSegundos * 1000);
+  const montar = (trechos) => {
+    const amostras = [];
+    let cursor = 0;
+    for (const trecho of trechos) {
+      const inicio = Math.max(cursor, Math.round(trecho.inicio * 1000));
+      const fim = Math.min(duracaoMs, Math.round(trecho.fim * 1000));
+      if (fim <= inicio) continue;
+      if (inicio > cursor) {
+        amostras.push({ inicioMs: cursor, duracaoMs: inicio - cursor,
+          texto: '' });
+      }
+      amostras.push({ inicioMs: inicio, duracaoMs: fim - inicio,
+        texto: trecho.texto });
+      cursor = fim;
+    }
+    if (cursor < duracaoMs) {
+      amostras.push({ inicioMs: cursor, duracaoMs: duracaoMs - cursor,
+        texto: '' });
+    }
+    return amostras.map((amostra) => {
+      const texto = new TextEncoder().encode(amostra.texto);
+      const bytes = new Uint8Array(2 + texto.length);
+      new DataView(bytes.buffer).setUint16(0, texto.length);
+      bytes.set(texto, 2);
+      return { ...amostra, bytes, tamanho: bytes.length };
+    });
+  };
+  const frases = metadados && metadados.legendaEmbutida
+    ? metadados.legendaEmbutida.frases || [] : [];
+  const capitulos = (metadados && metadados.capitulos) || [];
+  return {
+    legenda: frases.length ? montar(frases) : [],
+    capitulos: capitulos.length
+      ? montar(capitulos.map((c) => ({ ...c, texto: c.nome }))) : [],
+  };
+}
+function entradaTx3g() {
+  // Descrição tx3g: exibição rolante desligada, justificação
+  // central, fundo transparente, texto branco em fonte do sistema,
+  // caixa de texto na largura do quadro declarada pelo reprodutor.
+  return caixaMp4('tx3g', bytesCaixa(53, (v, b) => {
+    v.setUint16(6, 1);
+    v.setUint32(8, 0x00000000);
+    v.setInt8(12, 1);
+    v.setInt8(13, -1);
+    v.setUint32(14, 0);
+    v.setUint16(30, 1);
+    v.setUint8(32, 0);
+    v.setUint8(33, 24);
+    b.set([255, 255, 255, 255], 34);
+    v.setUint16(38, 1);
+    v.setUint16(40, 1);
+    v.setUint8(42, 10);
+    b.set(new TextEncoder().encode('Sans-Serif'), 43);
+  }));
+}
+function caixaNomeTrilha(nome) {
+  return caixaMp4('udta', caixaMp4('name',
+    new TextEncoder().encode(nome)));
+}
+function caixaTrakTexto(id, nome, amostras, duracaoMs, criadoEm,
+    flags = 7) {
+  return caixaMp4('trak',
+    caixaTkhd(id, duracaoMs, 0, 0, 0, criadoEm, flags),
+    caixaElst(duracaoMs, 0),
+    caixaMp4('mdia',
+      caixaMdhd(1000, duracaoMs, criadoEm),
+      caixaHdlr('text', nome),
+      caixaMp4('minf',
+        caixaMp4('nmhd', u32s(0)),
+        caixaDinf(),
+        caixaMp4('stbl',
+          caixaMp4('stsd', u32s(0, 1), entradaTx3g()),
+          tabelaStts(amostras.map((a) => a.duracaoMs)),
+          ...tabelaAmostras(amostras)))),
+    caixaNomeTrilha(nome));
 }
 
 // Monta o moov a partir das tabelas medidas: amostras de vídeo com
@@ -3428,7 +3821,7 @@ function caixaMetadadosDescritivos(metadados) {
 // pauta. O moov nasce antes dos dados de mídia no arquivo final.
 export function construirMoov({ duracaoQuadros, video, audio,
     preset = null, metadados = null, criadoEm = null,
-    preenchimentoBytes = 0 }) {
+    preenchimentoBytes = 0, deslocamentosTexto = null }) {
   const escolhido = presetSaida(preset);
   const criado = criadoEm || (metadados && metadados.criadoEm) ||
     new Date().toISOString();
@@ -3454,8 +3847,27 @@ export function construirMoov({ duracaoQuadros, video, audio,
     : new Uint8Array(0);
   const taxasVideo = taxasMedidasAmostras(video.amostras,
     duracaoQuadros / QUADROS_POR_SEGUNDO, QUADROS_POR_SEGUNDO);
+  // Faixas de texto dos metadados: legenda ligável e capítulos, com
+  // amostras nos tempos declarados. Os deslocamentos reais nascem
+  // quando o montador grava as amostras no fim do mdat; na reserva
+  // do moov valem deslocamentos de mesmo tamanho.
+  const texto = amostrasTextoMetadados(metadados,
+    duracaoQuadros / QUADROS_POR_SEGUNDO);
+  const atribuirDeslocamentos = (amostras, deslocamentos) =>
+    amostras.map((amostra, i) => ({ ...amostra,
+      deslocamento: (deslocamentos && deslocamentos[i]) || 0 }));
+  const amostrasLegenda = atribuirDeslocamentos(texto.legenda,
+    deslocamentosTexto && deslocamentosTexto.legenda);
+  const amostrasCapitulos = atribuirDeslocamentos(texto.capitulos,
+    deslocamentosTexto && deslocamentosTexto.capitulos);
+  const idLegenda = 3;
+  const idCapitulos = 4;
+  const referenciaCapitulos = amostrasCapitulos.length
+    ? caixaMp4('tref', caixaMp4('chap', u32s(idCapitulos)))
+    : new Uint8Array(0);
   const trakVideo = caixaMp4('trak',
     caixaTkhd(1, duracaoMs, escolhido.largura, escolhido.altura, 0, criado),
+    referenciaCapitulos,
     caixaElst(duracaoMs, ajuste),
     caixaMp4('mdia',
       caixaMdhd(escalaVideo, duracaoQuadros * deltaVideo, criado),
@@ -3467,7 +3879,8 @@ export function construirMoov({ duracaoQuadros, video, audio,
           caixaMp4('stsd', u32s(0, 1),
             entradaAvc1(video.avcC, escolhido, taxasVideo)),
           tabelaStts(video.amostras.map(() => deltaVideo)),
-          ctts, stss, ...tabelaAmostras(video.amostras)))));
+          ctts, stss, ...tabelaAmostras(video.amostras)))),
+    caixaNomeTrilha('Vídeo'));
   const duracaoAudioMedia = audio.amostras.reduce((s, a) => s + a.duracaoAmostras, 0);
   const taxasAudio = taxasMedidasAmostras(audio.amostras,
     duracaoAudioMedia / AMOSTRAGEM_AUDIO, AMOSTRAGEM_AUDIO);
@@ -3483,12 +3896,25 @@ export function construirMoov({ duracaoQuadros, video, audio,
         caixaMp4('stbl',
           caixaMp4('stsd', u32s(0, 1), entradaMp4a(taxasAudio)),
           tabelaStts(audio.amostras.map((a) => a.duracaoAmostras)),
-          ...tabelaAmostras(audio.amostras)))));
+          ...tabelaAmostras(audio.amostras)))),
+    caixaNomeTrilha('Áudio'));
+  const trakLegenda = amostrasLegenda.length
+    ? caixaTrakTexto(idLegenda, 'Legenda', amostrasLegenda, duracaoMs,
+        criado)
+    : new Uint8Array(0);
+  const trakCapitulos = amostrasCapitulos.length
+    ? caixaTrakTexto(idCapitulos, 'Capítulos', amostrasCapitulos,
+        duracaoMs, criado, 0)
+    : new Uint8Array(0);
   const preenchimento = preenchimentoBytes >= 8
     ? caixaMp4('free', new Uint8Array(preenchimentoBytes - 8))
     : new Uint8Array(0);
-  return caixaMp4('moov', caixaMvhd(duracaoMs, criado), trakVideo,
-    trakAudio, caixaMetadadosDescritivos(metadados), preenchimento);
+  return caixaMp4('moov',
+    caixaMvhd(duracaoMs, criado,
+      amostrasCapitulos.length ? idCapitulos + 1
+        : amostrasLegenda.length ? idLegenda + 1 : 3),
+    trakVideo, trakAudio, trakLegenda, trakCapitulos,
+    caixaMetadadosDescritivos(metadados), preenchimento);
 }
 
 // Espaço do moov reservado antes dos dados de mídia, para o índice
@@ -3509,7 +3935,9 @@ export function tamanhoReservaMoov({ duracaoQuadros, amostrasAudio = 0,
       (_, i) => ({ tamanho: 0, deslocamento: 0,
         duracaoAmostras: i % 2 ? 1023 : 1024 })) };
   return construirMoov({ duracaoQuadros: quadros, video, audio, preset,
-    metadados, criadoEm }).length + 16;
+    metadados, criadoEm }).length + 16 +
+    ((metadados && metadados.capas && metadados.capas.length)
+      ? 128 * 1024 : 0);
 }
 export function caixaFtyp() {
   return caixaMp4('ftyp', new TextEncoder().encode('isom'), u32s(512),
@@ -3534,30 +3962,126 @@ export function analisarMoovCompleto(bytes) {
       ? vista.getUint32(mvhd.dados + 16) /
         vista.getUint32(mvhd.dados + 12) : 0,
   } : null;
-  // Descritivos lidos da caixa de metadados, item a item.
+  // Descritivos lidos de volta das três famílias, item a item, para
+  // a conferência comparar cada fato gravado com o declarado.
   const descritivos = {};
+  const decodificar = (inicio, fim) =>
+    new TextDecoder('utf-8').decode(bytes.subarray(inicio, fim));
   const udta = filhasMoov.find((c) => c.tipo === 'udta');
-  const meta = udta
-    ? caixasMp4(bytes, udta.dados, udta.fim).find((c) => c.tipo === 'meta')
-    : null;
-  const ilst = meta
-    ? caixasMp4(bytes, meta.dados + 4, meta.fim)
-        .find((c) => c.tipo === 'ilst') : null;
+  const filhasUdta = udta ? caixasMp4(bytes, udta.dados, udta.fim) : [];
+  const meta = filhasUdta.find((c) => c.tipo === 'meta') || null;
+  const filhasMeta = meta ? caixasMp4(bytes, meta.dados + 4, meta.fim) : [];
+  const ilst = filhasMeta.find((c) => c.tipo === 'ilst') || null;
   if (ilst) {
-    const nomes = { '©nam': 'titulo', '©ART': 'autor', '©aut': 'autor',
-      desc: 'descricao', '©des': 'descricao', '©day': 'criadoEm',
-      '©too': 'codificador', '©gen': 'genero', cprt: 'copyright',
-      '©cmt': 'comentario' };
+    const nomes = { '©nam': 'titulo', sonm: 'tituloOrdenacao',
+      '©ART': 'autor', '©aut': 'autor', aART: 'autorColecao',
+      soar: 'autorOrdenacao', soaa: 'autorOrdenacaoAlbum',
+      '©alb': 'colecao', tvnn: 'rede', tvsh: 'programa',
+      '©grp': 'editoria', catg: 'categoria', '©gen': 'genero',
+      keyw: 'palavrasChave', desc: 'descricao', '©des': 'descricao',
+      ldes: 'descricaoLonga', '©day': 'criadoEm',
+      '©too': 'codificador', cprt: 'copyright', '©cmt': 'comentario',
+      tven: 'identificadorEpisodio' };
+    const nomesLivres = { url: 'url', identificador: 'identificador',
+      'local-do-fato': 'localDoFato',
+      'perfis-e-creditos': 'perfisECreditos', formato: 'formato' };
     for (const item of caixasMp4(bytes, ilst.dados, ilst.fim)) {
+      const filhas = caixasMp4(bytes, item.dados, item.fim);
+      if (item.tipo === 'covr') {
+        descritivos.capas = filhas.filter((c) => c.tipo === 'data')
+          .map((dados) => ({
+            tipo: vista.getUint32(dados.dados) === 14
+              ? 'image/png' : 'image/jpeg',
+            bytes: dados.fim - dados.dados - 8 }));
+        continue;
+      }
+      if (item.tipo === '----') {
+        const caixaNome = filhas.find((c) => c.tipo === 'name');
+        const dados = filhas.find((c) => c.tipo === 'data');
+        if (caixaNome && dados) {
+          const nomeLivre = decodificar(caixaNome.dados + 4, caixaNome.fim);
+          const campo = nomesLivres[nomeLivre];
+          if (campo) {
+            descritivos[campo] =
+              decodificar(dados.dados + 8, dados.fim);
+          }
+        }
+        continue;
+      }
+      const dados = filhas.find((c) => c.tipo === 'data');
+      if (!dados || dados.fim <= dados.dados + 8) continue;
+      if (item.tipo === 'stik' || item.tipo === 'hdvd') {
+        descritivos[item.tipo === 'stik' ? 'tipoMidiaCodigo'
+          : 'altaDefinicao'] = bytes[dados.dados + 8];
+        continue;
+      }
       const nome = nomes[item.tipo];
-      if (!nome || descritivos[nome]) continue;
-      const dados = caixasMp4(bytes, item.dados, item.fim)
-        .find((c) => c.tipo === 'data');
-      if (dados && dados.fim > dados.dados + 8) {
-        descritivos[nome] = new TextDecoder('utf-8')
-          .decode(bytes.subarray(dados.dados + 8, dados.fim));
+      if (nome && !descritivos[nome]) {
+        descritivos[nome] = decodificar(dados.dados + 8, dados.fim);
       }
     }
+    if (typeof descritivos.palavrasChave === 'string') {
+      descritivos.palavrasChave = descritivos.palavrasChave
+        .split(' ').filter(Boolean);
+    }
+  }
+  // Chaves QuickTime lidas da tabela keys e dos itens numerados.
+  const caixaKeys = filhasMeta.find((c) => c.tipo === 'keys') || null;
+  if (caixaKeys) {
+    const nomesChaves = [];
+    let pos = caixaKeys.dados + 8;
+    const total = vista.getUint32(caixaKeys.dados + 4);
+    for (let i = 0; i < total && pos + 8 <= caixaKeys.fim; i++) {
+      const tamanho = vista.getUint32(pos);
+      nomesChaves.push(decodificar(pos + 8, pos + tamanho));
+      pos += tamanho;
+    }
+    const quicktime = {};
+    for (const item of filhasMeta) {
+      const indice = bytes[item.inicio + 7];
+      if (!bytes[item.inicio + 4] && !bytes[item.inicio + 5] &&
+          !bytes[item.inicio + 6] && indice >= 1 &&
+          indice <= nomesChaves.length) {
+        const dados = caixasMp4(bytes, item.dados, item.fim)
+          .find((c) => c.tipo === 'data');
+        if (dados) {
+          quicktime[nomesChaves[indice - 1].replace(
+            'com.apple.quicktime.', '')] =
+            decodificar(dados.dados + 8, dados.fim);
+        }
+      }
+    }
+    descritivos.quicktime = quicktime;
+  }
+  // Caixas 3GPP lidas do udta, com as hashtags uma a uma.
+  const tresGpp = {};
+  const nomes3gpp = { titl: 'titulo', dscp: 'descricao', auth: 'autor',
+    perf: 'realizador', gnre: 'genero', cprt: 'copyright',
+    albm: 'colecao', coll: 'colecaoNomeada' };
+  for (const caixa of filhasUdta) {
+    if (caixa.tipo === 'kywd') {
+      (tresGpp.palavrasChave = tresGpp.palavrasChave || [])
+        .push(decodificar(caixa.dados + 6, caixa.fim));
+    } else if (nomes3gpp[caixa.tipo]) {
+      tresGpp[nomes3gpp[caixa.tipo]] =
+        decodificar(caixa.dados + 6, caixa.fim);
+    }
+  }
+  if (Object.keys(tresGpp).length) descritivos.tresGpp = tresGpp;
+  // Capítulos da caixa chpl, nos tempos gravados.
+  const caixaChpl = filhasUdta.find((c) => c.tipo === 'chpl') || null;
+  if (caixaChpl) {
+    const total = bytes[caixaChpl.dados + 7];
+    const capitulos = [];
+    let pos = caixaChpl.dados + 8;
+    for (let i = 0; i < total && pos + 9 <= caixaChpl.fim; i++) {
+      const inicio = Number(vista.getBigUint64(pos)) / 10000000;
+      const tamanhoNome = bytes[pos + 8];
+      capitulos.push({ inicio,
+        nome: decodificar(pos + 9, pos + 9 + tamanhoNome) });
+      pos += 9 + tamanhoNome;
+    }
+    descritivos.capitulosChpl = capitulos;
   }
   const trilhas = [];
   for (const trak of caixasMp4(bytes, moov.dados, moov.fim).filter((c) => c.tipo === 'trak')) {
@@ -3575,6 +4099,8 @@ export function analisarMoovCompleto(bytes) {
       .join('');
     const tkhd = acharCaixa(bytes, trak, 'tkhd');
     const cabecalhoTrilha = tkhd ? {
+      id: vista.getUint32(tkhd.dados + 12),
+      flags: vista.getUint32(tkhd.dados) & 0xffffff,
       criadoEm: isoDoInstanteMac(vista.getUint32(tkhd.dados + 4)),
       modificadoEm: isoDoInstanteMac(vista.getUint32(tkhd.dados + 8)),
       duracaoMs: vista.getUint32(tkhd.dados + 20),
@@ -3633,7 +4159,16 @@ export function analisarMoovCompleto(bytes) {
     const edicao = elst && vista.getUint32(elst.dados + 4) > 0
       ? { duracaoMs: vista.getUint32(elst.dados + 8), mediaTime: vista.getInt32(elst.dados + 12) }
       : null;
+    const caixaNome = caminhoCaixas(bytes, trak, ['udta', 'name']);
+    const caixaChap = caminhoCaixas(bytes, trak, ['tref', 'chap']);
     const trilha = { manipulador, formato, timescale, duracaoMedia,
+      id: cabecalhoTrilha ? cabecalhoTrilha.id : null,
+      nome: caixaNome
+        ? new TextDecoder('utf-8').decode(
+            bytes.subarray(caixaNome.dados, caixaNome.fim)) : null,
+      referenciaCapitulos: caixaChap
+        ? Array.from({ length: (caixaChap.fim - caixaChap.dados) / 4 },
+            (_, i) => vista.getUint32(caixaChap.dados + i * 4)) : null,
       idioma, cabecalhoTrilha,
       criadoEm: isoDoInstanteMac(
         vista.getUint32(mdhd.dados + (versaoMdhd === 1 ? 4 : 4))),
@@ -3724,9 +4259,12 @@ export function analisarMoovCompleto(bytes) {
     }
     trilhas.push(trilha);
   }
+  const textos = trilhas.filter((t) => t.manipulador === 'text');
   return { trilhas, cabecalhoFilme, metadadosDescritivos: descritivos,
     video: trilhas.find((t) => t.manipulador === 'vide') || null,
-    audio: trilhas.find((t) => t.manipulador === 'soun') || null };
+    audio: trilhas.find((t) => t.manipulador === 'soun') || null,
+    legenda: textos.find((t) => t.nome === 'Legenda') || null,
+    capitulos: textos.find((t) => t.nome === 'Capítulos') || null };
 }
 export async function analisarMp4CompletoArquivo(arquivo) {
   let pos = 0;
@@ -3746,7 +4284,32 @@ export async function analisarMp4CompletoArquivo(arquivo) {
   }
   if (!moov) throw new ErroPacote([defeito('estrutura do MP4 gerado', 'moov ausente',
     'MP4 com moov e tabelas de amostras', ROTA_SERVIDOR)]);
-  return { ...analisarMoovCompleto(moov), caixasTopo, bytesArquivo: arquivo.size };
+  const analise = analisarMoovCompleto(moov);
+  // Amostras das faixas de texto lidas do arquivo fechado: legenda e
+  // capítulos voltam com tempos e texto para a conferência item a
+  // item contra o declarado no pacote.
+  for (const trilha of analise.trilhas) {
+    if (trilha.manipulador !== 'text') continue;
+    trilha.amostrasTexto = [];
+    let cursor = 0;
+    for (let i = 0; i < trilha.totalAmostras; i++) {
+      const inicio = trilha.deslocamentos[i];
+      const bytes = await lerFatia(arquivo, inicio,
+        inicio + trilha.tamanhos[i]);
+      const comprimento = bytes.length >= 2
+        ? new DataView(bytes.buffer, bytes.byteOffset,
+            bytes.byteLength).getUint16(0) : 0;
+      const duracao = (trilha.duracoes[i] || 0) / trilha.timescale;
+      trilha.amostrasTexto.push({
+        inicio: cursor / trilha.timescale,
+        fim: (cursor + (trilha.duracoes[i] || 0)) / trilha.timescale,
+        duracao,
+        texto: new TextDecoder('utf-8')
+          .decode(bytes.subarray(2, 2 + comprimento)) });
+      cursor += trilha.duracoes[i] || 0;
+    }
+  }
+  return { ...analise, caixasTopo, bytesArquivo: arquivo.size };
 }
 
 // Montador em fluxo: grava ftyp, reserva o espaço do moov antes dos
@@ -3909,6 +4472,18 @@ export class MontadorMp4 {
     if (this.erro) throw this.erro;
   }
   async finalizar(duracaoQuadros) {
+    // Amostras de texto da legenda e dos capítulos fecham o mdat,
+    // depois do vídeo e do áudio, nos tempos declarados; os
+    // deslocamentos reais delas entram nas tabelas do moov.
+    const texto = amostrasTextoMetadados(this.metadados,
+      duracaoQuadros / QUADROS_POR_SEGUNDO);
+    const deslocamentosTexto = { legenda: [], capitulos: [] };
+    for (const [campo, amostras] of Object.entries(texto)) {
+      for (const amostra of amostras) {
+        deslocamentosTexto[campo].push(this.posicao);
+        this._adicionar(amostra.bytes);
+      }
+    }
     this._fecharBloco();
     await this.fila;
     if (this.erro) throw this.erro;
@@ -3922,7 +4497,8 @@ export class MontadorMp4 {
     this.escritas++;
     const moovSemPreenchimento = construirMoov({ duracaoQuadros,
       video: this.video, audio: this.audio, preset: this.preset,
-      metadados: this.metadados, criadoEm: this.criadoEm });
+      metadados: this.metadados, criadoEm: this.criadoEm,
+      deslocamentosTexto });
     const preenchimento = this.reservaMoovBytes -
       moovSemPreenchimento.length;
     if (preenchimento < 0) {
@@ -3935,7 +4511,7 @@ export class MontadorMp4 {
       ? construirMoov({ duracaoQuadros, video: this.video,
           audio: this.audio, preset: this.preset,
           metadados: this.metadados, criadoEm: this.criadoEm,
-          preenchimentoBytes: preenchimento })
+          preenchimentoBytes: preenchimento, deslocamentosTexto })
       : moovSemPreenchimento;
     await this.escrever(this.inicioMoov, moov);
     this.escritas++;
@@ -4106,29 +4682,134 @@ export async function conferirArquivoGerado(arquivo, esperado) {
     analise.cabecalhoFilme.modificadoEm === lidos.criadoEm &&
     video.criadoEm === lidos.criadoEm &&
     audio.criadoEm === lidos.criadoEm;
+  // Cada fato declarado confere na família iTunes, no espelho
+  // QuickTime e nas caixas 3GPP, sem divergência entre elas; capa,
+  // legenda e capítulos conferem com o declarado no pacote.
+  const esperadoMeta = metadadosEsperados || {};
+  const hashtagsEsperadas = esperadoMeta.palavrasChave || [];
+  const igualLista = (a, b) => Array.isArray(a) && Array.isArray(b) &&
+    a.length === b.length && a.every((v, i) => v === b[i]);
+  const qt = lidos.quicktime || {};
+  const tres = lidos.tresGpp || {};
+  const capasEsperadas = esperadoMeta.capas || [];
+  const capasOk = capasEsperadas.length
+    ? Array.isArray(lidos.capas) &&
+      lidos.capas.length === capasEsperadas.length &&
+      lidos.capas.every((capa, i) =>
+        capa.tipo === capasEsperadas[i].tipo &&
+        capa.bytes === capasEsperadas[i].bytes.length)
+    : !lidos.capas;
+  const frasesEsperadas = esperadoMeta.legendaEmbutida
+    ? esperadoMeta.legendaEmbutida.frases : [];
+  const amostrasLegenda = analise.legenda
+    ? (analise.legenda.amostrasTexto || []).filter((a) => a.texto) : [];
+  const legendaOk = frasesEsperadas.length
+    ? !!analise.legenda && analise.legenda.formato === 'tx3g' &&
+      analise.legenda.idioma === 'por' &&
+      amostrasLegenda.length === frasesEsperadas.length &&
+      amostrasLegenda.every((amostra, i) =>
+        amostra.texto === frasesEsperadas[i].texto &&
+        Math.abs(amostra.inicio - frasesEsperadas[i].inicio) <= 0.001 &&
+        Math.abs(amostra.fim - frasesEsperadas[i].fim) <= 0.001)
+    : !analise.legenda;
+  const capitulosEsperados = esperadoMeta.capitulos || [];
+  const amostrasCapitulos = analise.capitulos
+    ? (analise.capitulos.amostrasTexto || []).filter((a) => a.texto) : [];
+  const capitulosOk = capitulosEsperados.length
+    ? !!analise.capitulos && analise.capitulos.formato === 'tx3g' &&
+      igualLista(video.referenciaCapitulos, [analise.capitulos.id]) &&
+      amostrasCapitulos.length === capitulosEsperados.length &&
+      amostrasCapitulos.every((amostra, i) =>
+        amostra.texto === capitulosEsperados[i].nome &&
+        Math.abs(amostra.inicio - capitulosEsperados[i].inicio) <= 0.001) &&
+      Array.isArray(lidos.capitulosChpl) &&
+      lidos.capitulosChpl.length === capitulosEsperados.length &&
+      lidos.capitulosChpl.every((capitulo, i) =>
+        capitulo.nome === capitulosEsperados[i].nome &&
+        Math.abs(capitulo.inicio - capitulosEsperados[i].inicio) <= 0.001)
+    : !analise.capitulos;
   const descritivosOk = metadadosEsperados
-    ? lidos.autor === metadadosEsperados.autor &&
-      lidos.titulo === metadadosEsperados.titulo &&
-      lidos.descricao === metadadosEsperados.descricao &&
-      lidos.criadoEm === metadadosEsperados.criadoEm &&
-      lidos.codificador === metadadosEsperados.codificador &&
-      lidos.genero === metadadosEsperados.genero &&
-      lidos.copyright === metadadosEsperados.copyright &&
-      lidos.comentario === preset.nome && dataUnica
+    ? lidos.autor === esperadoMeta.autor &&
+      lidos.titulo === esperadoMeta.titulo &&
+      lidos.tituloOrdenacao === esperadoMeta.tituloOrdenacao &&
+      lidos.autorColecao === esperadoMeta.autorColecao &&
+      lidos.colecao === esperadoMeta.colecao &&
+      lidos.rede === esperadoMeta.autor &&
+      lidos.programa === esperadoMeta.colecao &&
+      (esperadoMeta.editoria ? lidos.editoria === esperadoMeta.editoria
+        : !lidos.editoria) &&
+      lidos.categoria === esperadoMeta.categoria &&
+      igualLista(lidos.palavrasChave || [], hashtagsEsperadas) &&
+      lidos.descricao === esperadoMeta.descricao &&
+      (esperadoMeta.descricaoLonga
+        ? lidos.descricaoLonga === esperadoMeta.descricaoLonga
+        : !lidos.descricaoLonga) &&
+      lidos.criadoEm === esperadoMeta.criadoEm &&
+      lidos.codificador === esperadoMeta.codificador &&
+      lidos.genero === esperadoMeta.genero &&
+      lidos.copyright === esperadoMeta.copyright &&
+      lidos.comentario === preset.nome &&
+      (esperadoMeta.identificador
+        ? lidos.identificador === esperadoMeta.identificador &&
+          lidos.identificadorEpisodio === esperadoMeta.identificador
+        : !lidos.identificador) &&
+      lidos.tipoMidiaCodigo === 9 && lidos.altaDefinicao === 1 &&
+      (esperadoMeta.url ? lidos.url === esperadoMeta.url : !lidos.url) &&
+      (esperadoMeta.localDoFato
+        ? lidos.localDoFato === esperadoMeta.localDoFato : !lidos.localDoFato) &&
+      (esperadoMeta.perfisECreditos
+        ? lidos.perfisECreditos === esperadoMeta.perfisECreditos
+        : !lidos.perfisECreditos) &&
+      (esperadoMeta.formato ? lidos.formato === esperadoMeta.formato
+        : !lidos.formato) &&
+      qt.title === esperadoMeta.titulo && qt.author === esperadoMeta.autor &&
+      qt.artist === esperadoMeta.autor && qt.album === esperadoMeta.colecao &&
+      qt.genre === esperadoMeta.genero &&
+      qt.description === esperadoMeta.descricao &&
+      qt.comment === preset.nome && qt.copyright === esperadoMeta.copyright &&
+      (qt.keywords || '') === hashtagsEsperadas.join(' ') &&
+      qt.creationdate === esperadoMeta.criadoEm &&
+      qt.software === esperadoMeta.codificador &&
+      (esperadoMeta.localDoFato
+        ? qt['location.name'] === esperadoMeta.localDoFato
+        : !qt['location.name']) &&
+      tres.titulo === esperadoMeta.titulo &&
+      tres.descricao === esperadoMeta.descricao &&
+      tres.autor === esperadoMeta.autor &&
+      tres.realizador === esperadoMeta.autor &&
+      tres.genero === esperadoMeta.genero &&
+      tres.copyright === esperadoMeta.copyright &&
+      igualLista(tres.palavrasChave || [], hashtagsEsperadas) &&
+      tres.colecao === esperadoMeta.colecao &&
+      capasOk && legendaOk && capitulosOk && dataUnica
     : !!(lidos.autor && lidos.titulo && lidos.descricao &&
         lidos.codificador && dataUnica);
   conferir('metadados', 'Metadados da pauta', descritivosOk,
     descritivosOk
-      ? `Autor ${lidos.autor}, título e descrição da pauta, ` +
-        `criação ${lidos.criadoEm}, ${lidos.codificador}.`
+      ? `Autor ${lidos.autor}, título, descrições e ` +
+        `${hashtagsEsperadas.length} hashtags da pauta nas três ` +
+        `famílias, ${capasEsperadas.length} capas, ` +
+        `${frasesEsperadas.length} frases de legenda, ` +
+        `${capitulosEsperados.length} capítulos, criação ` +
+        `${lidos.criadoEm}, ${lidos.codificador}.`
       : `Lido autor ${lidos.autor || 'ausente'}, título ` +
-        `${lidos.titulo || 'ausente'}, criação ` +
+        `${lidos.titulo || 'ausente'}, hashtags ` +
+        `${(lidos.palavrasChave || []).join(' ') || 'ausentes'}, ` +
+        `capas ${lidos.capas ? lidos.capas.length : 0}, legenda ` +
+        `${analise.legenda ? 'presente' : 'ausente'}, capítulos ` +
+        `${analise.capitulos ? 'presente' : 'ausente'}, criação ` +
         `${lidos.criadoEm || 'ausente'}, codificador ` +
         `${lidos.codificador || 'ausente'}.`,
-    JSON.stringify(lidos),
+    JSON.stringify({ ...lidos,
+      capas: lidos.capas || null,
+      legenda: analise.legenda
+        ? amostrasLegenda.map((a) => a.texto) : null,
+      capitulos: analise.capitulos
+        ? amostrasCapitulos.map((a) => a.texto) : null }),
     metadadosEsperados
-      ? `autor ${metadadosEsperados.autor}, título da pauta, ` +
-        'descrição, data única de criação e codificador real'
+      ? 'todos os metadados declarados gravados nas três famílias, ' +
+        'capa, legenda e capítulos como declarados, data única de ' +
+        'criação e codificador real'
       : 'autor, título, descrição, data única e codificador gravados');
 
   let identidade = null;
@@ -4154,7 +4835,18 @@ export async function conferirArquivoGerado(arquivo, esperado) {
         faixaTaxaVideoMbps: [preset.taxaVideoMinimaMbps,
           preset.taxaVideoMaximaMbps] },
       metadados: { ...lidos, idioma: audio.idioma === 'por'
-        ? 'pt-BR' : audio.idioma },
+        ? 'pt-BR' : audio.idioma,
+        ausentes: (metadadosEsperados && metadadosEsperados.ausentes) || [],
+        legendaEmbutida: analise.legenda
+          ? (analise.legenda.amostrasTexto || [])
+              .filter((a) => a.texto)
+              .map((a) => ({ inicio: a.inicio, fim: a.fim,
+                texto: a.texto })) : null,
+        capitulos: analise.capitulos
+          ? (analise.capitulos.amostrasTexto || [])
+              .filter((a) => a.texto)
+              .map((a) => ({ inicio: a.inicio, fim: a.fim,
+                nome: a.texto })) : null },
       video: { formato: video.formato, codec: video.codec || null,
         perfil: perfisAceitos[video.perfilCodec] || null,
         nivel: video.nivelCodec || null,
@@ -4725,8 +5417,20 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   const criadoEm = (retomada && retomada.criadoEm) ||
     new Date().toISOString();
   const descritivos = metadadosDescritivosPacote(pacote);
-  const metadadosArquivo = (retomada && retomada.metadados) ||
-    montarMetadadosArquivo(descritivos, preset, criadoEm);
+  // Capas preparadas dos cartazes declarados, também na retomada:
+  // o ponto guardado não guarda bytes de imagem, e as capas nascem
+  // de novo dos cartazes do mesmo pacote.
+  const capasPreparadas = await prepararCapasArquivo(pacote, descritivos);
+  const metadadosArquivo = montarMetadadosArquivo(
+    { ...descritivos, capas: capasPreparadas }, preset,
+    (retomada && retomada.metadados &&
+      retomada.metadados.criadoEm) || criadoEm);
+  if (retomada && retomada.metadados) {
+    // A data e o preset do ponto guardado governam o arquivo; os
+    // demais campos são os declarados no mesmo pacote.
+    metadadosArquivo.criadoEm = retomada.metadados.criadoEm;
+    metadadosArquivo.comentario = preset.nome;
+  }
   const vinhetaFonte = pacote.videos &&
     pacote.videos.get('midia/vinheta.mp4');
   const relatorio = {
@@ -4739,7 +5443,12 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       faixaTaxaVideoMbps: [preset.taxaVideoMinimaMbps,
         preset.taxaVideoMaximaMbps],
       taxaVideoAlvoMbps: preset.taxaVideoAlvoMbps },
-    metadados: { descritivos: metadadosArquivo },
+    metadados: { descritivos: { ...metadadosArquivo,
+        capas: metadadosArquivo.capas.map((capa) => ({
+          caminho: capa.caminho, campo: capa.campo, tipo: capa.tipo,
+          largura: capa.largura, altura: capa.altura,
+          bytes: capa.bytes.length })) },
+      ausentes: metadadosArquivo.ausentes },
     pacote: { pacoteId: pacote.manifesto.pacote_id,
       portal: pacote.manifesto.producao.portal,
       manchete: pacote.manifesto.producao.manchete,
@@ -5296,7 +6005,11 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       portal: pacote.manifesto.producao.portal,
       totalQuadros, proximoQuadro, preset: preset.id,
       presetNome: preset.nome, criadoEm,
-      metadados: metadadosArquivo,
+      metadados: { ...metadadosArquivo,
+        capas: metadadosArquivo.capas.map((capa) => ({
+          caminho: capa.caminho, campo: capa.campo, tipo: capa.tipo,
+          largura: capa.largura, altura: capa.altura,
+          bytes: capa.bytes.length })) },
       posicao: montador.posicao, inicioMdat: montador.inicioMdat,
       inicioMoov: montador.inicioMoov,
       reservaMoovBytes: montador.reservaMoovBytes,
@@ -5648,7 +6361,12 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     relatorio.conferencias = conferencia.conferencias;
     relatorio.especificacoes = conferencia.especificacoes;
     relatorio.metadados = {
-      descritivos: metadadosArquivo,
+      descritivos: { ...metadadosArquivo,
+        capas: metadadosArquivo.capas.map((capa) => ({
+          caminho: capa.caminho, campo: capa.campo, tipo: capa.tipo,
+          largura: capa.largura, altura: capa.altura,
+          bytes: capa.bytes.length })) },
+      ausentes: metadadosArquivo.ausentes,
       lidosDoArquivo: conferencia.especificacoes.metadados,
       tecnicos: {
         estrutura: 'ftyp, moov antes do mdat, mdat',

@@ -955,7 +955,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.10.1');
+  assert.equal(VERSAO_APLICATIVO, '0.11.0');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2318,5 +2318,164 @@ test('renderização em 4K fecha na faixa e o histórico guarda a qualidade', as
       if (valor === undefined) delete globalThis[nome];
       else globalThis[nome] = valor;
     }
+  }
+});
+
+import { amostrasTextoMetadados, metadadosDescritivosPacote as descritivosPacoteMeta } from '../nucleo.js';
+
+test('metadados completos do pacote são lidos e ausências nomeadas', () => {
+  const completo = descritivosPacoteMeta({ manifesto: {
+    producao: { portal: 'municipios-bahia', manchete: 'Manchete' },
+    metadados: { autor: 'Municípios Bahia', titulo: 'Manchete',
+      titulo_ordenacao: 'Manchete', autor_colecao: 'Municípios Bahia',
+      autor_ordenacao: 'Municípios Bahia', colecao: 'Municípios Bahia',
+      editoria: 'Política', categoria: 'Redes sociais',
+      palavras_chave: ['#municipiosbahia', '#natal', '#politica',
+        '#redessociais', '#polarizacao'],
+      descricao: 'Resumo.\n#municipiosbahia #natal #politica ' +
+        '#redessociais #polarizacao',
+      descricao_longa: 'Matéria inteira.\n@municipiosba\n' +
+        '#municipiosbahia #natal #politica #redessociais #polarizacao',
+      idioma: 'pt-BR', genero: 'jornalismo',
+      copyright: 'Municípios Bahia',
+      url: 'https://www.instagram.com/municipiosba',
+      identificador: 'pauta · 2026-12-24',
+      perfis_e_creditos: '@municipiosba', formato: 'microvídeo',
+      capas: ['cartazes/cartaz-feed.png', 'cartazes/cartaz-stories.png'],
+      legenda_embbutida: { idioma: 'pt-BR', frases: [
+        { inicio: 0.5, fim: 1.5, texto: 'Frase falada.' }] },
+      capitulos: [{ inicio: 0, fim: 3, nome: 'Abertura' }] } } });
+  assert.deepEqual(completo.palavrasChave,
+    ['#municipiosbahia', '#natal', '#politica', '#redessociais',
+      '#polarizacao']);
+  assert.deepEqual(completo.ausentes, ['local do fato']);
+  const antigo = descritivosPacoteMeta({ manifesto: {
+    producao: { portal: 'municipios-bahia', manchete: 'Antiga' } },
+    textos: { materia: 'Antiga\nSubtítulo.\nAbertura.' } });
+  assert.ok(antigo.ausentes.includes('palavras-chave'));
+  assert.ok(antigo.ausentes.includes('capas'));
+  assert.ok(antigo.ausentes.includes('legenda embutida'));
+});
+
+test('validação nomeia hashtags, legenda, capítulos e capas inválidos', () => {
+  const manifesto = manifestoCompleto();
+  manifesto.metadados = { autor: 'Municípios Bahia', titulo: 'Título',
+    descricao: 'Descrição.',
+    palavras_chave: ['#Um', '#dois'],
+    legenda_embbutida: { idioma: 'pt-BR', frases: [
+      { inicio: 2, fim: 1, texto: 'Invertida.' }] },
+    capitulos: [{ inicio: 1, fim: 2, nome: 'Tarde' }],
+    capas: ['cartazes/outro.png'] };
+  const defeitos = validarManifesto(manifesto);
+  for (const item of ['metadados.palavras_chave',
+    'metadados.legenda_embbutida', 'metadados.capitulos',
+    'metadados.capas']) {
+    assert.ok(defeitos.some((d) => d.item === item), item);
+  }
+});
+
+test('amostras de texto cobrem a peça com vazios nos intervalos', () => {
+  const texto = amostrasTextoMetadados({
+    legendaEmbutida: { frases: [
+      { inicio: 1, fim: 2, texto: 'Fala.' }] },
+    capitulos: [{ inicio: 0, fim: 1.5, nome: 'Abertura' },
+      { inicio: 1.5, fim: 3, nome: 'Fecho' }] }, 3);
+  assert.deepEqual(texto.legenda.map((a) => a.texto), ['', 'Fala.', '']);
+  assert.deepEqual(texto.capitulos.map((a) => a.texto),
+    ['Abertura', 'Fecho']);
+  assert.equal(texto.legenda.reduce((s, a) => s + a.duracaoMs, 0), 3000);
+});
+
+async function montarMp4MetadadosCompletos(preset) {
+  const partes = [];
+  let tamanho = 0;
+  const criadoEm = '2026-12-24T19:00:00.000Z';
+  const capaFeed = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
+  const capaStories = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 4, 5, 0xff, 0xd9]);
+  const metadados = montarMetadadosArquivo({
+    autor: 'Municípios Bahia', titulo: 'Manchete sintética',
+    tituloOrdenacao: 'Manchete sintética',
+    autorColecao: 'Municípios Bahia', autorOrdenacao: 'Municípios Bahia',
+    colecao: 'Municípios Bahia', editoria: 'Política',
+    categoria: 'Redes sociais',
+    palavrasChave: ['#municipiosbahia', '#natal', '#politica',
+      '#redessociais', '#polarizacao'],
+    descricao: 'Resumo factual.\n#municipiosbahia #natal #politica ' +
+      '#redessociais #polarizacao',
+    descricaoLonga: 'Matéria inteira da pauta sintética.\n@municipiosba\n' +
+      '#municipiosbahia #natal #politica #redessociais #polarizacao',
+    idioma: 'pt-BR', genero: 'jornalismo', copyright: 'Municípios Bahia',
+    url: 'https://www.instagram.com/municipiosba',
+    identificador: 'pauta-sintetica · 2026-12-24',
+    localDoFato: 'Camaçari, BA', perfisECreditos: '@municipiosba',
+    formato: 'microvídeo', ausentes: [],
+    capas: [
+      { caminho: 'cartazes/cartaz-feed.png', campo: 'feed',
+        tipo: 'image/jpeg', largura: 768, altura: 960, bytes: capaFeed },
+      { caminho: 'cartazes/cartaz-stories.png', campo: 'stories',
+        tipo: 'image/jpeg', largura: 540, altura: 960,
+        bytes: capaStories }],
+    legendaEmbutida: { idioma: 'pt-BR', frases: [
+      { inicio: 0.5, fim: 1.5, texto: 'Primeira frase falada.' },
+      { inicio: 1.5, fim: 2.5, texto: 'Segunda frase falada.' }] },
+    capitulos: [{ inicio: 0, fim: 1.5, nome: 'Abertura' },
+      { inicio: 1.5, fim: 3, nome: 'Fecho' }],
+  }, preset, criadoEm);
+  const montador = new MontadorMp4(async (posicao, bytes) => {
+    partes.push([posicao, bytes]);
+    tamanho = Math.max(tamanho, posicao + bytes.length);
+  }, { preset, metadados, criadoEm, duracaoQuadros: 90 });
+  await montador.iniciar();
+  montador.video.avcC = new Uint8Array([1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]);
+  montador.audio.primingAmostras = 1024;
+  const bytesPorQuadro = preset === '4k' ? 160000 : 50000;
+  for (let quadro = 0; quadro < 90; quadro++) {
+    montador.adicionarVideo(new Uint8Array(bytesPorQuadro), quadro,
+      quadro % 60 === 0);
+  }
+  for (let i = 0; i < Math.ceil(90 * 1600 / 1024) + 1; i++) {
+    montador.adicionarAudio(new Uint8Array(341), 1024);
+  }
+  const montagem = await montador.finalizar(90);
+  const bytes = new Uint8Array(tamanho);
+  for (const [posicao, parte] of partes) bytes.set(parte, posicao);
+  return { bytes, montagem, metadados };
+}
+
+test('MP4 carrega metadados completos nas três famílias, capa, legenda e capítulos', async () => {
+  for (const preset of ['full-hd', '4k']) {
+    const { bytes, montagem, metadados } =
+      await montarMp4MetadadosCompletos(preset);
+    const conferencia = await conferirArquivoGerado(
+      new Blob([bytes], { type: 'video/mp4' }),
+      { duracaoQuadros: 90, preset, metadados });
+    assert.deepEqual(conferencia.defeitos, [], preset);
+    const lidos = conferencia.especificacoes.metadados;
+    assert.deepEqual(lidos.palavrasChave,
+      ['#municipiosbahia', '#natal', '#politica', '#redessociais',
+        '#polarizacao']);
+    assert.equal(lidos.editoria, 'Política');
+    assert.equal(lidos.categoria, 'Redes sociais');
+    assert.equal(lidos.url, 'https://www.instagram.com/municipiosba');
+    assert.equal(lidos.localDoFato, 'Camaçari, BA');
+    assert.equal(lidos.capas.length, 2);
+    assert.equal(lidos.quicktime.keywords,
+      '#municipiosbahia #natal #politica #redessociais #polarizacao');
+    assert.equal(lidos.quicktime['location.name'], 'Camaçari, BA');
+    assert.deepEqual(lidos.tresGpp.palavrasChave, lidos.palavrasChave);
+    assert.deepEqual(lidos.legendaEmbutida.map((f) => f.texto),
+      ['Primeira frase falada.', 'Segunda frase falada.']);
+    assert.deepEqual(lidos.capitulos.map((c) => c.nome),
+      ['Abertura', 'Fecho']);
+    assert.deepEqual(lidos.capitulosChpl.map((c) => c.nome),
+      ['Abertura', 'Fecho']);
+    assert.deepEqual(lidos.ausentes, []);
+    const analise = conferencia.analise;
+    assert.equal(analise.legenda.formato, 'tx3g');
+    assert.equal(analise.legenda.idioma, 'por');
+    assert.deepEqual(analise.video.referenciaCapitulos,
+      [analise.capitulos.id]);
+    assert.deepEqual(analise.trilhas.map((t) => t.nome),
+      ['Vídeo', 'Áudio', 'Legenda', 'Capítulos']);
   }
 });
