@@ -373,3 +373,27 @@ body.renderizando *,body.renderizando *::before,body.renderizando *::after{
 .texto-conferencia{margin:14px 0;line-height:1.7;font-size:15px}
 .texto-conferencia .confere{color:var(--texto)}
 .texto-conferencia .nao-confere{color:var(--erro);font-weight:650}
+
+/* Tela da pauta: prévia permanente, Renderizar no centro do vídeo
+   e opções pouco usadas nos três pontinhos no topo do vídeo. */
+.moldura-pauta{margin-top:0}
+.btn-renderizar-centro{position:absolute;top:50%;left:50%;
+  transform:translate(-50%,-50%);margin:0;padding:12px 20px;
+  min-height:48px;border-radius:999px;background:rgba(6,19,43,.52);
+  color:var(--sobre-escuro);white-space:nowrap;z-index:2}
+.btn-renderizar-centro svg{color:var(--detalhe);width:22px;height:22px}
+.btn-renderizar-centro:not(:disabled):hover{color:var(--sobre-escuro)}
+.btn-opcoes-pauta{position:absolute;top:8px;right:8px;width:44px;height:44px;
+  min-height:44px;margin:0;padding:10px;border-radius:999px;
+  background:rgba(6,19,43,.52);color:var(--sobre-escuro);z-index:3}
+.btn-opcoes-pauta svg{width:22px;height:22px}
+.menu-opcoes-pauta{position:absolute;top:56px;right:8px;z-index:4;
+  display:flex;flex-direction:column;align-items:stretch;gap:2px;
+  padding:8px;border-radius:var(--r-superficie);
+  background:var(--superficie);box-shadow:0 8px 28px rgba(6,19,43,.28)}
+.menu-opcoes-pauta[hidden]{display:none!important}
+.menu-opcoes-pauta .seletor-qualidade{justify-content:center}
+.menu-opcoes-pauta .opcao-qualidade{color:var(--texto-2);padding:10px 8px;margin:0}
+.menu-opcoes-pauta .opcao-qualidade[aria-pressed="true"]{color:var(--texto);
+  font-weight:700;box-shadow:inset 0 -2px 0 var(--detalhe)}
+.menu-opcoes-pauta #btn-pagina-inicial{margin:0;justify-content:center}

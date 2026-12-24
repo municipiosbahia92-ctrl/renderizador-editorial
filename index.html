@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.10.0">
-<link rel="modulepreload" href="nucleo.js?v=0.10.0">
+<link rel="stylesheet" href="styles.css?v=0.10.1">
+<link rel="modulepreload" href="nucleo.js?v=0.10.1">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -78,18 +78,20 @@
 
   <section class="fase" id="cartao-pauta" hidden aria-labelledby="passo2">
     <h2 id="passo2" class="so-leitor" tabindex="-1">Pauta</h2>
-    <div class="painel-previa" id="painel-previa" hidden>
-      <div class="moldura"><canvas id="previa" width="1080" height="1920" role="img" aria-label="Prévia do quadro desenhado no aparelho"></canvas></div>
+    <div class="painel-previa" id="painel-previa">
+      <div class="moldura moldura-pauta">
+        <canvas id="previa" width="1080" height="1920" role="img" aria-label="Prévia do quadro desenhado no aparelho"></canvas>
+        <button id="btn-renderizar-topo" class="primary btn-renderizar-centro" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>Renderizar</button>
+        <button id="btn-opcoes-pauta" class="btn-opcoes-pauta" type="button" aria-label="Opções" title="Opções" aria-haspopup="true" aria-expanded="false" aria-controls="menu-opcoes-pauta"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></button>
+        <div class="menu-opcoes-pauta" id="menu-opcoes-pauta" role="menu" aria-label="Opções da pauta" hidden>
+          <span class="seletor-qualidade" role="group" aria-label="Qualidade">
+            <button id="btn-qualidade-full-hd" class="secondary discreto opcao-qualidade" type="button" data-preset="full-hd" aria-pressed="true">Full HD</button>
+            <button id="btn-qualidade-4k" class="secondary discreto opcao-qualidade" type="button" data-preset="4k" aria-pressed="false">4K</button>
+          </span>
+          <button id="btn-pagina-inicial" class="secondary discreto btn-icone" type="button" aria-label="Página inicial" title="Página inicial"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5"/><path d="M6.5 10v9.5h11V10"/></svg><span>Página inicial</span></button>
+        </div>
+      </div>
       <p id="status-quadro" role="status" aria-live="polite"></p>
-    </div>
-    <div class="barra-icones">
-      <button id="btn-renderizar-topo" class="primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>Renderizar</button>
-      <span class="seletor-qualidade" role="group" aria-label="Qualidade">
-        <button id="btn-qualidade-full-hd" class="secondary discreto opcao-qualidade" type="button" data-preset="full-hd" aria-pressed="true">Full HD</button>
-        <button id="btn-qualidade-4k" class="secondary discreto opcao-qualidade" type="button" data-preset="4k" aria-pressed="false">4K</button>
-      </span>
-      <button id="btn-previa" class="secondary discreto btn-icone" type="button" aria-label="Prévia" title="Prévia" aria-expanded="false" aria-controls="painel-previa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Prévia</span></button>
-      <button id="btn-trocar-pacote" class="secondary discreto btn-icone" aria-label="Trocar pacote" title="Trocar pacote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg><span>Trocar pacote</span></button>
     </div>
   </section>
 
@@ -174,7 +176,7 @@
     <div class="barra-icones">
     <button id="btn-voltar-pauta-final" class="secondary discreto btn-icone" aria-label="Voltar à pauta" title="Voltar à pauta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg><span>Voltar</span></button>
     <button id="btn-relatorio-render" class="secondary discreto btn-icone" aria-label="Relatório" title="Relatório"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg><span>Relatório</span></button>
-    <button id="btn-outro-pacote" class="secondary discreto btn-icone" aria-label="Outro pacote" title="Outro pacote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Outro pacote</span></button>
+    <button id="btn-outro-pacote" class="secondary discreto btn-icone" aria-label="Página inicial" title="Página inicial"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Página inicial</span></button>
     </div>
   </section>
 
@@ -195,7 +197,7 @@
   </div>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
-      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.10.0</span>
+      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.10.1</span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg><span>Atualizar</span></button>
     </div>
   </section>
@@ -257,7 +259,7 @@
     <div id="painel-ajuda-0" role="tabpanel" data-painel-aba="tema-0" aria-labelledby="aba-ajuda-0" tabindex="0">
       <h3>Encontrar o pacote</h3>
       <p><strong>Recentes</strong> ou <strong>Downloads</strong>, arquivo <strong>.zip</strong> da pauta. Folha branca ou sem escolha: toque de novo no mesmo botão. Alternativas: colar o ZIP copiado no Arquivos, importar pelo link ou abrir no Safari.</p>
-      <p>Na tela da pauta, <strong>Full HD</strong> ou <strong>4K</strong> escolhe a qualidade da renderização; a última escolha fica lembrada. Renderizado numa qualidade, volte à pauta, troque e renderize na outra com o mesmo pacote.</p>
+      <p>Na tela da pauta, a prévia fica sempre ativa e <strong>Renderizar</strong> fica no centro do vídeo. Nos três pontinhos no topo do vídeo, <strong>Full HD</strong> ou <strong>4K</strong> escolhe a qualidade da renderização, com a última escolha lembrada, e <strong>Página inicial</strong> volta ao início para adicionar outro pacote. Renderizado numa qualidade, volte à pauta, troque e renderize na outra com o mesmo pacote.</p>
         </div>
     <div id="painel-ajuda-1" role="tabpanel" data-painel-aba="tema-1" aria-labelledby="aba-ajuda-1" tabindex="0" hidden>
       <h3>Instalar e usar offline</h3>
@@ -356,6 +358,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.10.0"></script>
+<script type="module" src="app.js?v=0.10.1"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.10.0';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.10.1';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -454,12 +454,10 @@ function enfileirarDesenho(quadro, rotulo = '') {
   });
   return filaDesenho;
 }
-// Ao adicionar o pacote, a pauta abre já no modo prévia ativo, com o
-// quadro de abertura desenhado no aparelho; o botão Prévia, na linha
-// dos ícones, fecha e reabre o painel quando o editor quiser.
+// Ao adicionar o pacote, a pauta abre com a prévia sempre ativa, com o
+// quadro de abertura desenhado no aparelho.
 function ativarPrevia() {
   $('painel-previa').hidden = false;
-  $('btn-previa').setAttribute('aria-expanded', 'true');
   if (pacoteAtual && renderizadorAtual && !previaDesenhada) {
     enfileirarDesenho(0, 'Abertura');
   }
@@ -506,8 +504,6 @@ async function carregarPacote(arquivo) {
   limparCartazes();
   conferenciasPacote = [];
   previaDesenhada = false;
-  $('painel-previa').hidden = true;
-  $('btn-previa').setAttribute('aria-expanded', 'false');
   mostrarEtapa(1);
   mostrarProgressoPacote(0);
   statusPacote(`Lendo ${arquivo.name}…`);
@@ -967,12 +963,30 @@ if (window.matchMedia('(display-mode: standalone)').matches || navigator.standal
   const rota = $('rota-safari');
   if (rota) rota.hidden = false;
 }
-$('btn-previa')?.addEventListener('click', () => {
-  const painel = $('painel-previa');
-  if (painel.hidden) { ativarPrevia(); return; }
-  painel.hidden = true;
-  $('btn-previa').setAttribute('aria-expanded', 'false');
+// Opções pouco usadas da pauta nos três pontinhos no topo do vídeo:
+// qualidade, com a escolha lembrada neste aparelho, e página inicial.
+function fecharOpcoesPauta() {
+  const menu = $('menu-opcoes-pauta');
+  if (menu) menu.hidden = true;
+  $('btn-opcoes-pauta')?.setAttribute('aria-expanded', 'false');
+}
+$('btn-opcoes-pauta')?.addEventListener('click', (evento) => {
+  evento.stopPropagation();
+  const menu = $('menu-opcoes-pauta');
+  const abrir = menu.hidden;
+  menu.hidden = !abrir;
+  $('btn-opcoes-pauta').setAttribute('aria-expanded', String(abrir));
 });
+document.addEventListener('click', (evento) => {
+  const menu = $('menu-opcoes-pauta');
+  if (menu && !menu.hidden && !menu.contains(evento.target)) fecharOpcoesPauta();
+});
+document.addEventListener('keydown', (evento) => {
+  if (evento.key === 'Escape') fecharOpcoesPauta();
+});
+for (const botao of document.querySelectorAll('.opcao-qualidade')) {
+  botao.addEventListener('click', fecharOpcoesPauta);
+}
 
 
 // Histórico de textos: título, matéria e legenda guardados
@@ -1571,7 +1585,7 @@ function irParaPasso(idCartao, idTitulo) {
   $(idCartao).scrollIntoView({ behavior: comportamentoRolagem(), block: 'start' });
   $(idTitulo).focus({ preventScroll: true });
 }
-$('btn-trocar-pacote').addEventListener('click', () => { mostrarEtapa(1); irParaPasso('cartao-passo1', 'passo1'); });
+$('btn-pagina-inicial')?.addEventListener('click', () => { fecharOpcoesPauta(); mostrarEtapa(1); irParaPasso('cartao-passo1', 'passo1'); });
 $('btn-outro-pacote').addEventListener('click', () => { mostrarEtapa(1); irParaPasso('cartao-passo1', 'passo1'); });
 $('btn-voltar-pauta')?.addEventListener('click', () => { mostrarEtapa(2); irParaPasso('cartao-pauta', 'passo2'); });
 $('btn-voltar-pauta-final')?.addEventListener('click', () => { mostrarEtapa(2); irParaPasso('cartao-pauta', 'passo2'); });
