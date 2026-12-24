@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.11.0">
-<link rel="modulepreload" href="nucleo.js?v=0.11.0">
+<link rel="stylesheet" href="styles.css?v=0.11.1">
+<link rel="modulepreload" href="nucleo.js?v=0.11.1">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -92,12 +92,14 @@
         </div>
       </div>
       <p id="status-quadro" role="status" aria-live="polite"></p>
+      <p id="aviso-memoria-pauta" role="status" aria-live="polite" hidden></p>
     </div>
   </section>
 
   <section class="fase" id="cartao-retomada" hidden aria-labelledby="titulo-retomada">
     <h2 id="titulo-retomada">Renderização interrompida</h2>
     <p id="texto-retomada" role="status" aria-live="polite"></p>
+    <p id="aviso-memoria-retomada" role="status" aria-live="polite" hidden></p>
     <div class="barra-icones">
     <button id="btn-retomar-render" class="primary" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>Retomar de onde parou</button>
     <button id="btn-descartar-retomada" class="secondary discreto btn-icone" type="button" aria-label="Descartar progresso" title="Descartar progresso"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></svg><span>Descartar</span></button>
@@ -197,7 +199,7 @@
   </div>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
-      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.11.0</span>
+      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.11.1</span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg><span>Atualizar</span></button>
     </div>
   </section>
@@ -211,6 +213,7 @@
     <label class="campo-link so-leitor" for="busca-historico">Buscar</label>
     <input id="busca-historico" type="search" autocomplete="off" placeholder="Manchete, portal ou data">
     <p id="resumo-historico" role="status" aria-live="polite"></p>
+    <p id="aviso-memoria-historico" role="status" aria-live="polite" hidden></p>
     <div class="barra-icones">
       <button id="btn-exportar-historico" class="secondary btn-icone" type="button" aria-label="Exportar histórico" title="Exportar histórico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>Exportar</span></button>
       <button id="btn-importar-historico" class="secondary btn-icone" type="button" aria-label="Importar histórico" title="Importar histórico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>Importar</span></button>
@@ -276,7 +279,7 @@
         </div>
     <div id="painel-ajuda-4" role="tabpanel" data-painel-aba="tema-4" aria-labelledby="aba-ajuda-4" tabindex="0" hidden>
       <h3>Renderização interrompida</h3>
-      <p>Em segundo plano, o iPhone suspende a renderização — nenhum aplicativo web continua renderizando fora da tela. O progresso fica guardado a cada trecho: ao voltar, a renderização continua; se o aplicativo tiver sido encerrado, toque em <strong>Retomar de onde parou</strong>. Na tomada e com a tela acesa, rende mais rápido.</p>
+      <p>Em segundo plano, o iPhone suspende a renderização — nenhum aplicativo web continua renderizando fora da tela. O progresso fica guardado a cada trecho: ao voltar, a renderização continua; se o aplicativo tiver sido encerrado, toque em <strong>Retomar de onde parou</strong>. Quando a tela declara armazenamento em memória nesta sessão, fechar o aplicativo encerra o progresso guardado. Na tomada e com a tela acesa, rende mais rápido.</p>
         </div>
     <div id="painel-ajuda-5" role="tabpanel" data-painel-aba="tema-5" aria-labelledby="aba-ajuda-5" tabindex="0" hidden>
       <h3>Salvar vídeo, cartazes e copiar textos</h3>
@@ -284,7 +287,7 @@
         </div>
     <div id="painel-ajuda-6" role="tabpanel" data-painel-aba="tema-6" aria-labelledby="aba-ajuda-6" tabindex="0" hidden>
       <h3>Histórico</h3>
-      <p>Título, matéria e legenda guardados neste aparelho, sem ZIP, vídeo nem imagens dos cartazes. <strong>Exportar</strong> gera ZIP leve para os Arquivos; <strong>Importar</strong> restaura sem duplicar. O <strong>X vermelho</strong> ao lado de cada pauta tira só ela; <strong>Limpar histórico</strong> tira todas, com confirmação.</p>
+      <p>Título, matéria e legenda guardados neste aparelho, sem ZIP, vídeo nem imagens dos cartazes. <strong>Exportar</strong> gera ZIP leve para os Arquivos e guarda a cópia quando a tela declara histórico em memória nesta sessão; <strong>Importar</strong> restaura sem duplicar. O <strong>X vermelho</strong> ao lado de cada pauta tira só ela; <strong>Limpar histórico</strong> tira todas, com confirmação.</p>
         </div>
     <div id="painel-ajuda-7" role="tabpanel" data-painel-aba="tema-7" aria-labelledby="aba-ajuda-7" tabindex="0" hidden>
       <h3>Temporários</h3>
@@ -338,15 +341,28 @@ window.__renderizadorPronto = false;
     if (recarregar) recarregar.addEventListener('click', function () { location.reload(); });
     var limpar = document.getElementById('btn-limpar-copia');
     if (limpar) limpar.addEventListener('click', function () {
+      // A limpeza alcança somente o Renderizador: o trabalhador de
+      // serviço do escopo desta página e os caches com o prefixo do
+      // aplicativo, preservando os demais projetos da mesma origem.
+      var diretorio = location.pathname.endsWith('/')
+        ? location.pathname
+        : location.pathname.slice(0, location.pathname.lastIndexOf('/') + 1);
+      var escopoAplicativo = new URL(diretorio, location.origin).href;
       var tarefas = [];
       if ('serviceWorker' in navigator) {
         tarefas.push(navigator.serviceWorker.getRegistrations().then(function (registros) {
-          return Promise.all(registros.map(function (r) { return r.unregister(); }));
+          return Promise.all(registros
+            .filter(function (r) { return r.scope === escopoAplicativo; })
+            .map(function (r) { return r.unregister(); }));
         }).catch(function () {}));
       }
       if (window.caches) {
         tarefas.push(caches.keys().then(function (chaves) {
-          return Promise.all(chaves.map(function (c) { return caches.delete(c); }));
+          return Promise.all(chaves
+            .filter(function (c) {
+              return c.startsWith('renderizador-editorial-');
+            })
+            .map(function (c) { return caches.delete(c); }));
         }).catch(function () {}));
       }
       Promise.all(tarefas).then(function () { location.reload(); });
@@ -358,6 +374,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.11.0"></script>
+<script type="module" src="app.js?v=0.11.1"></script>
 </body>
 </html>

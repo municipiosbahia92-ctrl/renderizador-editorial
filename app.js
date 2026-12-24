@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.11.0';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.11.1';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -19,10 +19,37 @@ async function compartilharArquivo(arquivo, titulo) {
     if (erro && erro.name === 'AbortError') return 'cancelado';
     const url = URL.createObjectURL(arquivo);
     const link = document.createElement('a');
-    link.href = url; link.download = arquivo.name; link.click();
-    URL.revokeObjectURL(url);
+    link.href = url; link.download = arquivo.name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    // O endereço permanece válido até o navegador concluir a
+    // entrega do arquivo; a revogação é agendada para depois dela.
+    revogarUrlTemporariaDepois(url);
     return 'baixado';
   }
+}
+
+// Modo de armazenamento em memória declarado na tela, nos pontos em
+// que a retomada e o histórico são oferecidos, com a mesma
+// informação que o relatório registra. Histórico sem banco interno
+// também vive na memória da sessão e entra na mesma declaração.
+let historicoEmMemoria = false;
+function atualizarDeclaracaoModoMemoria() {
+  const declaracao = declaracaoModoMemoria(infoArmazenamento()) ||
+    (historicoEmMemoria
+      ? 'Histórico em memória nesta sessão: fechar o aplicativo ' +
+        'encerra o histórico guardado. Exporte o histórico para ' +
+        'guardar a cópia nos Arquivos.'
+      : null);
+  for (const id of ['aviso-memoria-pauta', 'aviso-memoria-retomada',
+      'aviso-memoria-historico']) {
+    const aviso = $(id);
+    if (!aviso) continue;
+    aviso.textContent = declaracao || '';
+    aviso.hidden = !declaracao;
+  }
+  return declaracao;
 }
 
 // Atualização fora de render: o botão visível busca a versão nova no
@@ -306,7 +333,7 @@ function mensagemNaoConferiu(relatorio, defeitos) {
   return `${nomeados.join(', ')}. O vídeo está preservado.`;
 }
 function limparCartazes() {
-  for (const url of Object.values(cartazesUrls)) URL.revokeObjectURL(url);
+  const urlsAnteriores = Object.values(cartazesUrls);
   cartazesUrls = {};
   cartazesSalvos = {};
   fecharCartazTelaCheia();
@@ -315,6 +342,9 @@ function limparCartazes() {
   for (const id of ['cartazes-salvar-lista']) {
     if ($(id)) $(id).innerHTML = '';
   }
+  // Os endereços dos cartazes são revogados depois de saírem da
+  // tela, com a revogação agendada para depois do uso concluído.
+  for (const url of urlsAnteriores) revogarUrlTemporariaDepois(url);
 }
 function statusCartaz(campo) {
   const peca = PECAS_CARTAZ.find((x) => x.campo === campo);
@@ -470,7 +500,11 @@ function mostrarRetomada(estado) {
   estadoRetomadaAtual = estado;
   const cartao = $('cartao-retomada');
   if (!cartao) return;
-  if (!estado) { cartao.hidden = true; return; }
+  if (!estado) {
+    cartao.hidden = true;
+    atualizarDeclaracaoModoMemoria();
+    return;
+  }
   const pct = estado.totalQuadros
     ? Math.floor(100 * estado.proximoQuadro / estado.totalQuadros) : 0;
   const mesmoPacote = pacoteAtual &&
@@ -489,6 +523,7 @@ function mostrarRetomada(estado) {
         `parou em ${pct}%. Adicione o pacote desta pauta para retomar.`;
   $('btn-retomar-render').hidden = !mesmoPacote || !qualidadeGuardada;
   cartao.hidden = false;
+  atualizarDeclaracaoModoMemoria();
 }
 async function verificarRetomadaDoPacote() {
   const estado = await lerEstadoRetomada().catch(() => null);
@@ -535,6 +570,7 @@ async function carregarPacote(arquivo) {
     await registrarLeituraHistorico(arquivo).catch(() => {});
     mostrarEtapa(2);
     ativarPrevia();
+    atualizarDeclaracaoModoMemoria();
     await verificarRetomadaDoPacote().catch(() => {});
     mostrarProgressoPacote(1);
     statusPacote('');
@@ -945,6 +981,7 @@ $('btn-limpar-diagnostico-entrada').addEventListener('click', () => {
 // sessões anteriores saem como sempre.
 (async () => {
   const estado = await lerEstadoRetomada().catch(() => null);
+  atualizarDeclaracaoModoMemoria();
   if (!estado) { limparSaidasAnteriores().catch(() => {}); return; }
   const pacoteGuardado = await abrirPacoteGuardado().catch(() => null);
   if (pacoteGuardado && !pacoteAtual &&
@@ -1028,11 +1065,15 @@ async function operacaoHistorico(modo, operacao) {
 async function carregarHistorico() {
   try {
     registrosHistorico = await operacaoHistorico('readonly', (loja) => loja.getAll()) || [];
+    historicoEmMemoria = false;
   } catch (_) {
     // Sem o banco interno nesta sessão, o histórico vive na memória e
-    // a exportação continua valendo como cópia nos Arquivos.
+    // a exportação continua valendo como cópia nos Arquivos; o modo
+    // é declarado na tela do histórico.
     registrosHistorico = registrosHistorico || [];
+    historicoEmMemoria = true;
   }
+  atualizarDeclaracaoModoMemoria();
   historicoCarregado = true;
   desenharHistorico();
   return registrosHistorico;
@@ -1041,7 +1082,10 @@ async function guardarRegistroHistorico(registro) {
   const i = registrosHistorico.findIndex((r) => r.id === registro.id);
   if (i >= 0) registrosHistorico[i] = registro; else registrosHistorico.push(registro);
   try { await operacaoHistorico('readwrite', (loja) => loja.put(registro)); }
-  catch (_) { /* fica na memória desta sessão; exportar guarda a cópia */ }
+  catch (_) {
+    historicoEmMemoria = true;
+    atualizarDeclaracaoModoMemoria();
+  }
   desenharHistorico();
   return registro;
 }
@@ -1059,7 +1103,10 @@ async function guardarRegistrosHistorico(registros) {
       for (const registro of registros) loja.put(registro);
       return null;
     });
-  } catch (_) { /* fica na memória desta sessão; exportar guarda a cópia */ }
+  } catch (_) {
+    historicoEmMemoria = true;
+    atualizarDeclaracaoModoMemoria();
+  }
   desenharHistorico();
 }
 async function registrarLeituraHistorico(arquivo) {
@@ -1421,9 +1468,12 @@ async function renderizar(opcoes = {}) {
       },
     });
     const { arquivo, relatorio } = resultadoRender;
-    if (urlVideoPronto) URL.revokeObjectURL(urlVideoPronto);
+    const urlVideoAnterior = urlVideoPronto;
     urlVideoPronto = URL.createObjectURL(arquivo);
     $('video-pronto').src = urlVideoPronto;
+    // O endereço do vídeo anterior é revogado depois de sair da
+    // tela, com a revogação agendada para depois do uso concluído.
+    if (urlVideoAnterior) revogarUrlTemporariaDepois(urlVideoAnterior);
     const esp = relatorio.especificacoes;
     $('resumo-pronto').textContent =
       `${relatorio.pacote.manchete}, ` +

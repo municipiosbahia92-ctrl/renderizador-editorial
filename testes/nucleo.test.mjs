@@ -955,7 +955,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.0');
+  assert.equal(VERSAO_APLICATIVO, '0.11.1');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2478,4 +2478,157 @@ test('MP4 carrega metadados completos nas três famílias, capa, legenda e capí
     assert.deepEqual(analise.trilhas.map((t) => t.nome),
       ['Vídeo', 'Áudio', 'Legenda', 'Capítulos']);
   }
+});
+
+import { readFileSync } from 'node:fs';
+import {
+  VERSOES_FORMATO_COMPATIVEIS, LIMITE_ZIP_PACOTE,
+  PREFIXO_CACHE_APLICATIVO, ehCacheDoAplicativo,
+  cachesAntigosDoAplicativo, ehEscopoDoAplicativo,
+  ATRASO_REVOGACAO_URL_TEMPORARIA_MS, revogarUrlTemporariaDepois,
+  declaracaoModoMemoria, defeitoVersaoFormato, analisarDiretorioCentral,
+} from '../nucleo.js';
+
+const lerArquivoAplicativo = (nome) =>
+  readFileSync(new URL(`../${nome}`, import.meta.url), 'utf8');
+
+test('lista fechada de versões do pacote: 1.1, 1.2 e 1.3 abrem, fora da lista reprova com rota', () => {
+  assert.deepEqual([...VERSOES_FORMATO_COMPATIVEIS], ['1.1', '1.2', '1.3']);
+  for (const versao of VERSOES_FORMATO_COMPATIVEIS) {
+    assert.equal(defeitoVersaoFormato('versão do formato do pacote', versao),
+      null, versao);
+  }
+  const manifesto13 = manifestoCompleto({ versaoFormato: '1.3' });
+  assert.deepEqual(validarManifesto(manifesto13), []);
+  for (const versao of ['1.0', '1.4', '2.0', undefined]) {
+    const manifesto = manifestoCompleto();
+    manifesto.versao_formato = versao;
+    const defeito = validarManifesto(manifesto).find((d) =>
+      d.item === 'versão do formato do pacote');
+    assert.ok(defeito, String(versao));
+    assert.equal(defeito.medido, versao);
+    assert.match(defeito.vigente, /1\.1, 1\.2, 1\.3/);
+    assert.match(defeito.rota, /atualizar o aplicativo/);
+  }
+  const linha = (versao) => ({
+    versao_formato: versao, quadros_por_segundo: 30, largura: 1080,
+    altura: 1920, instante_quadro: 'inicio', duracao_quadros: 60,
+    fim_narracao_quadro: 60, fundo: '#06132b',
+    audio: { arquivo: 'audio/audio-master.wav', amostras: 96000,
+      amostragem_hz: 48000, canais: 2 },
+    camadas: [{ id: 'segmento-001', tipo: 'segmento-video',
+      arquivo: 'midia/segmento-001.mp4', inicio_quadro: 0,
+      fim_quadro: 60, fonte_quadro_inicial: 0,
+      destino: { x: 0, y: 0, largura: 1080, altura: 1401 }, ordem: 1 }],
+  });
+  assert.ok(!validarLinhaDoTempo(linha('1.3')).some((d) =>
+    d.item === 'versão do formato da linha do tempo'));
+  const defeitoLinha = validarLinhaDoTempo(linha('1.4')).find((d) =>
+    d.item === 'versão do formato da linha do tempo');
+  assert.ok(defeitoLinha);
+  assert.equal(defeitoLinha.medido, '1.4');
+  assert.match(defeitoLinha.rota, /atualizar o aplicativo/);
+});
+
+test('ZIP64 é recusado com o limite declarado e a rota do formato vigente', () => {
+  assert.equal(LIMITE_ZIP_PACOTE.entradasMaximas, 65535);
+  assert.equal(LIMITE_ZIP_PACOTE.bytesMaximosPorArquivo, 0xffffffff);
+  assert.match(LIMITE_ZIP_PACOTE.declaracao, /4 GB por arquivo/);
+  assert.match(LIMITE_ZIP_PACOTE.declaracao, /65\.535 entradas/);
+  const eocd = new Uint8Array(22);
+  const vistaEocd = new DataView(eocd.buffer);
+  vistaEocd.setUint32(0, 0x06054b50, true);
+  vistaEocd.setUint16(10, 0xffff, true);
+  assert.throws(() => analisarDiretorioCentral(eocd, eocd.length),
+    (erro) => erro.defeitos[0].medido === 'ZIP64' &&
+      /65\.535 entradas/.test(erro.defeitos[0].vigente) &&
+      /ZIP comum/.test(erro.defeitos[0].rota));
+  const nome = new TextEncoder().encode('manifesto.json');
+  const central = new Uint8Array(46 + nome.length);
+  const vista = new DataView(central.buffer);
+  vista.setUint32(0, 0x02014b50, true);
+  vista.setUint32(24, 0xffffffff, true);
+  vista.setUint16(28, nome.length, true);
+  central.set(nome, 46);
+  assert.throws(() => analisarEntradasCentrais(central, 1),
+    (erro) => erro.defeitos[0].medido === 'ZIP64');
+  const nucleo = lerArquivoAplicativo('nucleo.js');
+  assert.match(nucleo, /relatorio\.limiteZipPacote/);
+  assert.match(nucleo, /relatorio\.versoesFormatoCompativeis/);
+});
+
+test('limpeza de cópia restrita ao escopo e ao prefixo do aplicativo', () => {
+  assert.equal(PREFIXO_CACHE_APLICATIVO, 'renderizador-editorial-');
+  assert.equal(ehCacheDoAplicativo('renderizador-editorial-v0.11.1'), true);
+  assert.equal(ehCacheDoAplicativo('outro-projeto-v1'), false);
+  assert.deepEqual(cachesAntigosDoAplicativo([
+    'renderizador-editorial-v0.11.0', 'renderizador-editorial-v0.11.1',
+    'outro-projeto-v1', 'renderizador-editorial'],
+    'renderizador-editorial-v0.11.1'),
+    ['renderizador-editorial-v0.11.0']);
+  const pagina = 'https://exemplo.github.io/renderizador-editorial/index.html';
+  assert.equal(ehEscopoDoAplicativo(
+    'https://exemplo.github.io/renderizador-editorial/', pagina), true);
+  assert.equal(ehEscopoDoAplicativo(
+    'https://exemplo.github.io/outro-projeto/', pagina), false);
+  assert.equal(ehEscopoDoAplicativo(
+    'https://exemplo.github.io/', pagina), false);
+  const indice = lerArquivoAplicativo('index.html');
+  assert.match(indice, /r\.scope === escopoAplicativo/);
+  assert.match(indice, /c\.startsWith\('renderizador-editorial-'\)/);
+  const trabalhador = lerArquivoAplicativo('sw.js');
+  assert.match(trabalhador,
+    /k\.startsWith\('renderizador-editorial-'\) && k !== CACHE/);
+});
+
+test('endereço temporário só é revogado depois do uso concluído', () => {
+  let agendado = null;
+  const revogados = [];
+  revogarUrlTemporariaDepois('blob:arquivo', {
+    agendar: (funcao, atraso) => { agendado = { funcao, atraso }; },
+    revogar: (url) => revogados.push(url),
+  });
+  assert.equal(agendado.atraso, ATRASO_REVOGACAO_URL_TEMPORARIA_MS);
+  assert.ok(agendado.atraso >= 30000);
+  assert.deepEqual(revogados, []);
+  agendado.funcao();
+  assert.deepEqual(revogados, ['blob:arquivo']);
+  assert.equal(revogarUrlTemporariaDepois(null), null);
+  const aplicativo = lerArquivoAplicativo('app.js');
+  assert.match(aplicativo, /revogarUrlTemporariaDepois\(url\)/);
+  assert.match(aplicativo, /revogarUrlTemporariaDepois\(urlVideoAnterior\)/);
+  assert.doesNotMatch(aplicativo, /URL\.revokeObjectURL/);
+});
+
+test('modo memória é declarado para a tela e some com a área privada', () => {
+  const declaracao = declaracaoModoMemoria({ modo: 'memoria' });
+  assert.match(declaracao, /memória nesta sessão/);
+  assert.match(declaracao, /fechar o aplicativo encerra/);
+  assert.match(declaracao, /Exporte o histórico/);
+  assert.match(declaracao, /Arquivos/);
+  assert.equal(declaracaoModoMemoria(
+    { modo: 'armazenamento-privado' }), null);
+  assert.equal(declaracaoModoMemoria(null), null);
+  const indice = lerArquivoAplicativo('index.html');
+  for (const id of ['aviso-memoria-pauta', 'aviso-memoria-retomada',
+      'aviso-memoria-historico']) {
+    assert.match(indice, new RegExp(`id="${id}"`));
+  }
+  const aplicativo = lerArquivoAplicativo('app.js');
+  assert.match(aplicativo, /atualizarDeclaracaoModoMemoria\(\)/);
+  assert.match(aplicativo, /historicoEmMemoria = true/);
+});
+
+test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
+  assert.equal(VERSAO_APLICATIVO, '0.11.1');
+  assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
+    { versao: '0.11.1' });
+  for (const nome of ['index.html', 'sw.js', 'app.js']) {
+    const conteudo = lerArquivoAplicativo(nome);
+    assert.match(conteudo, /0\.11\.1/, nome);
+    assert.doesNotMatch(conteudo, /0\.11\.0/, nome);
+  }
+  assert.match(lerArquivoAplicativo('sw.js'),
+    /renderizador-editorial-v0\.11\.1/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.1/);
 });

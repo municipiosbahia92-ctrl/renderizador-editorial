@@ -6,9 +6,78 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.11.0';
+export const VERSAO_APLICATIVO = '0.11.1';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
+// Lista fechada das versões do formato do pacote que esta versão do
+// aplicativo lê, no manifesto e na linha do tempo. Versão minor nova
+// só entra na lista de um aplicativo que já lê os campos dela; fora
+// da lista, a abertura reprova com defeito nomeado e rota de
+// atualização do aplicativo. A versão mínima do aplicativo declarada
+// no pacote segue conferida como segunda trava.
+export const VERSOES_FORMATO_COMPATIVEIS = Object.freeze(['1.1', '1.2', '1.3']);
+// Limite declarado do pacote: ZIP comum, sem ZIP64, com teto de
+// 4 GB por arquivo e 65.535 entradas, muito acima do tamanho
+// corrente das produções. O relatório de abertura declara o limite
+// e a recusa de ZIP64 nomeia a rota de gerar o pacote no formato
+// vigente.
+export const LIMITE_ZIP_PACOTE = Object.freeze({
+  tipo: 'ZIP comum, sem ZIP64',
+  bytesMaximosPorArquivo: 0xffffffff,
+  entradasMaximas: 65535,
+  declaracao: 'ZIP comum, sem ZIP64, até 4 GB por arquivo e 65.535 entradas',
+});
+// Prefixo dos caches da cópia local do aplicativo: a limpeza da
+// cópia e a ativação de versão nova alcançam somente caches com
+// este prefixo, preservando os de outros projetos na mesma origem.
+export const PREFIXO_CACHE_APLICATIVO = 'renderizador-editorial-';
+export function ehCacheDoAplicativo(nome) {
+  return typeof nome === 'string' &&
+    nome.startsWith(PREFIXO_CACHE_APLICATIVO);
+}
+export function cachesAntigosDoAplicativo(nomes, cacheVigente) {
+  return (nomes || []).filter((nome) =>
+    ehCacheDoAplicativo(nome) && nome !== cacheVigente);
+}
+// O escopo do trabalhador de serviço do aplicativo é o diretório da
+// página; a limpeza desregistra somente o registro desse escopo.
+export function ehEscopoDoAplicativo(escopo, enderecoPagina) {
+  try {
+    const pagina = new URL(enderecoPagina);
+    const diretorio = pagina.pathname.endsWith('/')
+      ? pagina.pathname
+      : pagina.pathname.slice(0, pagina.pathname.lastIndexOf('/') + 1);
+    return new URL(escopo).href === new URL(diretorio, pagina.origin).href;
+  } catch (_) { return false; }
+}
+// Endereço temporário de arquivo: a revogação é agendada para depois
+// do uso concluído — no download reserva, depois de o navegador
+// concluir a entrega; nos endereços de exibição, depois de saírem
+// da tela. O intervalo seguro mantém o arquivo acessível durante a
+// entrega assíncrona do navegador.
+export const ATRASO_REVOGACAO_URL_TEMPORARIA_MS = 60000;
+export function revogarUrlTemporariaDepois(url, opcoes = {}) {
+  if (!url) return null;
+  const agendar = opcoes.agendar ||
+    ((funcao, atraso) => setTimeout(funcao, atraso));
+  const revogar = opcoes.revogar ||
+    ((endereco) => URL.revokeObjectURL(endereco));
+  const atraso = Number.isFinite(opcoes.atrasoMs)
+    ? opcoes.atrasoMs : ATRASO_REVOGACAO_URL_TEMPORARIA_MS;
+  return agendar(() => revogar(url), atraso);
+}
+// Declaração do modo de armazenamento em memória para a tela, na
+// mesma informação que o relatório registra: com a área privada
+// indisponível, o trabalho vive na memória da sessão, fechar o
+// aplicativo encerra o estado guardado e exportar o histórico
+// guarda a cópia nos Arquivos. Com a área privada disponível, não
+// há declaração e a retomada ao reabrir segue como sempre.
+export function declaracaoModoMemoria(info) {
+  if (!info || info.modo !== 'memoria') return null;
+  return 'Armazenamento em memória nesta sessão: fechar o ' +
+    'aplicativo encerra o progresso guardado. Exporte o histórico ' +
+    'para guardar a cópia nos Arquivos.';
+}
 export const QUADROS_POR_SEGUNDO = 30;
 // Geometria oficial da montagem aprovada: a linha do tempo é declarada
 // em 1080 × 1920 e cada preset desenha essa geometria na escala dele.
@@ -153,7 +222,8 @@ function compararVersao(a, b) {
 // formato 1.1 já entregue segue abrindo sem eles.
 export function formatoComCartazes(manifesto) {
   const versao = manifesto && manifesto.versao_formato;
-  return typeof versao === 'string' && compararVersao(versao, '1.2') >= 0;
+  return VERSOES_FORMATO_COMPATIVEIS.includes(versao) &&
+    compararVersao(versao, '1.2') >= 0;
 }
 // Do formato 1.3 em diante o material do pacote nasce em resolução
 // maior — segmentos, foto inferior, título e selo, marca d'água e
@@ -162,7 +232,16 @@ export function formatoComCartazes(manifesto) {
 // duas, com a ampliação declarada no relatório.
 export function formatoComMaterialMaior(manifesto) {
   const versao = manifesto && manifesto.versao_formato;
-  return typeof versao === 'string' && compararVersao(versao, '1.3') >= 0;
+  return VERSOES_FORMATO_COMPATIVEIS.includes(versao) &&
+    compararVersao(versao, '1.3') >= 0;
+}
+// Defeito nomeado da versão do formato fora da lista fechada, com a
+// rota de atualização do aplicativo; null quando a versão é lida.
+export function defeitoVersaoFormato(item, versao) {
+  if (VERSOES_FORMATO_COMPATIVEIS.includes(versao)) return null;
+  return defeito(item, versao,
+    `uma das versões compatíveis: ${VERSOES_FORMATO_COMPATIVEIS.join(', ')}`,
+    'atualizar o aplicativo com internet e abrir o pacote de novo');
 }
 
 // Metadados descritivos da pauta, verdadeiros e específicos de cada
@@ -637,10 +716,9 @@ export function validarManifesto(manifesto) {
   if (manifesto.formato !== FORMATO_PACOTE) {
     defeitos.push(defeito('formato do manifesto', manifesto.formato, FORMATO_PACOTE));
   }
-  const versao = manifesto.versao_formato;
-  if (typeof versao !== 'string' || versao.split('.')[0] !== VERSAO_FORMATO.split('.')[0]) {
-    defeitos.push(defeito('versão do formato do pacote', versao, `versão maior ${VERSAO_FORMATO.split('.')[0]}`));
-  }
+  const defeitoVersao = defeitoVersaoFormato(
+    'versão do formato do pacote', manifesto.versao_formato);
+  if (defeitoVersao) defeitos.push(defeitoVersao);
   // Do formato 1.2 em diante o pacote carrega os dois cartazes e o
   // nível registrado da pauta. Pacote do formato 1.1 já entregue abre
   // como sempre, sem campo de cartazes e sem a seção deles na tela.
@@ -922,10 +1000,9 @@ export function validarLinhaDoTempo(linha, manifesto = null) {
   if (!linha || typeof linha !== 'object' || Array.isArray(linha)) {
     return [defeito('linha do tempo', typeof linha, 'objeto JSON')];
   }
-  if (String(linha.versao_formato || '').split('.')[0] !== VERSAO_FORMATO.split('.')[0]) {
-    defeitos.push(defeito('versão do formato da linha do tempo', linha.versao_formato,
-      `versão maior ${VERSAO_FORMATO.split('.')[0]}`));
-  }
+  const defeitoVersaoLinha = defeitoVersaoFormato(
+    'versão do formato da linha do tempo', linha.versao_formato);
+  if (defeitoVersaoLinha) defeitos.push(defeitoVersaoLinha);
   for (const [campo, vigente] of [['quadros_por_segundo', QUADROS_POR_SEGUNDO],
       ['largura', LARGURA], ['altura', ALTURA], ['instante_quadro', 'inicio']]) {
     if (linha[campo] !== vigente) defeitos.push(defeito(`linha do tempo.${campo}`, linha[campo], vigente));
@@ -1036,7 +1113,14 @@ export function retanguloCover(origemLargura, origemAltura, destino, movimento =
 }
 
 // Leitura do ZIP pelo diretório central, com acesso direto a cada
-// arquivo: o pacote nunca é carregado inteiro na memória.
+// arquivo: o pacote nunca é carregado inteiro na memória. ZIP64 é
+// recusado com defeito nomeado, declarando o limite vigente do
+// pacote e a rota de gerar o pacote no formato vigente.
+function defeitoZip64() {
+  return new ErroPacote([defeito('estrutura do ZIP', 'ZIP64',
+    LIMITE_ZIP_PACOTE.declaracao,
+    'gerar o pacote no formato vigente, em ZIP comum, e adicionar de novo')]);
+}
 export function analisarDiretorioCentral(bytes, tamanhoArquivo) {
   const vista = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
@@ -1049,7 +1133,7 @@ export function analisarDiretorioCentral(bytes, tamanhoArquivo) {
   const tamanhoCentral = vista.getUint32(eocd + 12, true);
   const inicioCentral = vista.getUint32(eocd + 16, true);
   if (total === 0xffff || tamanhoCentral === 0xffffffff || inicioCentral === 0xffffffff) {
-    throw new ErroPacote([defeito('estrutura do ZIP', 'ZIP64', 'ZIP comum, sem ZIP64')]);
+    throw defeitoZip64();
   }
   const inicioBytes = tamanhoArquivo - bytes.length;
   const central = inicioCentral - inicioBytes;
@@ -1073,6 +1157,10 @@ export function analisarEntradasCentrais(bytes, totalEsperado = null) {
     const extraBytes = vista.getUint16(pos + 30, true);
     const comentarioBytes = vista.getUint16(pos + 32, true);
     const deslocLocal = vista.getUint32(pos + 42, true);
+    if (comprimido === 0xffffffff || tamanho === 0xffffffff ||
+        deslocLocal === 0xffffffff) {
+      throw defeitoZip64();
+    }
     const nome = decodificador.decode(bytes.subarray(pos + 46, pos + 46 + nomeBytes));
     entradas.push({ caminho: nome, flags, metodo, comprimido, tamanho, deslocLocal,
       diretorio: nome.endsWith('/') });
@@ -1286,6 +1374,12 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
     Object.keys(PRESETS_SAIDA).map((id) => [id,
       estimarBytesSaida(manifesto.duracao_segundos, id)]));
   relatorio.formatoPacote = manifesto.versao_formato;
+  relatorio.versoesFormatoCompativeis = [...VERSOES_FORMATO_COMPATIVEIS];
+  relatorio.limiteZipPacote = { ...LIMITE_ZIP_PACOTE };
+  registrar('formato', 'Formato',
+    `Pacote ${manifesto.versao_formato} · compatíveis ` +
+    `${VERSOES_FORMATO_COMPATIVEIS.join(', ')} · ` +
+    `${LIMITE_ZIP_PACOTE.declaracao}.`);
   relatorio.origemMaterial = origemMaterialPacote(manifesto, PRESET_PADRAO);
   await obterRaizArmazenamento();
   relatorio.armazenamentoModo = infoArmazenamento();
@@ -5456,6 +5550,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       hashPacote: pacote.manifesto.hash_pacote,
       hashMontagem: pacote.manifesto.producao.hash_montagem,
       formato: pacote.manifesto.versao_formato,
+      versoesFormatoCompativeis: [...VERSOES_FORMATO_COMPATIVEIS],
+      limiteZipPacote: { ...LIMITE_ZIP_PACOTE },
       origemMaterial: origemMaterialPacote(pacote.manifesto, preset),
       vinhetaFonte: vinhetaFonte
         ? { largura: vinhetaFonte.largura, altura: vinhetaFonte.altura }
