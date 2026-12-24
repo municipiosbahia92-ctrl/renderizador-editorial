@@ -6,12 +6,93 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.9.9';
+export const VERSAO_APLICATIVO = '0.10.0';
 export const FORMATO_PACOTE = 'pacote-render-celular';
-export const VERSAO_FORMATO = '1.2';
+export const VERSAO_FORMATO = '1.3';
 export const QUADROS_POR_SEGUNDO = 30;
+// Geometria oficial da montagem aprovada: a linha do tempo é declarada
+// em 1080 × 1920 e cada preset desenha essa geometria na escala dele.
 export const LARGURA = 1080;
 export const ALTURA = 1920;
+
+// Tabela única dos presets de saída, fonte dos valores lidos pelo
+// seletor, pela calibragem, pelo codificador, pelo controle de
+// orçamento, pela composição, pela conferência e pelo relatório. O
+// editor escolhe na tela da pauta; o padrão é Full HD e a última
+// escolha fica lembrada no aparelho. Full HD mantém a configuração
+// provada no aparelho; 4K pede somente perfil e nível que comportam
+// 2160 × 3840 a 30 fps, com faixa de aceite de densidade de bits por
+// pixel equivalente à do Full HD.
+export const PRESETS_SAIDA = {
+  'full-hd': {
+    id: 'full-hd', nome: 'Full HD', largura: 1080, altura: 1920,
+    escala: 1, quadrosPorSegundo: QUADROS_POR_SEGUNDO,
+    taxaVideoMinimaMbps: 10, taxaVideoMaximaMbps: 12,
+    taxaVideoAlvoMbps: 11, taxaSolicitadaPadraoBps: 29000000,
+    calibracaoTaxasSolicitadasBps: [16000000, 48000000],
+    codecsVideo: ['avc1.640034', 'avc1.640033', 'avc1.640032',
+      'avc1.4d0034', 'avc1.420034'],
+    nivelMinimoCodec: 5.0,
+  },
+  '4k': {
+    id: '4k', nome: '4K', largura: 2160, altura: 3840,
+    escala: 2, quadrosPorSegundo: QUADROS_POR_SEGUNDO,
+    taxaVideoMinimaMbps: 35, taxaVideoMaximaMbps: 45,
+    taxaVideoAlvoMbps: 40, taxaSolicitadaPadraoBps: 105000000,
+    calibracaoTaxasSolicitadasBps: [58000000, 175000000],
+    codecsVideo: ['avc1.640034', 'avc1.640033', 'avc1.4d0034'],
+    nivelMinimoCodec: 5.1,
+  },
+};
+export const PRESET_PADRAO = 'full-hd';
+
+// Resolve um preset pelo id, pelo objeto da tabela ou pela ausência
+// dele, que vale o padrão. Id desconhecido é recusa nomeada: a
+// qualidade escolhida é a que sai, sem troca silenciosa. Os alvos de
+// calibragem e de correção e os limiares do controle nascem da faixa
+// do preset, proporcionais ao alvo dele: no Full HD são os valores
+// provados no aparelho, no 4K os mesmos relativos à faixa dele.
+export function presetSaida(preset = null) {
+  const id = preset == null ? PRESET_PADRAO
+    : typeof preset === 'string' ? preset
+    : preset.id || PRESET_PADRAO;
+  const base = PRESETS_SAIDA[id];
+  if (!base) {
+    throw new ErroPacote([defeito('qualidade de saída', id,
+      Object.values(PRESETS_SAIDA).map((p) => p.nome).join(' ou '),
+      'escolher Full HD ou 4K na tela da pauta')]);
+  }
+  const alvo = base.taxaVideoAlvoMbps;
+  const alvoCalibracao = alvo * 10.8 / 11;
+  const alvoCorrecao = alvo * 10.9 / 11;
+  return { ...base,
+    taxaVideoAlvoBps: Math.round(alvo * 1000000),
+    taxaVideoAlvoCalibracaoMbps: alvoCalibracao,
+    taxaVideoAlvoCorrecaoMbps: alvoCorrecao,
+    limiarSeveroBaixoMbps: alvoCorrecao * 9.65 / 10.9,
+    limiarSeveroAltoMbps: alvoCorrecao * 11.85 / 10.9,
+    faixaMortaBaixaMbps: alvoCorrecao * 10.12 / 10.9,
+    faixaMortaAltaMbps: alvoCorrecao * 11.5 / 10.9,
+    limiarReversaoBaixoMbps: alvoCorrecao * 10 / 10.9,
+    limiarReversaoAltoMbps: alvoCorrecao * 11.65 / 10.9,
+    limiarFechoBaixoMbps: alvoCorrecao * 9.85 / 10.9,
+    solicitacaoMinimaMbps: alvo * 12 / 11,
+    solicitacaoMaximaMbps: alvo * 80 / 11,
+    solicitacaoVinhetaMinimaMbps: alvo * 8 / 11,
+    necessariaMinimaMbps: alvo * 4 / 11,
+    necessariaMaximaMbps: alvo * 16 / 11,
+  };
+}
+
+// Bytes estimados do vídeo entregue num preset, pelo alvo dele com o
+// áudio: é a estimativa da conferência de espaço no aparelho, que
+// nomeia a falta antes de a renderização começar.
+export function estimarBytesSaida(duracaoSegundos, preset = null) {
+  const escolhido = presetSaida(preset);
+  if (!Number.isFinite(duracaoSegundos) || duracaoSegundos <= 0) return 0;
+  return Math.ceil(duracaoSegundos *
+    (escolhido.taxaVideoAlvoMbps * 1000000 / 8 + 128000 / 8));
+}
 
 const SAIDA = {
   video_codec: 'h264', largura: LARGURA, altura: ALTURA,
@@ -73,6 +154,84 @@ function compararVersao(a, b) {
 export function formatoComCartazes(manifesto) {
   const versao = manifesto && manifesto.versao_formato;
   return typeof versao === 'string' && compararVersao(versao, '1.2') >= 0;
+}
+// Do formato 1.3 em diante o material do pacote nasce em resolução
+// maior — segmentos, foto inferior, título e selo, marca d'água e
+// fotografias no dobro — e o mesmo pacote renderiza nas duas
+// qualidades. Pacotes 1.1 e 1.2 seguem abrindo e renderizando nas
+// duas, com a ampliação declarada no relatório.
+export function formatoComMaterialMaior(manifesto) {
+  const versao = manifesto && manifesto.versao_formato;
+  return typeof versao === 'string' && compararVersao(versao, '1.3') >= 0;
+}
+
+// Metadados descritivos da pauta, verdadeiros e específicos de cada
+// vídeo: o pacote declara autor, título e descrição no manifesto e o
+// aplicativo grava os declarados. Pacote sem a declaração usa a
+// manchete que já carrega, a descrição nascida da abertura da matéria
+// e o autor do portal da peça, com a origem de cada campo nomeada
+// para o relatório. Nenhum dado de aparelho, câmera ou localização
+// entra: o que se grava é autoria e contexto da produção.
+export function metadadosDescritivosPacote(pacoteOuManifesto, textos = null) {
+  const manifesto = pacoteOuManifesto && pacoteOuManifesto.manifesto
+    ? pacoteOuManifesto.manifesto : pacoteOuManifesto || {};
+  const textosPacote = textos ||
+    (pacoteOuManifesto && pacoteOuManifesto.textos) || {};
+  const producao = manifesto.producao || {};
+  const declarado = (manifesto.metadados && typeof manifesto.metadados === 'object'
+      ? manifesto.metadados : null) ||
+    (manifesto.descritivos && typeof manifesto.descritivos === 'object'
+      ? manifesto.descritivos : null) ||
+    (producao.metadados && typeof producao.metadados === 'object'
+      ? producao.metadados : {});
+  const texto = (valor) => typeof valor === 'string' && valor.trim()
+    ? valor.trim() : null;
+  const autorDeclarado = texto(declarado.autor);
+  const autor = autorDeclarado ||
+    (producao.portal === 'municipios-bahia' || !producao.portal
+      ? 'Municípios Bahia' : String(producao.portal));
+  const tituloDeclarado = texto(declarado.titulo);
+  const titulo = tituloDeclarado || texto(producao.manchete) || '';
+  let descricao = texto(declarado.descricao) ||
+    texto(declarado.descricao_curta) || texto(declarado.resumo);
+  const descricaoDeclarada = !!descricao;
+  if (!descricao && typeof textosPacote.materia === 'string') {
+    const linhas = textosPacote.materia.split(/\n+/)
+      .map((linha) => linha.trim()).filter(Boolean)
+      .filter((linha) => linha !== titulo);
+    descricao = linhas.slice(0, 2).join(' ').replace(/\s+/g, ' ').trim();
+    if (descricao.length > 300) {
+      const corte = descricao.slice(0, 300);
+      const fimFrase = Math.max(corte.lastIndexOf('. '),
+        corte.lastIndexOf(' '));
+      descricao = corte.slice(0, fimFrase > 120 ? fimFrase + 1 : 300).trim();
+    }
+  }
+  return {
+    autor, titulo, descricao: descricao || titulo,
+    idioma: texto(declarado.idioma) || 'pt-BR',
+    genero: texto(declarado.genero) || 'Jornalismo',
+    copyright: texto(declarado.copyright) || autor,
+    origem: {
+      autor: autorDeclarado ? 'declarado-no-pacote' : 'portal-da-peca',
+      titulo: tituloDeclarado ? 'declarado-no-pacote' : 'manchete-do-pacote',
+      descricao: descricaoDeclarada ? 'declarada-no-pacote'
+        : 'abertura-da-materia-do-pacote',
+    },
+  };
+}
+
+// Origem do material de cada renderização, declarada no relatório:
+// pacote em resolução maior alimenta as duas qualidades; pacote em
+// 1080 renderizado em 4K amplia a composição, e o relatório diz.
+export function origemMaterialPacote(manifesto, preset = null) {
+  const escolhido = presetSaida(preset);
+  if (formatoComMaterialMaior(manifesto)) {
+    return 'material do pacote em resolução maior';
+  }
+  return escolhido.id === '4k'
+    ? 'material do pacote em 1080, ampliação na renderização'
+    : 'material do pacote em 1080';
 }
 // Dimensões lidas do cabeçalho do PNG (assinatura e IHDR), sem
 // decodificar a imagem: é a conferência de presença e tamanho
@@ -475,8 +634,47 @@ export function validarManifesto(manifesto) {
     }
   }
   const saida = manifesto.saida || {};
-  for (const [campo, vigente] of Object.entries(SAIDA)) {
-    if (saida[campo] !== vigente) defeitos.push(defeito(`saída.${campo}`, saida[campo], vigente));
+  if (formatoComMaterialMaior(manifesto)) {
+    // No formato 1.3 a saída declara os presets que o pacote suporta
+    // e o comum às duas qualidades; resolução e faixa de cada preset
+    // vivem na tabela do aplicativo, lida na renderização.
+    const comum = { video_codec: 'h264',
+      quadros_por_segundo: QUADROS_POR_SEGUNDO,
+      espaco_cor: 'bt709-limitado', audio_codec: 'aac', audio_canais: 2,
+      audio_dual_mono: true, audio_amostragem_hz: 48000,
+      audio_taxa_kbps: 128 };
+    for (const [campo, vigente] of Object.entries(comum)) {
+      if (saida[campo] !== vigente) {
+        defeitos.push(defeito(`saída.${campo}`, saida[campo], vigente));
+      }
+    }
+    const presetsDeclarados = saida.presets || manifesto.presets;
+    if (presetsDeclarados != null &&
+        (!Array.isArray(presetsDeclarados) || !presetsDeclarados.length ||
+          presetsDeclarados.some((id) => !PRESETS_SAIDA[id]))) {
+      defeitos.push(defeito('presets declarados do pacote',
+        presetsDeclarados, Object.keys(PRESETS_SAIDA).join(' e ')));
+    }
+  } else {
+    for (const [campo, vigente] of Object.entries(SAIDA)) {
+      if (saida[campo] !== vigente) defeitos.push(defeito(`saída.${campo}`, saida[campo], vigente));
+    }
+  }
+  const metadadosDeclarados = manifesto.metadados || manifesto.descritivos;
+  if (metadadosDeclarados != null) {
+    if (typeof metadadosDeclarados !== 'object' ||
+        Array.isArray(metadadosDeclarados)) {
+      defeitos.push(defeito('metadados do manifesto',
+        typeof metadadosDeclarados, 'objeto com autor, título e descrição'));
+    } else {
+      for (const campo of ['autor', 'titulo', 'descricao']) {
+        const valor = metadadosDeclarados[campo];
+        if (valor != null && !(typeof valor === 'string' && valor.trim())) {
+          defeitos.push(defeito(`metadados.${campo}`, valor,
+            'texto preenchido'));
+        }
+      }
+    }
   }
   const duracao = manifesto.duracao_quadros;
   if (!inteiro(duracao) || duracao <= 0) {
@@ -957,10 +1155,18 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
 
   const bytesDescompactados = [...inventario.values()].reduce((s, a) => s + a.bytes, 0) +
     porCaminho.get('manifesto.json').tamanho;
-  const bytesSaidaEstimados = Math.ceil(manifesto.duracao_segundos *
-    (SAIDA.taxa_video_mbps_alvo * 1000000 / 8 + SAIDA.audio_taxa_kbps * 1000 / 8));
+  // A abertura estima pela qualidade menor, para o pacote abrir e o
+  // seletor aparecer; a conferência de espaço de cada renderização
+  // estima pelo preset escolhido e nomeia a falta antes de começar.
+  const bytesSaidaEstimados = estimarBytesSaida(
+    manifesto.duracao_segundos, PRESET_PADRAO);
   relatorio.bytesDescompactados = bytesDescompactados;
   relatorio.bytesSaidaEstimados = bytesSaidaEstimados;
+  relatorio.bytesSaidaEstimadosPorPreset = Object.fromEntries(
+    Object.keys(PRESETS_SAIDA).map((id) => [id,
+      estimarBytesSaida(manifesto.duracao_segundos, id)]));
+  relatorio.formatoPacote = manifesto.versao_formato;
+  relatorio.origemMaterial = origemMaterialPacote(manifesto, PRESET_PADRAO);
   await obterRaizArmazenamento();
   relatorio.armazenamentoModo = infoArmazenamento();
   if (relatorio.armazenamentoModo.modo === 'armazenamento-privado' &&
@@ -1313,13 +1519,31 @@ async function validarMidiaPacote(pacote, registrar) {
       continue;
     }
     const info = videos.get(camada.arquivo);
-    const esperado = camada.tipo === 'vinheta' ? [1080, 1920] : [720, 934];
+    // Material em resolução maior no formato 1.3: segmentos no dobro
+    // da janela oficial e vinheta como a fonte dela é, declarada com
+    // as dimensões reais. Nos formatos anteriores, as dimensões de
+    // sempre, conferidas exatas.
+    const materialMaior = formatoComMaterialMaior(manifesto);
+    const declarado = manifesto.materiais &&
+      !Array.isArray(manifesto.materiais)
+      ? manifesto.materiais[camada.arquivo] : null;
+    const esperado = declarado &&
+        Number.isInteger(declarado.largura) &&
+        Number.isInteger(declarado.altura)
+      ? [declarado.largura, declarado.altura]
+      : camada.tipo === 'vinheta'
+        ? (materialMaior ? null : [1080, 1920])
+        : (materialMaior ? [1440, 1868] : [720, 934]);
     if (info.formato !== 'avc1' || !info.avcC) {
       defeitos.push(defeito(`codec de ${camada.arquivo}`, info.formato, 'H.264 avc1 com avcC'));
     }
-    if (info.largura !== esperado[0] || info.altura !== esperado[1]) {
+    if (esperado && (info.largura !== esperado[0] || info.altura !== esperado[1])) {
       defeitos.push(defeito(`dimensões de ${camada.arquivo}`, `${info.largura} × ${info.altura}`,
         `${esperado[0]} × ${esperado[1]}`));
+    }
+    if (!esperado && (!(info.largura > 0) || !(info.altura > 0))) {
+      defeitos.push(defeito(`dimensões de ${camada.arquivo}`,
+        `${info.largura} × ${info.altura}`, 'dimensões reais da fonte'));
     }
     if (Math.abs((info.quadrosPorSegundo || 0) - QUADROS_POR_SEGUNDO) > 0.01) {
       defeitos.push(defeito(`taxa de quadros de ${camada.arquivo}`, info.quadrosPorSegundo, QUADROS_POR_SEGUNDO));
@@ -1347,8 +1571,10 @@ async function validarMidiaPacote(pacote, registrar) {
     // memória do aparelho. O desenhador decodifica a fotografia da
     // janela em uso e libera ao sair dela. Ficam guardadas só as
     // imagens fixas da composição: foto inferior, título e marca.
+    const escalaMaterial = formatoComMaterialMaior(manifesto) ? 2 : 1;
     const tarefasImagem = [{ caminho: 'midia/foto-inferior.jpg',
-      esperado: [1080, 519], guardar: true }];
+      esperado: [1080 * escalaMaterial, 519 * escalaMaterial],
+      guardar: true }];
     const vistos = new Set(['midia/foto-inferior.jpg']);
     for (const camada of linha.camadas) {
       if (!['fotografia', 'camada-grafica', 'marca-dagua'].includes(camada.tipo) ||
@@ -1356,7 +1582,8 @@ async function validarMidiaPacote(pacote, registrar) {
       vistos.add(camada.arquivo);
       tarefasImagem.push({ caminho: camada.arquivo,
         esperado: camada.tipo === 'fotografia' ? null
-          : [camada.destino.largura, camada.destino.altura],
+          : [camada.destino.largura * escalaMaterial,
+              camada.destino.altura * escalaMaterial],
         guardar: camada.tipo !== 'fotografia' });
     }
     for (const nome of ['abertura', 'meio', 'fecho']) {
@@ -1640,7 +1867,14 @@ function corComAlfa(cor, alfa = 1) {
 }
 
 // Desenhador da composição: cada quadro nasce das camadas da linha do
-// tempo, na ordem de empilhamento, em Canvas 1080 × 1920.
+// tempo, na ordem de empilhamento, na geometria oficial de
+// 1080 × 1920 desenhada na escala do preset — Full HD 1:1, 4K no
+// dobro, com as mesmas posições, movimentos, opacidades e cortes.
+function escalaDoPreset(presetOuEscala) {
+  if (presetOuEscala == null) return 1;
+  if (typeof presetOuEscala === 'number') return presetOuEscala;
+  return presetSaida(presetOuEscala).escala;
+}
 export class Renderizador {
   constructor(pacote) {
     this.pacote = pacote;
@@ -1727,24 +1961,32 @@ export class Renderizador {
     this.cacheEstatico.clear();
     this.ativasCache = null;
   }
-  _estatica(camada, desenharUmaVez) {
-    let cache = this.cacheEstatico.get(camada.id);
+  _estatica(camada, escala, desenharUmaVez) {
+    // A camada estática nasce no tamanho do destino do preset, uma
+    // única vez por escala: em 4K, foto inferior, degradês, título e
+    // selo, marca d'água e fotografia sem movimento são desenhados
+    // no dobro, e cada quadro copia 1:1 no destino dobrado.
+    const chave = `${camada.id}@${escala}`;
+    let cache = this.cacheEstatico.get(chave);
     if (cache !== undefined) return cache;
     cache = null;
     try {
       const destino = camada.destino;
+      const largura = Math.round(destino.largura * escala);
+      const altura = Math.round(destino.altura * escala);
       const canvas = typeof OffscreenCanvas !== 'undefined'
-        ? new OffscreenCanvas(destino.largura, destino.altura)
+        ? new OffscreenCanvas(largura, altura)
         : document.createElement('canvas');
-      canvas.width = destino.largura;
-      canvas.height = destino.altura;
+      canvas.width = largura;
+      canvas.height = altura;
       const ctxEstatico = canvas.getContext('2d');
       ctxEstatico.imageSmoothingEnabled = true;
       ctxEstatico.imageSmoothingQuality = 'high';
+      if (escala !== 1) ctxEstatico.scale(escala, escala);
       desenharUmaVez(ctxEstatico);
       cache = canvas;
     } catch (_) { cache = null; }
-    this.cacheEstatico.set(camada.id, cache);
+    this.cacheEstatico.set(chave, cache);
     return cache;
   }
   // Caminho direto da vinheta em quadro cheio: quando a
@@ -1763,8 +2005,8 @@ export class Renderizador {
   // chama desenha como sempre. O quadro devolvido continua
   // guardado na fonte: quem chama não fecha, só embrulha num
   // VideoFrame novo com o instante da peça.
-  async quadroDireto(quadro) {
-    const detalhe = await this.quadroDiretoDetalhado(quadro);
+  async quadroDireto(quadro, preset = null) {
+    const detalhe = await this.quadroDiretoDetalhado(quadro, preset);
     return detalhe.quadroFonte;
   }
   // Mesmo caminho direto, nomeando o motivo quando ele não vale:
@@ -1773,7 +2015,8 @@ export class Renderizador {
   // caminho direto tinha sido usado nem por que teria voltado ao
   // canvas. O motivo entra no relatório por cena, para a próxima
   // amostra diagnosticar sem adivinhar.
-  async quadroDiretoDetalhado(quadro) {
+  async quadroDiretoDetalhado(quadro, preset = null) {
+    const escolhido = presetSaida(preset);
     const { linha } = this.pacote;
     if (!inteiro(quadro) || quadro < 0 || quadro >= linha.duracao_quadros) {
       return { quadroFonte: null, motivo: 'quadro-fora-da-peca' };
@@ -1813,18 +2056,26 @@ export class Renderizador {
     const fonte = await fonteVideo.quadro(quadroFonte);
     const largura = fonte.displayWidth || fonte.codedWidth;
     const altura = fonte.displayHeight || fonte.codedHeight;
-    if (largura !== LARGURA || altura !== ALTURA ||
-        fonte.codedWidth !== LARGURA || fonte.codedHeight !== ALTURA ||
+    // O caminho direto vale quando a fonte da vinheta tem exatamente
+    // as dimensões do preset; vinheta em 1080 × 1920 renderizada em
+    // 4K passa pelo desenho ampliado, com o motivo registrado.
+    if (largura !== escolhido.largura || altura !== escolhido.altura ||
+        fonte.codedWidth !== escolhido.largura ||
+        fonte.codedHeight !== escolhido.altura ||
         (fonte.rotation && fonte.rotation !== 0)) {
       return { quadroFonte: null,
         motivo: 'fonte-diferente-do-quadro-cheio',
+        preset: escolhido.nome,
+        esperado: { largura: escolhido.largura,
+          altura: escolhido.altura },
         fonte: { largura, altura, codedWidth: fonte.codedWidth || null,
           codedHeight: fonte.codedHeight || null,
           rotation: fonte.rotation || 0 } };
     }
     return { quadroFonte: fonte, motivo: 'direto' };
   }
-  async desenhar(ctx, quadro) {
+  async desenhar(ctx, quadro, presetOuEscala = null) {
+    const escala = escalaDoPreset(presetOuEscala);
     const { linha } = this.pacote;
     if (!inteiro(quadro) || quadro < 0 || quadro >= linha.duracao_quadros) {
       throw new ErroPacote([defeito('quadro da peça', quadro, `entre 0 e ${linha.duracao_quadros - 1}`)]);
@@ -1847,6 +2098,7 @@ export class Renderizador {
     }
     const camadas = ativas.camadas;
     ctx.save();
+    if (escala !== 1) ctx.scale(escala, escala);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     ctx.imageSmoothingEnabled = true;
@@ -1875,7 +2127,7 @@ export class Renderizador {
       if (opacidade <= 0) continue;
       const destino = camada.destino;
       if (camada.tipo === 'degrade') {
-        const estatica = this._estatica(camada, (ctxEstatico) => {
+        const estatica = this._estatica(camada, escala, (ctxEstatico) => {
           const gradiente = camada.direcao === 'horizontal'
             ? ctxEstatico.createLinearGradient(0, 0, destino.largura, 0)
             : ctxEstatico.createLinearGradient(0, 0, 0, destino.altura);
@@ -1888,7 +2140,8 @@ export class Renderizador {
         if (estatica) {
           ctx.globalAlpha = opacidade;
           ctx.imageSmoothingEnabled = false;
-          ctx.drawImage(estatica, destino.x, destino.y);
+          ctx.drawImage(estatica, destino.x, destino.y,
+            destino.largura, destino.altura);
           ctx.imageSmoothingEnabled = true;
           ctx.globalAlpha = 1;
         } else {
@@ -1939,7 +2192,7 @@ export class Renderizador {
             'fotografia'].includes(camada.tipo) &&
             movimento.escala === 1 && movimento.deslocamentoX === 0 &&
             movimento.deslocamentoY === 0
-          ? this._estatica(camada, (ctxEstatico) => {
+          ? this._estatica(camada, escala, (ctxEstatico) => {
               ctxEstatico.drawImage(fonte, retangulo.x - destino.x,
                 retangulo.y - destino.y, retangulo.largura,
                 retangulo.altura);
@@ -1948,7 +2201,8 @@ export class Renderizador {
         if (estatica) {
           ctx.globalAlpha = opacidade;
           ctx.imageSmoothingEnabled = false;
-          ctx.drawImage(estatica, destino.x, destino.y);
+          ctx.drawImage(estatica, destino.x, destino.y,
+            destino.largura, destino.altura);
           ctx.imageSmoothingEnabled = true;
           ctx.globalAlpha = 1;
         } else if (opacidade >= 1 && exato) {
@@ -2013,9 +2267,11 @@ export class ErroCancelamento extends Error {
   constructor() { super('Renderização cancelada pelo editor.'); this.cancelado = true; }
 }
 
-// Faixa vigente da taxa de vídeo entregue: entre 10 e 12 Mbps, sem
-// passar de 12, porque acima disso as plataformas comprimem de novo
-// e degradam a qualidade. O codificador do aparelho não entrega a
+// Faixa vigente da taxa de vídeo entregue, por preset da tabela
+// única: Full HD entre 10 e 12 Mbps, sem passar de 12, porque acima
+// disso as plataformas comprimem de novo e degradam a qualidade, e
+// 4K entre 35 e 45 Mbps, a mesma densidade de bits por pixel. O
+// codificador do aparelho não entrega a
 // taxa solicitada: entrega uma fração dela que depende do conteúdo
 // E da própria solicitação — a resposta satura, dobrar o pedido não
 // dobra a entrega. As medições reais provaram que nenhuma regra
@@ -2026,33 +2282,22 @@ export class ErroCancelamento extends Error {
 // da peça anterior — acerta um conteúdo e erra o seguinte. A regra
 // universal, que vale para qualquer arquivo, mede ESTE conteúdo,
 // na resolução em que ele vai ser entregue, em duas solicitações
-// que cercam a faixa: a pré-renderização de calibragem desenha
-// janelas reais da peça em 1080 × 1920 uma única vez e codifica os
-// mesmos quadros em duas taxas pedidas, 16 e 48 Mbps. Dos dois
+// que cercam a faixa do preset: a pré-renderização de calibragem
+// desenha janelas reais da peça na resolução do preset uma única
+// vez e codifica os mesmos quadros nas duas taxas pedidas dele —
+// Full HD 16 e 48 Mbps, 4K 58 e 175 Mbps. Dos dois
 // pontos sai a curva de resposta do codificador para este
 // conteúdo — entrega = a × pedido^b, com b medido, não suposto —
 // e dela a solicitação que entrega o alvo. Sem tradução entre
 // resoluções, sem fator guardado, sem herança da peça anterior:
-// cada arquivo se calibra pelo que ele mesmo entrega. Durante a
+// cada arquivo se calibra pelo que ele mesmo entrega, na resolução
+// e nas solicitações do preset escolhido. Durante a
 // renderização completa, uma única vez, o controle de orçamento
 // confere os bytes reais já entregues contra o orçamento total da
 // peça e corrige a solicitação do restante pela mesma curva
 // medida, cedo e com passo proporcional ao déficit — é a garantia
 // universal de fechar na faixa mesmo quando o conteúdo muda de
 // caráter no meio da peça.
-const TAXA_VIDEO_BPS = 11000000;
-const TAXA_VIDEO_SOLICITADA_BPS = 29000000;
-const TAXA_VIDEO_ALVO_MBPS = 11;
-// Alvo da calibragem um pouco abaixo do centro, com margem para o
-// teto duro de 12: o erro restante é o da amostra contra a peça
-// inteira, e errar para baixo o controle de orçamento corrige
-// subindo; passar do teto não tem desfazer.
-const TAXA_VIDEO_ALVO_CALIBRACAO_MBPS = 10.8;
-// Alvo do controle de orçamento durante a renderização: o total
-// que os bytes entregues mais o restante devem fechar.
-const TAXA_VIDEO_ALVO_CORRECAO_MBPS = 10.9;
-const TAXA_VIDEO_MINIMA_MBPS = 10;
-const TAXA_VIDEO_MAXIMA_MBPS = 12;
 const QUADROS_POR_AJUSTE_TAXA_VIDEO = 120;
 const CALIBRACAO_JANELAS = 8;
 // Vinte e quatro quadros por janela bastam para medir a curva
@@ -2061,10 +2306,10 @@ const CALIBRACAO_JANELAS = 8;
 // resolução cheia antes de a peça começar, e o controle de
 // orçamento pelo byte real corrige o resíduo durante a peça.
 const CALIBRACAO_QUADROS_POR_JANELA = 24;
-// As duas solicitações da amostra, cercado a faixa por baixo e por
-// cima: o ponto baixo ancora a curva onde a entrega ainda responde
-// forte ao pedido; o alto mede a saturação deste conteúdo.
-const CALIBRACAO_TAXAS_SOLICITADAS_BPS = [16000000, 48000000];
+// As duas solicitações da amostra de cada preset vivem na tabela
+// única, cercando a faixa dele por baixo e por cima: o ponto baixo
+// ancora a curva onde a entrega ainda responde forte ao pedido; o
+// alto mede a saturação deste conteúdo.
 // Expoente de resposta quando a amostra não mede: meio, o meio da
 // saturação observada no aparelho (entrega crescendo com a raiz do
 // pedido). Só vale se a calibragem falhar.
@@ -2075,21 +2320,29 @@ const TAXA_AUDIO_MAXIMA_KBPS = 145;
 const AMOSTRAGEM_AUDIO = 48000;
 const AMOSTRAS_POR_QUADRO = AMOSTRAGEM_AUDIO / QUADROS_POR_SEGUNDO; // 1600
 
-export function configuracoesVideoCandidatas(taxaSolicitadaBps = TAXA_VIDEO_SOLICITADA_BPS,
-    largura = LARGURA, altura = ALTURA) {
-  // Taxa constante declarada primeiro em todos os perfis e rotas de
+export function configuracoesVideoCandidatas(taxaSolicitadaBps = null,
+    presetOuLargura = null, altura = null) {
+  // Candidatas do preset escolhido, na ordem da tabela: Full HD
+  // mantém as configurações provadas no aparelho; 4K pede High
+  // Profile nível 5.2, depois 5.1, com Main Profile nível 5.2 de
+  // reserva, somente perfil e nível que comportam o quadro. Taxa
+  // constante declarada primeiro em todos os perfis e rotas de
   // aceleração: a variável só entra se nenhuma constante for aceita.
   // A taxa solicitada nasce da curva de resposta deste conteúdo,
-  // medida na pré-renderização de calibragem em resolução cheia:
-  // o Safari entrega uma fração do pedido que varia com a peça e
-  // satura com o próprio pedido, então quem decide é a curva
-  // medida neste arquivo, não uma solicitação fixa.
+  // medida na pré-renderização de calibragem na resolução do preset.
+  const preset = typeof presetOuLargura === 'number'
+    ? presetSaida(presetOuLargura > LARGURA ? '4k' : 'full-hd')
+    : presetSaida(presetOuLargura);
+  const largura = typeof presetOuLargura === 'number'
+    ? presetOuLargura : preset.largura;
+  const alturaQuadro = altura || preset.altura;
+  const taxa = taxaSolicitadaBps || preset.taxaSolicitadaPadraoBps;
   const candidatas = [];
   for (const bitrateMode of ['constant', 'variable']) {
-    for (const codec of ['avc1.640034', 'avc1.640033', 'avc1.640032', 'avc1.4d0034', 'avc1.420034']) {
+    for (const codec of preset.codecsVideo) {
       for (const hardwareAcceleration of ['prefer-hardware', 'no-preference']) {
-        candidatas.push({ codec, width: largura, height: altura,
-          bitrate: taxaSolicitadaBps, framerate: QUADROS_POR_SEGUNDO,
+        candidatas.push({ codec, width: largura, height: alturaQuadro,
+          bitrate: taxa, framerate: preset.quadrosPorSegundo,
           bitrateMode, hardwareAcceleration, latencyMode: 'quality',
           avc: { format: 'avc' },
           colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false } });
@@ -2124,8 +2377,8 @@ export function configuracoesVideoCandidatas(taxaSolicitadaBps = TAXA_VIDEO_SOLI
 // dos primeiros controles. Correção forte e cedo continua
 // existindo para o desvio acumulado grande — projeção bem fora
 // da faixa corrige já, em qualquer ponto, com passo largo —
-// porque é ela que garante fechar entre 10 e 12 Mbps sem passar
-// de 12 mesmo quando a calibragem erra o nível deste conteúdo.
+// porque é ela que garante fechar na faixa do preset sem passar
+// do teto dele mesmo quando a calibragem erra o nível do conteúdo.
 export function distribuicaoCalibracaoTaxaVideo(calibracao,
     quadrosFeitos, totalQuadros, taxaSolicitadaBps) {
   const janelas = calibracao && calibracao.janelasDetalhe;
@@ -2233,10 +2486,10 @@ export function distribuicaoCalibracaoTaxaVideo(calibracao,
   // do piso quando ela não vem.
   if (calibracao.vinheta &&
       Number.isFinite(calibracao.vinheta.taxaSolicitadaLimiteBps)) {
+    const alvoCalibracao = presetSaida(calibracao.preset)
+      .taxaVideoAlvoCalibracaoMbps;
     for (const prevista of normalizadas) {
-      if (prevista.tipo === 'vinheta') {
-        prevista.valor = TAXA_VIDEO_ALVO_CALIBRACAO_MBPS;
-      }
+      if (prevista.tipo === 'vinheta') prevista.valor = alvoCalibracao;
     }
   }
   const mediaTrecho = (inicio, fim) => {
@@ -2339,9 +2592,13 @@ export function decisaoAjusteTaxaVideo(estado) {
     return { ajustar: false, severo: false, direcao: 0,
       motivo: 'sem-projecao' };
   }
-  const severo = projecaoMbps < 9.65 || projecaoMbps > 11.85;
-  const direcao = projecaoMbps < TAXA_VIDEO_ALVO_CORRECAO_MBPS ? 1 : -1;
-  if (projecaoMbps >= 10.12 && projecaoMbps <= 11.5) {
+  // Limiares proporcionais à faixa do preset, lidos da tabela única.
+  const preset = presetSaida(estado && estado.preset);
+  const severo = projecaoMbps < preset.limiarSeveroBaixoMbps ||
+    projecaoMbps > preset.limiarSeveroAltoMbps;
+  const direcao = projecaoMbps < preset.taxaVideoAlvoCorrecaoMbps ? 1 : -1;
+  if (projecaoMbps >= preset.faixaMortaBaixaMbps &&
+      projecaoMbps <= preset.faixaMortaAltaMbps) {
     return { ajustar: false, severo: false, direcao: 0,
       motivo: 'projecao-na-faixa' };
   }
@@ -2362,7 +2619,8 @@ export function decisaoAjusteTaxaVideo(estado) {
   }
   if (estado.direcaoUltimoAjuste &&
       direcao !== estado.direcaoUltimoAjuste && desdeUltimo < 480 &&
-      !(projecaoMbps < 10 || projecaoMbps > 11.65)) {
+      !(projecaoMbps < preset.limiarReversaoBaixoMbps ||
+        projecaoMbps > preset.limiarReversaoAltoMbps)) {
     return { ajustar: false, severo: false, direcao: 0,
       motivo: 'reversao-sem-evidencia' };
   }
@@ -2371,8 +2629,8 @@ export function decisaoAjusteTaxaVideo(estado) {
   // quadro-chave; baixar pelo teto continua valendo, porque
   // passar de 12 não tem desfazer.
   if (Number.isFinite(restantes) && restantes <= 240 &&
-      projecaoMbps < TAXA_VIDEO_ALVO_CORRECAO_MBPS &&
-      !(projecaoMbps < 9.85)) {
+      projecaoMbps < preset.taxaVideoAlvoCorrecaoMbps &&
+      !(projecaoMbps < preset.limiarFechoBaixoMbps)) {
     return { ajustar: false, severo: false, direcao: 0,
       motivo: 'fecho-da-peca' };
   }
@@ -2420,11 +2678,13 @@ export function taxaVideoSolicitadaAjustada(estado) {
       estado.taxaEsperadaRestanteMbps > 0
     ? estado.taxaEsperadaRestanteMbps
     : acumuladaNaVigenteMbps * 0.75 + entregueTrechoMbps * 0.25;
+  const preset = presetSaida(estado.preset);
   const restantes = totalQuadros - quadrosFeitos;
-  const orcamentoBytes = TAXA_VIDEO_ALVO_CORRECAO_MBPS * 1000000 / 8 *
+  const orcamentoBytes = preset.taxaVideoAlvoCorrecaoMbps * 1000000 / 8 *
     (totalQuadros / QUADROS_POR_SEGUNDO) - bytesFeitos;
-  const necessariaMbps = Math.min(16, Math.max(4,
-    orcamentoBytes * 8 / (restantes / QUADROS_POR_SEGUNDO) / 1000000));
+  const necessariaMbps = Math.min(preset.necessariaMaximaMbps,
+    Math.max(preset.necessariaMinimaMbps,
+      orcamentoBytes * 8 / (restantes / QUADROS_POR_SEGUNDO) / 1000000));
   if (!(entregueAgoraMbps > 0) ||
       Math.abs(necessariaMbps / entregueAgoraMbps - 1) < 0.06) {
     return atual;
@@ -2432,7 +2692,8 @@ export function taxaVideoSolicitadaAjustada(estado) {
   const razao = necessariaMbps / entregueAgoraMbps;
   const projecaoMbps = estado.projecaoMbps;
   const severo = (Number.isFinite(projecaoMbps) &&
-      (projecaoMbps < 9.65 || projecaoMbps > 11.85)) ||
+      (projecaoMbps < preset.limiarSeveroBaixoMbps ||
+        projecaoMbps > preset.limiarSeveroAltoMbps)) ||
     razao > 1.45 || razao < 0.68;
   const ajustesFeitos = estado.ajustesFeitos || 0;
   const progresso = quadrosFeitos / totalQuadros;
@@ -2448,7 +2709,7 @@ export function taxaVideoSolicitadaAjustada(estado) {
   // 12 não tem desfazer.
   const subidaTardia = razao > 1 && progresso >= 0.75;
   const projecaoMuitoAbaixoDoPiso = Number.isFinite(projecaoMbps) &&
-    projecaoMbps < 9.65;
+    projecaoMbps < preset.limiarSeveroBaixoMbps;
   let ganho = severo ? 0.9
     : quadrosFeitos <= 240 ? 0.65
     : progresso >= 0.75 ? 0.75
@@ -2476,8 +2737,9 @@ export function taxaVideoSolicitadaAjustada(estado) {
   }
   const fatorPedido = Math.min(tetoSubida, Math.max(tetoDescida,
     Math.pow(razao, ganho / expoente)));
-  const ajustadaMbps = Math.min(80, Math.max(12,
-    atual / 1000000 * fatorPedido));
+  const ajustadaMbps = Math.min(preset.solicitacaoMaximaMbps,
+    Math.max(preset.solicitacaoMinimaMbps,
+      atual / 1000000 * fatorPedido));
   return Math.round(ajustadaMbps * 10) * 100000;
 }
 
@@ -2589,7 +2851,11 @@ export function janelasCalibracaoTaxaVideo(totalQuadros, vinheta = null) {
 // entrega muito sob pedido baixo precisa pedir pouco para
 // entregar o alvo, e limitar é justamente o trabalho dela.
 export function taxaSolicitadaVinhetaDaCalibracao(janelaDetalhe,
-    taxasSolicitadasBps = CALIBRACAO_TAXAS_SOLICITADAS_BPS) {
+    taxasSolicitadasBps = null, preset = null) {
+  const escolhido = presetSaida(preset);
+  if (!taxasSolicitadasBps) {
+    taxasSolicitadasBps = escolhido.calibracaoTaxasSolicitadasBps;
+  }
   const bytes = janelaDetalhe && janelaDetalhe.bytes;
   const quadros = janelaDetalhe && janelaDetalhe.quadros;
   if (!Array.isArray(bytes) || bytes.length < 2 ||
@@ -2617,10 +2883,11 @@ export function taxaSolicitadaVinhetaDaCalibracao(janelaDetalhe,
   const expoente = Math.min(1, Math.max(0.25,
     Math.log(alto.entregueMbps / baixo.entregueMbps) /
     Math.log(alto.solicitadaMbps / baixo.solicitadaMbps)));
-  const solicitadaMbps = Math.min(80, Math.max(8,
-    baixo.solicitadaMbps *
-    Math.pow(TAXA_VIDEO_ALVO_CALIBRACAO_MBPS / baixo.entregueMbps,
-      1 / expoente)));
+  const solicitadaMbps = Math.min(escolhido.solicitacaoMaximaMbps,
+    Math.max(escolhido.solicitacaoVinhetaMinimaMbps,
+      baixo.solicitadaMbps *
+      Math.pow(escolhido.taxaVideoAlvoCalibracaoMbps /
+        baixo.entregueMbps, 1 / expoente)));
   return {
     taxaSolicitadaLimiteBps: Math.round(solicitadaMbps * 10) * 100000,
     expoenteResposta: Number(expoente.toFixed(4)),
@@ -2674,11 +2941,14 @@ export function taxaSolicitadaDaCalibracao(medicao) {
   const expoente = Math.min(1, Math.max(0.25,
     Math.log(alto.entregueMbps / baixo.entregueMbps) /
     Math.log(alto.solicitadaMbps / baixo.solicitadaMbps)));
-  const solicitadaMbps = Math.min(80, Math.max(12,
-    baixo.solicitadaMbps *
-    Math.pow(TAXA_VIDEO_ALVO_CALIBRACAO_MBPS / baixo.entregueMbps,
-      1 / expoente)));
+  const preset = presetSaida(medicao.preset);
+  const solicitadaMbps = Math.min(preset.solicitacaoMaximaMbps,
+    Math.max(preset.solicitacaoMinimaMbps,
+      baixo.solicitadaMbps *
+      Math.pow(preset.taxaVideoAlvoCalibracaoMbps / baixo.entregueMbps,
+        1 / expoente)));
   return {
+    preset: preset.id,
     taxaSolicitadaBps: Math.round(solicitadaMbps * 10) * 100000,
     expoenteResposta: Number(expoente.toFixed(4)),
     medicoes: pontos.map((p) => ({
@@ -2688,9 +2958,10 @@ export function taxaSolicitadaDaCalibracao(medicao) {
 }
 
 // Pré-renderização de calibragem: desenha as janelas reais da peça
-// em 1080 × 1920 — a resolução da entrega, sem tradução entre
-// resoluções — uma única vez, e codifica os mesmos quadros em duas
-// solicitações que cercam a faixa, contando os bytes entregues em
+// na resolução do preset escolhido — a resolução da entrega, sem
+// tradução entre resoluções — uma única vez, e codifica os mesmos
+// quadros nas duas solicitações do preset que cercam a faixa dele,
+// contando os bytes entregues em
 // cada uma, com os de quadro-chave separados. Nada é gravado: o
 // resultado é a curva de resposta deste conteúdo, da qual nasce a
 // solicitação da renderização completa. O progresso avança quadro
@@ -2698,6 +2969,7 @@ export function taxaSolicitadaDaCalibracao(medicao) {
 // acontecendo, sem o vídeo aparecer.
 async function calibrarTaxaVideoPreRenderizacao(opcoes) {
   const { renderizador, totalQuadros, sinal, aoProgressoCalibracao } = opcoes;
+  const preset = presetSaida(opcoes.preset);
   const vinheta = faixaVinhetaDaLinha(
     renderizador && renderizador.pacote && renderizador.pacote.linha,
     totalQuadros);
@@ -2705,12 +2977,13 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
   const totalAmostra = janelas.reduce((t, j) => t + j.quadros, 0);
   if (!totalAmostra) return null;
   const sondagens = await Promise.all(
-    CALIBRACAO_TAXAS_SOLICITADAS_BPS.map((taxa) => sondarConfiguracao(
+    preset.calibracaoTaxasSolicitadasBps.map((taxa) => sondarConfiguracao(
       typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined,
-      configuracoesVideoCandidatas(taxa),
-      'calibragem da taxa de vídeo',
-      `H.264 ${LARGURA} × ${ALTURA} para medir a resposta ` +
-        'deste conteúdo à taxa solicitada')));
+      configuracoesVideoCandidatas(taxa, preset),
+      `calibragem da taxa de vídeo em ${preset.nome}`,
+      `H.264 ${preset.largura} × ${preset.altura} para medir a ` +
+        'resposta deste conteúdo à taxa solicitada',
+      preset.id === '4k' ? 'renderizar em Full HD' : ROTA_SERVIDOR)));
   let erroCalibracao = null;
   const medidores = sondagens.map((config) => {
     const medidor = { config, bytes: 0, bytesChave: 0, quadros: 0,
@@ -2740,9 +3013,9 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
     return medidor;
   });
   const canvas = typeof OffscreenCanvas !== 'undefined'
-    ? new OffscreenCanvas(LARGURA, ALTURA)
+    ? new OffscreenCanvas(preset.largura, preset.altura)
     : document.createElement('canvas');
-  canvas.width = LARGURA; canvas.height = ALTURA;
+  canvas.width = preset.largura; canvas.height = preset.altura;
   const ctx = canvas.getContext('2d');
   let feitos = 0;
   try {
@@ -2758,8 +3031,11 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
         // cópia de canvas; o restante da composição desenha como
         // sempre.
         const direto = renderizador.quadroDireto
-          ? await renderizador.quadroDireto(janela.inicio + i) : null;
-        if (!direto) await renderizador.desenhar(ctx, janela.inicio + i);
+          ? await renderizador.quadroDireto(janela.inicio + i, preset)
+          : null;
+        if (!direto) {
+          await renderizador.desenhar(ctx, janela.inicio + i, preset);
+        }
         // O mesmo quadro desenhado entra nos dois codificadores,
         // num único VideoFrame: desenhar e fotografar o canvas é
         // o custo, medir duas respostas do mesmo quadro é quase
@@ -2830,6 +3106,7 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
       return total + equivalentes * representa / janela.quadros;
     }, 0);
   const traducao = taxaSolicitadaDaCalibracao({
+    preset: preset.id,
     medicoes: medidores.map((medidor, i) => ({
       bytesCalibracao: bytesPonderados(i),
       bytesQuadroChave: 0,
@@ -2841,11 +3118,15 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
     (janela) => janela.tipo === 'vinheta');
   const limiteVinheta = janelaVinheta
     ? taxaSolicitadaVinhetaDaCalibracao(janelaVinheta,
-        medidores.map((m) => m.config.bitrate))
+        medidores.map((m) => m.config.bitrate), preset)
     : null;
   return {
     ...traducao,
-    largura: LARGURA, altura: ALTURA,
+    preset: preset.id, presetNome: preset.nome,
+    largura: preset.largura, altura: preset.altura,
+    faixaTaxaVideoMbps: [preset.taxaVideoMinimaMbps,
+      preset.taxaVideoMaximaMbps],
+    taxasSolicitadasCalibracaoBps: medidores.map((m) => m.config.bitrate),
     janelas: janelas.length, quadrosAmostra: totalAmostra,
     quadrosEntregues: medidores.map((m) => m.quadros),
     janelasDetalhe,
@@ -2878,7 +3159,8 @@ export function configuracoesAudioCandidatas(taxaSolicitadaBps = TAXA_AUDIO_BPS)
   ];
 }
 
-async function sondarConfiguracao(Classe, candidatas, item, vigente) {
+async function sondarConfiguracao(Classe, candidatas, item, vigente,
+    rota = ROTA_SERVIDOR) {
   if (typeof Classe === 'undefined') {
     throw new ErroPacote([defeito(item, 'WebCodecs indisponível', vigente,
       'abrir o aplicativo no Safari atualizado ou renderizar no servidor')]);
@@ -2900,7 +3182,8 @@ async function sondarConfiguracao(Classe, candidatas, item, vigente) {
       if (resultado.supported) return { ...essencial, ...(resultado.config || {}) };
     } catch (_) { /* segue para a seguinte */ }
   }
-  throw new ErroPacote([defeito(item, 'nenhuma configuração aceita pelo aparelho', vigente, ROTA_SERVIDOR)]);
+  throw new ErroPacote([defeito(item,
+    'nenhuma configuração aceita pelo aparelho', vigente, rota)]);
 }
 
 // Construção das caixas do MP4. Cada caixa nasce como Uint8Array
@@ -2912,7 +3195,9 @@ function caixaMp4(tipo, ...partes) {
   const saida = new Uint8Array(tamanho);
   const vista = new DataView(saida.buffer);
   vista.setUint32(0, tamanho);
-  saida.set(new TextEncoder().encode(tipo), 4);
+  // Tipo de caixa é quatro bytes: os descritivos clássicos carregam
+  // o byte © (0xA9), escrito direto, sem codificação multibyte.
+  for (let i = 0; i < 4; i++) saida[4 + i] = tipo.charCodeAt(i) & 0xff;
   let pos = 8;
   for (const parte of corpo) { saida.set(parte, pos); pos += parte.length; }
   return saida;
@@ -2926,8 +3211,22 @@ const u32s = (...valores) => bytesCaixa(valores.length * 4, (v) => {
   valores.forEach((valor, i) => v.setUint32(i * 4, valor >>> 0));
 });
 const MATRIZ_IDENTIDADE = [0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000];
-function caixaMvhd(duracaoMs) {
-  const agora = Math.floor(Date.now() / 1000) + 2082844800;
+// Uma data só no arquivo inteiro: o instante real da renderização,
+// gravado como criação em cada cabeçalho que pede data e no item
+// descritivo de data. O vídeo sai pronto e não sofre modificação
+// depois, então não há data de modificação separada a declarar.
+function instanteMac(criadoEm) {
+  const ms = criadoEm instanceof Date ? criadoEm.getTime()
+    : Date.parse(criadoEm || '');
+  return Math.floor((Number.isFinite(ms) ? ms : Date.now()) / 1000) +
+    2082844800;
+}
+function isoDoInstanteMac(segundosMac) {
+  return segundosMac > 2082844800
+    ? new Date((segundosMac - 2082844800) * 1000).toISOString() : null;
+}
+function caixaMvhd(duracaoMs, criadoEm) {
+  const agora = instanteMac(criadoEm);
   return caixaMp4('mvhd', bytesCaixa(100, (v) => {
     v.setUint32(4, agora); v.setUint32(8, agora);
     v.setUint32(12, 1000); v.setUint32(16, duracaoMs);
@@ -2936,10 +3235,10 @@ function caixaMvhd(duracaoMs) {
     v.setUint32(96, 3);
   }));
 }
-function caixaTkhd(id, duracaoMs, largura, altura, volume) {
+function caixaTkhd(id, duracaoMs, largura, altura, volume, criadoEm) {
   return caixaMp4('tkhd', bytesCaixa(84, (v) => {
     v.setUint32(0, 7);
-    const agora = Math.floor(Date.now() / 1000) + 2082844800;
+    const agora = instanteMac(criadoEm);
     v.setUint32(4, agora); v.setUint32(8, agora);
     v.setUint32(12, id); v.setUint32(20, duracaoMs);
     v.setUint16(36, volume);
@@ -2954,12 +3253,14 @@ function caixaElst(duracaoMs, mediaTime) {
     v.setInt32(12, mediaTime); v.setInt16(16, 1);
   })));
 }
-function caixaMdhd(timescale, duracao) {
-  const agora = Math.floor(Date.now() / 1000) + 2082844800;
+function caixaMdhd(timescale, duracao, criadoEm) {
+  const agora = instanteMac(criadoEm);
   return caixaMp4('mdhd', bytesCaixa(24, (v) => {
     v.setUint32(4, agora); v.setUint32(8, agora);
     v.setUint32(12, timescale); v.setUint32(16, duracao);
-    v.setUint16(20, 0x55c4);
+    // Idioma da faixa em português: 'por' empacotado, a língua real
+    // da narração e da peça.
+    v.setUint16(20, 0x41f2);
   }));
 }
 function caixaHdlr(tipo, nome) {
@@ -2992,18 +3293,56 @@ function tabelaAmostras(amostras) {
       ...amostras.map((a) => bytesCaixa(8, (v) => v.setBigUint64(0, BigInt(a.deslocamento))))),
   ];
 }
-function entradaAvc1(avcC) {
+// Taxa de bits medida do arquivo, declarada na caixa própria do MP4:
+// média e máxima reais das amostras gravadas, iguais ao medido.
+function caixaBtrt(taxas) {
+  if (!taxas) return new Uint8Array(0);
+  return caixaMp4('btrt', u32s(
+    Math.ceil((taxas.maximaBps || taxas.mediaBps || 0) / 8),
+    Math.round(taxas.maximaBps || 0), Math.round(taxas.mediaBps || 0)));
+}
+function taxasMedidasAmostras(amostras, duracaoSegundos, amostrasPorSegundo) {
+  const bytes = amostras.reduce((t, a) => t + (a.tamanho || 0), 0);
+  const mediaBps = duracaoSegundos > 0
+    ? bytes * 8 / duracaoSegundos : 0;
+  // Máxima de um segundo: a maior janela de amostras somando um
+  // segundo da faixa, em bits por segundo.
+  let maximaBps = mediaBps;
+  let inicio = 0;
+  let bytesJanela = 0;
+  let tempoJanela = 0;
+  const duracaoAmostra = (a) => a.duracaoAmostras
+    ? a.duracaoAmostras / amostrasPorSegundo : 1 / QUADROS_POR_SEGUNDO;
+  for (let fim = 0; fim < amostras.length; fim++) {
+    bytesJanela += amostras[fim].tamanho || 0;
+    tempoJanela += duracaoAmostra(amostras[fim]);
+    while (tempoJanela > 1 && inicio < fim) {
+      bytesJanela -= amostras[inicio].tamanho || 0;
+      tempoJanela -= duracaoAmostra(amostras[inicio]);
+      inicio++;
+    }
+    if (tempoJanela > 0) {
+      maximaBps = Math.max(maximaBps, bytesJanela * 8 / tempoJanela);
+    }
+  }
+  return { mediaBps: Math.round(mediaBps),
+    maximaBps: Math.round(maximaBps), bytes };
+}
+function entradaAvc1(avcC, preset = null, taxas = null) {
+  const escolhido = presetSaida(preset);
+  // Cor SDR declarada integralmente, como codificada: primárias,
+  // transferência e matriz BT.709, faixa limitada, pixel quadrado.
   const colr = caixaMp4('colr', new TextEncoder().encode('nclx'),
     bytesCaixa(7, (v) => { v.setUint16(0, 1); v.setUint16(2, 1); v.setUint16(4, 1); }));
   const pasp = caixaMp4('pasp', u32s(1, 1));
   return caixaMp4('avc1', bytesCaixa(78, (v) => {
     v.setUint16(6, 1);
-    v.setUint16(24, LARGURA); v.setUint16(26, ALTURA);
+    v.setUint16(24, escolhido.largura); v.setUint16(26, escolhido.altura);
     v.setUint32(28, 0x00480000); v.setUint32(32, 0x00480000);
     v.setUint16(40, 1); v.setUint16(74, 0x0018); v.setInt16(76, -1);
-  }), caixaMp4('avcC', avcC), colr, pasp);
+  }), caixaMp4('avcC', avcC), colr, pasp, caixaBtrt(taxas));
 }
-function descritorEsds() {
+function descritorEsds(taxas = null) {
   // Descrição AAC explícita: perfil LC, 48 kHz, 2 canais. A
   // descrição entregue pelo codificador é registrada no relatório,
   // e o arquivo declara esta, conferível em qualquer reprodutor.
@@ -3013,7 +3352,8 @@ function descritorEsds() {
   decoderConfig[0] = 0x04; decoderConfig[1] = 13;
   decoderConfig[2] = 0x40; decoderConfig[3] = 0x15;
   const vista = new DataView(decoderConfig.buffer);
-  vista.setUint32(7, TAXA_AUDIO_BPS); vista.setUint32(11, TAXA_AUDIO_BPS);
+  vista.setUint32(7, Math.round((taxas && taxas.maximaBps) || TAXA_AUDIO_BPS));
+  vista.setUint32(11, Math.round((taxas && taxas.mediaBps) || TAXA_AUDIO_BPS));
   const slConfig = new Uint8Array([0x06, 0x01, 0x02]);
   const es = new Uint8Array(2 + 3 + decoderConfig.length + decSpecific.length + slConfig.length);
   es[0] = 0x03; es[1] = es.length - 2;
@@ -3023,18 +3363,75 @@ function descritorEsds() {
   es.set(slConfig, 5 + decoderConfig.length + decSpecific.length);
   return caixaMp4('esds', u32s(0), es);
 }
-function entradaMp4a() {
+function entradaMp4a(taxas = null) {
   return caixaMp4('mp4a', bytesCaixa(28, (v) => {
     v.setUint16(6, 1);
     v.setUint16(16, 2); v.setUint16(18, 16);
     v.setUint32(24, AMOSTRAGEM_AUDIO * 65536);
-  }), descritorEsds());
+  }), descritorEsds(taxas), caixaBtrt(taxas));
+}
+
+// Metadados descritivos gravados na caixa própria do MP4, nas duas
+// qualidades e também ao renderizar pacote antigo: autor do portal
+// como marca interna de autoria, título da pauta, descrição factual,
+// data única da renderização, codificador real com a versão, gênero
+// jornalismo, copyright do portal e comentário com o preset usado.
+export function montarMetadadosArquivo(descritivos, preset = null,
+    criadoEm = new Date()) {
+  const escolhido = presetSaida(preset);
+  const base = descritivos || {};
+  const criado = criadoEm instanceof Date ? new Date(criadoEm)
+    : new Date(criadoEm);
+  // Segundos inteiros: a mesma data nos cabeçalhos e no descritivo.
+  if (!Number.isNaN(criado.getTime())) criado.setMilliseconds(0);
+  return {
+    autor: base.autor || 'Municípios Bahia',
+    titulo: base.titulo || '',
+    descricao: base.descricao || base.titulo || '',
+    idioma: base.idioma || 'pt-BR',
+    genero: base.genero || 'Jornalismo',
+    copyright: base.copyright || base.autor || 'Municípios Bahia',
+    criadoEm: Number.isNaN(criado.getTime())
+      ? new Date().toISOString() : criado.toISOString(),
+    codificador: `Renderizador Editorial ${VERSAO_APLICATIVO}`,
+    comentario: escolhido.nome,
+    preset: escolhido.id, presetNome: escolhido.nome,
+    ...(base.origem ? { origem: base.origem } : {}),
+  };
+}
+function caixaMetadadosDescritivos(metadados) {
+  if (!metadados) return new Uint8Array(0);
+  const item = (tipo, valor) => valor
+    ? caixaMp4(tipo, caixaMp4('data', u32s(1, 0),
+        new TextEncoder().encode(String(valor))))
+    : new Uint8Array(0);
+  const ilst = caixaMp4('ilst',
+    item('©nam', metadados.titulo),
+    item('©ART', metadados.autor),
+    item('desc', metadados.descricao),
+    item('©day', metadados.criadoEm),
+    item('©too', metadados.codificador),
+    item('©gen', metadados.genero),
+    item('cprt', metadados.copyright),
+    item('©cmt', metadados.comentario));
+  const hdlr = caixaMp4('hdlr', bytesCaixa(24, (v, b) => {
+    b.set(new TextEncoder().encode('mdir'), 8);
+    b.set(new TextEncoder().encode('appl'), 16);
+  }));
+  return caixaMp4('udta', caixaMp4('meta', u32s(0), hdlr, ilst));
 }
 
 // Monta o moov a partir das tabelas medidas: amostras de vídeo com
 // quadro de apresentação e marca de quadro-chave, amostras de áudio
-// com duração em amostras e o deslocamento inicial (priming).
-export function construirMoov({ duracaoQuadros, video, audio }) {
+// com duração em amostras e o deslocamento inicial (priming), os
+// metadados técnicos do preset e do fluxo medido e os descritivos da
+// pauta. O moov nasce antes dos dados de mídia no arquivo final.
+export function construirMoov({ duracaoQuadros, video, audio,
+    preset = null, metadados = null, criadoEm = null,
+    preenchimentoBytes = 0 }) {
+  const escolhido = presetSaida(preset);
+  const criado = criadoEm || (metadados && metadados.criadoEm) ||
+    new Date().toISOString();
   const duracaoMs = Math.round(duracaoQuadros * 1000 / QUADROS_POR_SEGUNDO);
   const escalaVideo = QUADROS_POR_SEGUNDO * 1000;
   const deltaVideo = 1000;
@@ -3055,34 +3452,64 @@ export function construirMoov({ duracaoQuadros, video, audio }) {
   const stss = chaves.length && chaves.length < video.amostras.length
     ? caixaMp4('stss', u32s(0, chaves.length), ...chaves.map((c) => u32s(c)))
     : new Uint8Array(0);
+  const taxasVideo = taxasMedidasAmostras(video.amostras,
+    duracaoQuadros / QUADROS_POR_SEGUNDO, QUADROS_POR_SEGUNDO);
   const trakVideo = caixaMp4('trak',
-    caixaTkhd(1, duracaoMs, LARGURA, ALTURA, 0),
+    caixaTkhd(1, duracaoMs, escolhido.largura, escolhido.altura, 0, criado),
     caixaElst(duracaoMs, ajuste),
     caixaMp4('mdia',
-      caixaMdhd(escalaVideo, duracaoQuadros * deltaVideo),
+      caixaMdhd(escalaVideo, duracaoQuadros * deltaVideo, criado),
       caixaHdlr('vide', 'VideoHandler'),
       caixaMp4('minf',
         caixaMp4('vmhd', bytesCaixa(12, (v) => v.setUint32(0, 1))),
         caixaDinf(),
         caixaMp4('stbl',
-          caixaMp4('stsd', u32s(0, 1), entradaAvc1(video.avcC)),
+          caixaMp4('stsd', u32s(0, 1),
+            entradaAvc1(video.avcC, escolhido, taxasVideo)),
           tabelaStts(video.amostras.map(() => deltaVideo)),
           ctts, stss, ...tabelaAmostras(video.amostras)))));
   const duracaoAudioMedia = audio.amostras.reduce((s, a) => s + a.duracaoAmostras, 0);
+  const taxasAudio = taxasMedidasAmostras(audio.amostras,
+    duracaoAudioMedia / AMOSTRAGEM_AUDIO, AMOSTRAGEM_AUDIO);
   const trakAudio = caixaMp4('trak',
-    caixaTkhd(2, duracaoMs, 0, 0, 0x0100),
+    caixaTkhd(2, duracaoMs, 0, 0, 0x0100, criado),
     caixaElst(duracaoMs, audio.primingAmostras || 0),
     caixaMp4('mdia',
-      caixaMdhd(AMOSTRAGEM_AUDIO, duracaoAudioMedia),
+      caixaMdhd(AMOSTRAGEM_AUDIO, duracaoAudioMedia, criado),
       caixaHdlr('soun', 'SoundHandler'),
       caixaMp4('minf',
         caixaMp4('smhd', bytesCaixa(8, () => {})),
         caixaDinf(),
         caixaMp4('stbl',
-          caixaMp4('stsd', u32s(0, 1), entradaMp4a()),
+          caixaMp4('stsd', u32s(0, 1), entradaMp4a(taxasAudio)),
           tabelaStts(audio.amostras.map((a) => a.duracaoAmostras)),
           ...tabelaAmostras(audio.amostras)))));
-  return caixaMp4('moov', caixaMvhd(duracaoMs), trakVideo, trakAudio);
+  const preenchimento = preenchimentoBytes >= 8
+    ? caixaMp4('free', new Uint8Array(preenchimentoBytes - 8))
+    : new Uint8Array(0);
+  return caixaMp4('moov', caixaMvhd(duracaoMs, criado), trakVideo,
+    trakAudio, caixaMetadadosDescritivos(metadados), preenchimento);
+}
+
+// Espaço do moov reservado antes dos dados de mídia, para o índice
+// nascer antes do mdat sem mover o arquivo depois: o tamanho máximo
+// das tabelas desta peça — cada quadro com suas linhas, cada amostra
+// de áudio prevista, descrição do codificador com folga e os
+// metadados descritivos já conhecidos — mais uma margem. O moov real
+// fecha dentro da reserva e o restante vira preenchimento interno.
+export function tamanhoReservaMoov({ duracaoQuadros, amostrasAudio = 0,
+    preset = null, metadados = null, criadoEm = null }) {
+  const quadros = Math.max(1, duracaoQuadros || 1);
+  const video = { avcC: new Uint8Array(256),
+    amostras: Array.from({ length: quadros }, (_, i) => ({
+      tamanho: 0, deslocamento: 0, quadro: i + (i === 0 ? 1 : 0),
+      chave: i < quadros - 1 })) };
+  const audio = { primingAmostras: 0,
+    amostras: Array.from({ length: Math.max(1, amostrasAudio) },
+      (_, i) => ({ tamanho: 0, deslocamento: 0,
+        duracaoAmostras: i % 2 ? 1023 : 1024 })) };
+  return construirMoov({ duracaoQuadros: quadros, video, audio, preset,
+    metadados, criadoEm }).length + 16;
 }
 export function caixaFtyp() {
   return caixaMp4('ftyp', new TextEncoder().encode('isom'), u32s(512),
@@ -3096,6 +3523,42 @@ export function analisarMoovCompleto(bytes) {
   const vista = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const moov = caixasMp4(bytes).find((c) => c.tipo === 'moov') ||
     { tipo: 'moov', inicio: 0, tamanho: bytes.length, dados: 0, fim: bytes.length };
+  const filhasMoov = caixasMp4(bytes, moov.dados, moov.fim);
+  const mvhd = filhasMoov.find((c) => c.tipo === 'mvhd');
+  const cabecalhoFilme = mvhd ? {
+    criadoEm: isoDoInstanteMac(vista.getUint32(mvhd.dados + 4)),
+    modificadoEm: isoDoInstanteMac(vista.getUint32(mvhd.dados + 8)),
+    timescale: vista.getUint32(mvhd.dados + 12),
+    duracao: vista.getUint32(mvhd.dados + 16),
+    duracaoSegundos: vista.getUint32(mvhd.dados + 12)
+      ? vista.getUint32(mvhd.dados + 16) /
+        vista.getUint32(mvhd.dados + 12) : 0,
+  } : null;
+  // Descritivos lidos da caixa de metadados, item a item.
+  const descritivos = {};
+  const udta = filhasMoov.find((c) => c.tipo === 'udta');
+  const meta = udta
+    ? caixasMp4(bytes, udta.dados, udta.fim).find((c) => c.tipo === 'meta')
+    : null;
+  const ilst = meta
+    ? caixasMp4(bytes, meta.dados + 4, meta.fim)
+        .find((c) => c.tipo === 'ilst') : null;
+  if (ilst) {
+    const nomes = { '©nam': 'titulo', '©ART': 'autor', '©aut': 'autor',
+      desc: 'descricao', '©des': 'descricao', '©day': 'criadoEm',
+      '©too': 'codificador', '©gen': 'genero', cprt: 'copyright',
+      '©cmt': 'comentario' };
+    for (const item of caixasMp4(bytes, ilst.dados, ilst.fim)) {
+      const nome = nomes[item.tipo];
+      if (!nome || descritivos[nome]) continue;
+      const dados = caixasMp4(bytes, item.dados, item.fim)
+        .find((c) => c.tipo === 'data');
+      if (dados && dados.fim > dados.dados + 8) {
+        descritivos[nome] = new TextDecoder('utf-8')
+          .decode(bytes.subarray(dados.dados + 8, dados.fim));
+      }
+    }
+  }
   const trilhas = [];
   for (const trak of caixasMp4(bytes, moov.dados, moov.fim).filter((c) => c.tipo === 'trak')) {
     const hdlr = caminhoCaixas(bytes, trak, ['mdia', 'hdlr']);
@@ -3105,6 +3568,21 @@ export function analisarMoovCompleto(bytes) {
     const versaoMdhd = vista.getUint8(mdhd.dados);
     const timescale = vista.getUint32(mdhd.dados + (versaoMdhd === 1 ? 20 : 12));
     const duracaoMedia = vista.getUint32(mdhd.dados + (versaoMdhd === 1 ? 24 : 16));
+    const idiomaCodigo = vista.getUint16(
+      mdhd.dados + (versaoMdhd === 1 ? 32 : 20));
+    const idioma = [10, 5, 0].map((desloc) =>
+      String.fromCharCode(((idiomaCodigo >> desloc) & 0x1f) + 0x60))
+      .join('');
+    const tkhd = acharCaixa(bytes, trak, 'tkhd');
+    const cabecalhoTrilha = tkhd ? {
+      criadoEm: isoDoInstanteMac(vista.getUint32(tkhd.dados + 4)),
+      modificadoEm: isoDoInstanteMac(vista.getUint32(tkhd.dados + 8)),
+      duracaoMs: vista.getUint32(tkhd.dados + 20),
+      matriz: Array.from({ length: 9 }, (_, i) =>
+        vista.getUint32(tkhd.dados + 40 + i * 4)),
+      largura: vista.getUint32(tkhd.dados + 76) / 65536,
+      altura: vista.getUint32(tkhd.dados + 80) / 65536,
+    } : null;
     const stbl = caminhoCaixas(bytes, trak, ['mdia', 'minf', 'stbl']);
     const stsd = acharCaixa(bytes, stbl, 'stsd');
     const entradaInicio = stsd.dados + 8;
@@ -3156,6 +3634,9 @@ export function analisarMoovCompleto(bytes) {
       ? { duracaoMs: vista.getUint32(elst.dados + 8), mediaTime: vista.getInt32(elst.dados + 12) }
       : null;
     const trilha = { manipulador, formato, timescale, duracaoMedia,
+      idioma, cabecalhoTrilha,
+      criadoEm: isoDoInstanteMac(
+        vista.getUint32(mdhd.dados + (versaoMdhd === 1 ? 4 : 4))),
       totalAmostras, bytesAmostras: tamanhos.reduce((s, t) => s + t, 0),
       tamanhos, deslocamentos, duracoes, edicao,
       duracaoSegundos: timescale ? duracaoMedia / timescale : 0 };
@@ -3166,7 +3647,26 @@ export function analisarMoovCompleto(bytes) {
       trilha.altura = vista.getUint16(entradaInicio + 34);
       const tamanhoEntrada = vista.getUint32(entradaInicio);
       for (const filha of caixasMp4(bytes, entradaInicio + 86, entradaInicio + tamanhoEntrada)) {
-        if (filha.tipo === 'avcC') trilha.avcC = bytes.slice(filha.dados, filha.fim);
+        if (filha.tipo === 'avcC') {
+          trilha.avcC = bytes.slice(filha.dados, filha.fim);
+          if (trilha.avcC.length >= 4) {
+            trilha.perfilCodec = trilha.avcC[1];
+            trilha.nivelCodec = trilha.avcC[3] / 10;
+            trilha.codec = `avc1.${[trilha.avcC[1], trilha.avcC[2],
+              trilha.avcC[3]].map((b) =>
+              b.toString(16).padStart(2, '0')).join('')}`;
+          }
+        }
+        if (filha.tipo === 'btrt') {
+          trilha.taxaDeclarada = {
+            bufferBytes: vista.getUint32(filha.dados),
+            maximaBps: vista.getUint32(filha.dados + 4),
+            mediaBps: vista.getUint32(filha.dados + 8) };
+        }
+        if (filha.tipo === 'pasp') {
+          trilha.pixel = { largura: vista.getUint32(filha.dados),
+            altura: vista.getUint32(filha.dados + 4) };
+        }
         if (filha.tipo === 'colr') {
           trilha.cor = { tipo: new TextDecoder('latin1').decode(bytes.subarray(filha.dados, filha.dados + 4)),
             primarias: vista.getUint16(filha.dados + 4),
@@ -3205,10 +3705,26 @@ export function analisarMoovCompleto(bytes) {
     if (manipulador === 'soun') {
       trilha.canais = vista.getUint16(entradaInicio + 24);
       trilha.amostragemHz = vista.getUint32(entradaInicio + 32) / 65536;
+      const tamanhoEntrada = vista.getUint32(entradaInicio);
+      for (const filha of caixasMp4(bytes, entradaInicio + 36,
+          entradaInicio + tamanhoEntrada)) {
+        if (filha.tipo === 'btrt') {
+          trilha.taxaDeclarada = {
+            bufferBytes: vista.getUint32(filha.dados),
+            maximaBps: vista.getUint32(filha.dados + 4),
+            mediaBps: vista.getUint32(filha.dados + 8) };
+        }
+        if (filha.tipo === 'esds' && filha.fim - filha.dados >= 24) {
+          // Taxas declaradas no descritor AAC, máxima e média.
+          trilha.taxaDescritor = {
+            maximaBps: vista.getUint32(filha.dados + 16),
+            mediaBps: vista.getUint32(filha.dados + 20) };
+        }
+      }
     }
     trilhas.push(trilha);
   }
-  return { trilhas,
+  return { trilhas, cabecalhoFilme, metadadosDescritivos: descritivos,
     video: trilhas.find((t) => t.manipulador === 'vide') || null,
     audio: trilhas.find((t) => t.manipulador === 'soun') || null };
 }
@@ -3233,13 +3749,23 @@ export async function analisarMp4CompletoArquivo(arquivo) {
   return { ...analisarMoovCompleto(moov), caixasTopo, bytesArquivo: arquivo.size };
 }
 
-// Montador em fluxo: grava ftyp e o cabeçalho do mdat, recebe as
-// amostras codificadas na ordem de chegada e fecha com o tamanho
-// do mdat corrigido e o moov escrito a partir das tabelas medidas.
+// Montador em fluxo: grava ftyp, reserva o espaço do moov antes dos
+// dados de mídia e o cabeçalho do mdat, recebe as amostras
+// codificadas na ordem de chegada e fecha com o tamanho do mdat
+// corrigido e o moov escrito na reserva, a partir das tabelas
+// medidas — índice antes do mdat, sem mover o arquivo depois.
 export class MontadorMp4 {
-  constructor(escrever) {
+  constructor(escrever, opcoes = {}) {
     this.escrever = escrever; // async (posicao, bytes) => void
+    this.preset = presetSaida(opcoes.preset);
+    this.metadados = opcoes.metadados || null;
+    this.criadoEm = opcoes.criadoEm ||
+      (this.metadados && this.metadados.criadoEm) || null;
+    this.duracaoQuadros = opcoes.duracaoQuadros || 0;
+    this.amostrasAudioPrevistas = opcoes.amostrasAudioPrevistas || 0;
     this.posicao = 0;
+    this.inicioMoov = 0;
+    this.reservaMoovBytes = 0;
     this.inicioMdat = 0;
     this.video = { amostras: [], avcC: null };
     this.audio = { amostras: [], primingAmostras: 0 };
@@ -3259,11 +3785,36 @@ export class MontadorMp4 {
     this.escritas = 0;
     this.avisosDrenagem = [];
   }
-  async iniciar() {
+  async iniciar(opcoes = {}) {
+    if (opcoes.preset) this.preset = presetSaida(opcoes.preset);
+    if (opcoes.metadados) this.metadados = opcoes.metadados;
+    if (opcoes.criadoEm) this.criadoEm = opcoes.criadoEm;
+    if (opcoes.duracaoQuadros) this.duracaoQuadros = opcoes.duracaoQuadros;
+    if (opcoes.amostrasAudioPrevistas) {
+      this.amostrasAudioPrevistas = opcoes.amostrasAudioPrevistas;
+    }
+    if (!this.criadoEm) {
+      this.criadoEm = (this.metadados && this.metadados.criadoEm) ||
+        new Date().toISOString();
+    }
+    if (!this.metadados) {
+      this.metadados = montarMetadadosArquivo(null, this.preset,
+        this.criadoEm);
+    }
     const ftyp = caixaFtyp();
     await this.escrever(0, ftyp);
     this.escritas++;
-    this.inicioMdat = ftyp.length;
+    this.inicioMoov = ftyp.length;
+    this.reservaMoovBytes = tamanhoReservaMoov({
+      duracaoQuadros: this.duracaoQuadros,
+      amostrasAudio: this.amostrasAudioPrevistas ||
+        Math.ceil((this.duracaoQuadros * AMOSTRAS_POR_QUADRO) / 1024) + 4,
+      preset: this.preset, metadados: this.metadados,
+      criadoEm: this.criadoEm });
+    await this.escrever(this.inicioMoov,
+      caixaMp4('free', new Uint8Array(this.reservaMoovBytes - 8)));
+    this.escritas++;
+    this.inicioMdat = this.inicioMoov + this.reservaMoovBytes;
     const cabecalho = new Uint8Array(16);
     const vista = new DataView(cabecalho.buffer);
     vista.setUint32(0, 1);
@@ -3369,11 +3920,27 @@ export class MontadorMp4 {
     vista.setBigUint64(8, BigInt(tamanhoMdat));
     await this.escrever(this.inicioMdat, cabecalho);
     this.escritas++;
-    const moov = construirMoov({ duracaoQuadros, video: this.video, audio: this.audio });
-    await this.escrever(this.posicao, moov);
+    const moovSemPreenchimento = construirMoov({ duracaoQuadros,
+      video: this.video, audio: this.audio, preset: this.preset,
+      metadados: this.metadados, criadoEm: this.criadoEm });
+    const preenchimento = this.reservaMoovBytes -
+      moovSemPreenchimento.length;
+    if (preenchimento < 0) {
+      throw new ErroPacote([defeito('índice do MP4 gerado',
+        `${moovSemPreenchimento.length} bytes de moov`,
+        `reserva de ${this.reservaMoovBytes} bytes antes do mdat`,
+        ROTA_SERVIDOR)]);
+    }
+    const moov = preenchimento >= 8
+      ? construirMoov({ duracaoQuadros, video: this.video,
+          audio: this.audio, preset: this.preset,
+          metadados: this.metadados, criadoEm: this.criadoEm,
+          preenchimentoBytes: preenchimento })
+      : moovSemPreenchimento;
+    await this.escrever(this.inicioMoov, moov);
     this.escritas++;
-    this.posicao += moov.length;
     return { bytesArquivo: this.posicao, bytesMoov: moov.length,
+      inicioMoov: this.inicioMoov, reservaMoovBytes: this.reservaMoovBytes,
       bytesMdat: tamanhoMdat, escritas: this.escritas,
       bytesPendentesMaximo: this.bytesPendentesMaximo };
   }
@@ -3422,6 +3989,8 @@ async function aguardarFila(codificador, limite, sinal) {
 export async function conferirArquivoGerado(arquivo, esperado) {
   const analise = await analisarMp4CompletoArquivo(arquivo);
   const { video, audio } = analise;
+  const preset = presetSaida(esperado && esperado.preset);
+  const metadadosEsperados = esperado && esperado.metadados;
   const conferencias = [];
   const defeitos = [];
   const conferir = (id, titulo, ok, detalhe, medido, vigente) => {
@@ -3429,9 +3998,9 @@ export async function conferirArquivoGerado(arquivo, esperado) {
     if (!ok) defeitos.push(defeito(titulo, medido, vigente, ROTA_SERVIDOR));
   };
   conferir('estrutura', 'Estrutura',
-    analise.caixasTopo.map((c) => c.tipo).join(',') === 'ftyp,mdat,moov',
-    `${analise.caixasTopo.map((c) => c.tipo).join(', ')} · ${arquivo.size.toLocaleString('pt-BR')} bytes`,
-    analise.caixasTopo.map((c) => c.tipo).join(','), 'ftyp,mdat,moov');
+    analise.caixasTopo.map((c) => c.tipo).join(',') === 'ftyp,moov,mdat',
+    `índice antes dos dados · ${arquivo.size.toLocaleString('pt-BR')} bytes`,
+    analise.caixasTopo.map((c) => c.tipo).join(','), 'ftyp,moov,mdat');
   if (!video || !audio) {
     throw new ErroPacote([defeito('trilhas do MP4 gerado',
       `vídeo ${video ? 'presente' : 'ausente'}, áudio ${audio ? 'presente' : 'ausente'}`,
@@ -3440,23 +4009,58 @@ export async function conferirArquivoGerado(arquivo, esperado) {
   const quadrosOrdenados = [...video.quadrosApresentacao].sort((a, b) => a - b);
   const sequenciaIntegra = quadrosOrdenados.length === esperado.duracaoQuadros &&
     quadrosOrdenados.every((q, i) => q === i);
+  const fpsConstantes = video.duracoes.length === esperado.duracaoQuadros &&
+    video.duracoes.every((d) => d === video.timescale / QUADROS_POR_SEGUNDO);
   conferir('video', 'Vídeo H.264',
-    video.formato === 'avc1' && video.largura === LARGURA && video.altura === ALTURA &&
-      sequenciaIntegra,
-    `${video.largura} × ${video.altura} · ${video.totalAmostras.toLocaleString('pt-BR')} quadros · ` +
-      `apresentação ${sequenciaIntegra ? 'íntegra' : 'com falha'}`, 
-    `${video.formato} ${video.largura}×${video.altura} ${video.totalAmostras} quadros`,
-    `avc1 ${LARGURA}×${ALTURA} ${esperado.duracaoQuadros} quadros`);
+    video.formato === 'avc1' && video.largura === preset.largura &&
+      video.altura === preset.altura && sequenciaIntegra && fpsConstantes,
+    `${preset.nome} ${video.largura} × ${video.altura} · ` +
+      `${video.totalAmostras.toLocaleString('pt-BR')} quadros a ` +
+      `${QUADROS_POR_SEGUNDO} fps · apresentação ` +
+      `${sequenciaIntegra ? 'íntegra' : 'com falha'}`,
+    `${video.formato} ${video.largura}×${video.altura} ` +
+      `${video.totalAmostras} quadros`,
+    `avc1 ${preset.largura}×${preset.altura} ` +
+      `${esperado.duracaoQuadros} quadros a ${QUADROS_POR_SEGUNDO} fps`);
+  const perfisAceitos = { 0x64: 'High', 0x4d: 'Main', 0x42: 'Baseline' };
+  conferir('nivel-codec', 'Perfil e nível do codec',
+    !!perfisAceitos[video.perfilCodec] &&
+      video.nivelCodec >= preset.nivelMinimoCodec &&
+      (preset.id !== '4k' || video.perfilCodec !== 0x42),
+    `${perfisAceitos[video.perfilCodec] || 'perfil desconhecido'} ` +
+      `nível ${video.nivelCodec ? video.nivelCodec.toFixed(1) : '—'}`,
+    video.codec || 'sem descrição',
+    preset.id === '4k'
+      ? 'H.264 High ou Main, nível 5.1 ou acima'
+      : 'H.264 em perfil e nível do preset');
   const taxaVideoMbps = video.taxaBitsPorSegundo / 1000000;
   conferir('taxa-video', 'Taxa de vídeo',
-    taxaVideoMbps >= TAXA_VIDEO_MINIMA_MBPS && taxaVideoMbps <= TAXA_VIDEO_MAXIMA_MBPS,
-    `${taxaVideoMbps.toFixed(2).replace('.', ',')} Mbps · faixa 10–12`, 
-    `${taxaVideoMbps.toFixed(2)} Mbps`, 'entre 10 e 12 Mbps');
+    taxaVideoMbps >= preset.taxaVideoMinimaMbps &&
+      taxaVideoMbps <= preset.taxaVideoMaximaMbps,
+    `${taxaVideoMbps.toFixed(2).replace('.', ',')} Mbps · faixa ` +
+      `${preset.taxaVideoMinimaMbps}–${preset.taxaVideoMaximaMbps}`,
+    `${taxaVideoMbps.toFixed(2)} Mbps`,
+    `entre ${preset.taxaVideoMinimaMbps} e ` +
+      `${preset.taxaVideoMaximaMbps} Mbps em ${preset.nome}`);
   conferir('cor', 'Cor',
-    !video.cor || (video.cor.primarias === 1 && video.cor.transferencia === 1 &&
-      video.cor.matriz === 1 && !video.cor.faixaCompleta),
-    video.cor ? 'BT.709 limitado.' : 'Sem declaração.',
-    video.cor ? JSON.stringify(video.cor) : 'ausente', 'BT.709 limitado');
+    !!video.cor && video.cor.primarias === 1 &&
+      video.cor.transferencia === 1 && video.cor.matriz === 1 &&
+      !video.cor.faixaCompleta && video.pixel &&
+      video.pixel.largura === 1 && video.pixel.altura === 1,
+    video.cor ? 'BT.709 limitado, pixel quadrado.' : 'Sem declaração.',
+    video.cor ? JSON.stringify(video.cor) : 'ausente',
+    'BT.709 limitado, pixel quadrado');
+  const matrizNeutra = video.cabecalhoTrilha &&
+    video.cabecalhoTrilha.matriz.join(',') === MATRIZ_IDENTIDADE.join(',') &&
+    video.cabecalhoTrilha.largura === preset.largura &&
+    video.cabecalhoTrilha.altura === preset.altura;
+  conferir('rotacao', 'Rotação', !!matrizNeutra,
+    matrizNeutra ? 'Neutra, quadro vertical como nasce.'
+      : 'Matriz ou dimensões da faixa divergentes.',
+    video.cabecalhoTrilha
+      ? `${video.cabecalhoTrilha.largura}×${video.cabecalhoTrilha.altura}`
+      : 'ausente',
+    `rotação neutra em ${preset.largura}×${preset.altura}`);
   const taxaAudioKbps = audio.taxaBitsPorSegundo / 1000;
   conferir('audio', 'Áudio AAC',
     audio.formato === 'mp4a' && audio.canais === 2 && audio.amostragemHz === AMOSTRAGEM_AUDIO,
@@ -3468,11 +4072,64 @@ export async function conferirArquivoGerado(arquivo, esperado) {
     `${taxaAudioKbps.toFixed(1).replace('.', ',')} kbps · alvo 128`,
     `${taxaAudioKbps.toFixed(1)} kbps`, 'entre 110 e 145 kbps');
   const duracaoEsperada = esperado.duracaoQuadros / QUADROS_POR_SEGUNDO;
+  conferir('idioma-audio', 'Idioma do áudio', audio.idioma === 'por',
+    audio.idioma === 'por' ? 'Português.' : `Declarado ${audio.idioma}.`,
+    audio.idioma, 'por');
   conferir('duracao', 'Duração',
     Math.abs((audio.edicao ? audio.edicao.duracaoMs / 1000 : audio.duracaoSegundos) - duracaoEsperada) <= 0.05 &&
-      Math.abs(video.duracaoSegundos - duracaoEsperada) <= 0.05,
-    `${video.duracaoSegundos.toFixed(2).replace('.', ',')} s`, 
+      Math.abs(video.duracaoSegundos - duracaoEsperada) <= 0.05 &&
+      !!analise.cabecalhoFilme &&
+      Math.abs(analise.cabecalhoFilme.duracaoSegundos - duracaoEsperada) <= 0.05,
+    `${video.duracaoSegundos.toFixed(2).replace('.', ',')} s`,
     `${video.duracaoSegundos.toFixed(2)} s`, `${duracaoEsperada.toFixed(2)} s`);
+  // Taxas declaradas iguais às medidas, vídeo e áudio.
+  const taxaDeclaradaConfere = (trilha) => trilha.taxaDeclarada &&
+    Math.abs(trilha.taxaDeclarada.mediaBps -
+      trilha.taxaBitsPorSegundo) <= 1 &&
+    trilha.taxaDeclarada.maximaBps >= trilha.taxaDeclarada.mediaBps;
+  conferir('taxa-declarada', 'Taxa declarada no arquivo',
+    taxaDeclaradaConfere(video) && taxaDeclaradaConfere(audio),
+    `vídeo ${video.taxaDeclarada
+      ? (video.taxaDeclarada.mediaBps / 1000000).toFixed(2).replace('.', ',')
+      : '—'} Mbps, áudio ${audio.taxaDeclarada
+      ? (audio.taxaDeclarada.mediaBps / 1000).toFixed(1).replace('.', ',')
+      : '—'} kbps, como medido`,
+    JSON.stringify({ video: video.taxaDeclarada || null,
+      audio: audio.taxaDeclarada || null }),
+    'média e máxima declaradas iguais às medidas');
+  // Descritivos lidos de volta: autor, título, descrição, data única
+  // de criação e codificador, verdadeiros e coerentes com a pauta.
+  const lidos = analise.metadadosDescritivos || {};
+  const dataUnica = !!lidos.criadoEm &&
+    analise.cabecalhoFilme &&
+    analise.cabecalhoFilme.criadoEm === lidos.criadoEm &&
+    analise.cabecalhoFilme.modificadoEm === lidos.criadoEm &&
+    video.criadoEm === lidos.criadoEm &&
+    audio.criadoEm === lidos.criadoEm;
+  const descritivosOk = metadadosEsperados
+    ? lidos.autor === metadadosEsperados.autor &&
+      lidos.titulo === metadadosEsperados.titulo &&
+      lidos.descricao === metadadosEsperados.descricao &&
+      lidos.criadoEm === metadadosEsperados.criadoEm &&
+      lidos.codificador === metadadosEsperados.codificador &&
+      lidos.genero === metadadosEsperados.genero &&
+      lidos.copyright === metadadosEsperados.copyright &&
+      lidos.comentario === preset.nome && dataUnica
+    : !!(lidos.autor && lidos.titulo && lidos.descricao &&
+        lidos.codificador && dataUnica);
+  conferir('metadados', 'Metadados da pauta', descritivosOk,
+    descritivosOk
+      ? `Autor ${lidos.autor}, título e descrição da pauta, ` +
+        `criação ${lidos.criadoEm}, ${lidos.codificador}.`
+      : `Lido autor ${lidos.autor || 'ausente'}, título ` +
+        `${lidos.titulo || 'ausente'}, criação ` +
+        `${lidos.criadoEm || 'ausente'}, codificador ` +
+        `${lidos.codificador || 'ausente'}.`,
+    JSON.stringify(lidos),
+    metadadosEsperados
+      ? `autor ${metadadosEsperados.autor}, título da pauta, ` +
+        'descrição, data única de criação e codificador real'
+      : 'autor, título, descrição, data única e codificador gravados');
 
   let identidade = null;
   if (typeof AudioDecoder !== 'undefined') {
@@ -3492,12 +4149,32 @@ export async function conferirArquivoGerado(arquivo, esperado) {
     especificacoes: {
       bytesArquivo: arquivo.size,
       duracaoSegundos: duracaoEsperada,
-      video: { formato: video.formato, largura: video.largura, altura: video.altura,
+      preset: { id: preset.id, nome: preset.nome,
+        largura: preset.largura, altura: preset.altura,
+        faixaTaxaVideoMbps: [preset.taxaVideoMinimaMbps,
+          preset.taxaVideoMaximaMbps] },
+      metadados: { ...lidos, idioma: audio.idioma === 'por'
+        ? 'pt-BR' : audio.idioma },
+      video: { formato: video.formato, codec: video.codec || null,
+        perfil: perfisAceitos[video.perfilCodec] || null,
+        nivel: video.nivelCodec || null,
+        largura: video.largura, altura: video.altura,
+        quadrosPorSegundo: QUADROS_POR_SEGUNDO,
         quadros: video.totalAmostras, quadrosChave: video.quadrosChave,
-        taxaMbps: Number(taxaVideoMbps.toFixed(3)) },
+        taxaMbps: Number(taxaVideoMbps.toFixed(3)),
+        taxaDeclaradaMbps: video.taxaDeclarada
+          ? Number((video.taxaDeclarada.mediaBps / 1000000).toFixed(3))
+          : null,
+        taxaMaximaDeclaradaMbps: video.taxaDeclarada
+          ? Number((video.taxaDeclarada.maximaBps / 1000000).toFixed(3))
+          : null },
       audio: { formato: audio.formato, canais: audio.canais,
         amostragemHz: audio.amostragemHz, amostrasAac: audio.totalAmostras,
         taxaKbps: Number(taxaAudioKbps.toFixed(2)),
+        taxaDeclaradaKbps: audio.taxaDeclarada
+          ? Number((audio.taxaDeclarada.mediaBps / 1000).toFixed(2))
+          : null,
+        idioma: audio.idioma,
         primingAmostras: audio.edicao ? audio.edicao.mediaTime : 0 },
     } };
 }
@@ -4013,10 +4690,28 @@ export function criarMonitorAparelhoRelatorio(ambiente = globalThis) {
 export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   const aoProgresso = opcoes.aoProgresso || (() => {});
   const sinal = opcoes.sinal || { cancelado: false };
+  const preset = presetSaida(opcoes.preset);
   const totalQuadros = Math.min(pacote.linha.duracao_quadros,
     opcoes.limiteQuadros || pacote.linha.duracao_quadros);
   const totalAmostrasAudio = totalQuadros * AMOSTRAS_POR_QUADRO;
   const retomada = opcoes.retomada || null;
+  if (retomada && retomada.preset && retomada.preset !== preset.id) {
+    // Ponto de outra qualidade nunca se mistura: nomeado, ele só sai
+    // com confirmação do editor, ou a retomada continua na qualidade
+    // guardada.
+    throw new ErroPacote([defeito('ponto de retomada em outra qualidade',
+      `guardado em ${presetSaida(retomada.preset).nome}`,
+      `renderização escolhida em ${preset.nome}`,
+      `retomar em ${presetSaida(retomada.preset).nome} ou descartar ` +
+        'o ponto guardado com confirmação e renderizar em ' +
+        preset.nome)]);
+  }
+  if (retomada && !retomada.reservaMoovBytes) {
+    throw new ErroPacote([defeito('ponto de retomada guardado',
+      'guardado por versão anterior do aplicativo',
+      'ponto guardado pela versão vigente',
+      'descartar o ponto guardado com confirmação e renderizar de novo')]);
+  }
   if (retomada && (retomada.hashPacote !== pacote.manifesto.hash_pacote ||
       retomada.totalQuadros !== totalQuadros ||
       retomada.proximoQuadro < 0 || retomada.proximoQuadro > totalQuadros)) {
@@ -4027,20 +4722,42 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   }
   const quadroInicial = retomada ? retomada.proximoQuadro : 0;
   const inicio = performance.now();
+  const criadoEm = (retomada && retomada.criadoEm) ||
+    new Date().toISOString();
+  const descritivos = metadadosDescritivosPacote(pacote);
+  const metadadosArquivo = (retomada && retomada.metadados) ||
+    montarMetadadosArquivo(descritivos, preset, criadoEm);
+  const vinhetaFonte = pacote.videos &&
+    pacote.videos.get('midia/vinheta.mp4');
   const relatorio = {
     aplicativo: 'Renderizador Editorial', versao: VERSAO_APLICATIVO,
     geradoEm: new Date().toISOString(),
+    preset: { id: preset.id, nome: preset.nome,
+      largura: preset.largura, altura: preset.altura,
+      escala: preset.escala,
+      quadrosPorSegundo: preset.quadrosPorSegundo,
+      faixaTaxaVideoMbps: [preset.taxaVideoMinimaMbps,
+        preset.taxaVideoMaximaMbps],
+      taxaVideoAlvoMbps: preset.taxaVideoAlvoMbps },
+    metadados: { descritivos: metadadosArquivo },
     pacote: { pacoteId: pacote.manifesto.pacote_id,
       portal: pacote.manifesto.producao.portal,
       manchete: pacote.manifesto.producao.manchete,
       slug: pacote.manifesto.producao.slug,
       hashPacote: pacote.manifesto.hash_pacote,
       hashMontagem: pacote.manifesto.producao.hash_montagem,
+      formato: pacote.manifesto.versao_formato,
+      origemMaterial: origemMaterialPacote(pacote.manifesto, preset),
+      vinhetaFonte: vinhetaFonte
+        ? { largura: vinhetaFonte.largura, altura: vinhetaFonte.altura }
+        : null,
       duracaoQuadros: pacote.linha.duracao_quadros },
     renderizacao: { quadros: totalQuadros,
+      preset: preset.id, presetNome: preset.nome,
       parcial: totalQuadros < pacote.linha.duracao_quadros,
       retomada: retomada
-        ? { retomouDoQuadro: quadroInicial, totalQuadros } : null },
+        ? { retomouDoQuadro: quadroInicial, totalQuadros,
+            preset: preset.id } : null },
   };
   let montador = null;
   let arquivoFinalizado = false;
@@ -4090,9 +4807,27 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   // sem herança da peça anterior.
   let taxaVideoSolicitada = retomada && retomada.taxaSolicitadaBps
     ? retomada.taxaSolicitadaBps
-    : TAXA_VIDEO_SOLICITADA_BPS;
+    : preset.taxaSolicitadaPadraoBps;
+  // Codificador sondado antes de qualquer quadro, com a configuração
+  // exata do preset escolhido no alvo dele: recusa aparece nomeada,
+  // com a rota de renderizar em Full HD, sem troca silenciosa. A
+  // conferência de espaço, estimada pelo preset, entra depois da
+  // limpeza da saída anterior e antes do primeiro quadro da peça.
+  if (!retomada) {
+    relatorio.renderizacao.bytesSaidaEstimados = estimarBytesSaida(
+      totalQuadros / QUADROS_POR_SEGUNDO, preset);
+    await sondarConfiguracao(
+      typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined,
+      configuracoesVideoCandidatas(preset.taxaVideoAlvoBps, preset),
+      `codificação de vídeo em ${preset.nome}`,
+      `H.264 ${preset.largura} × ${preset.altura}, ` +
+        `${preset.quadrosPorSegundo} fps, taxa de vídeo entre ` +
+        `${preset.taxaVideoMinimaMbps} e ` +
+        `${preset.taxaVideoMaximaMbps} Mbps em taxa constante`,
+      preset.id === '4k' ? 'renderizar em Full HD' : ROTA_SERVIDOR);
+  }
   // Calibragem pela pré-renderização, antes de qualquer quadro da
-  // peça: janelas reais em 1080 × 1920 codificadas em duas taxas
+  // peça: janelas reais na resolução do preset, em duas taxas,
   // medem a curva de resposta deste conteúdo, e a solicitação da
   // renderização completa nasce dessa curva. Falha na calibragem
   // não trava a peça: vale a candidata, nomeada no relatório, e o
@@ -4107,7 +4842,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       { calibracaoFracao: 0, calibracaoFeitos: 0, calibracaoTotal: 0 });
     try {
       calibracaoTaxaVideo = await calibrarTaxaVideoPreRenderizacao({
-        renderizador, totalQuadros, sinal,
+        renderizador, totalQuadros, sinal, preset,
         aoProgressoCalibracao: (feitos, totalAmostra) => {
           progresso('calibrando', 0,
             totalAmostra ? feitos / totalAmostra : 0,
@@ -4142,19 +4877,25 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   const [configVideo, configAudio] = await Promise.all([
     sondarConfiguracao(
       typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined,
-      configuracoesVideoCandidatas(taxaVideoSolicitada),
-      'codificação de vídeo',
-      `H.264 ${LARGURA} × ${ALTURA}, ${QUADROS_POR_SEGUNDO} fps, ` +
-        'taxa de vídeo entre 10 e 12 Mbps em taxa constante'),
+      configuracoesVideoCandidatas(taxaVideoSolicitada, preset),
+      `codificação de vídeo em ${preset.nome}`,
+      `H.264 ${preset.largura} × ${preset.altura}, ` +
+        `${preset.quadrosPorSegundo} fps, taxa de vídeo entre ` +
+        `${preset.taxaVideoMinimaMbps} e ` +
+        `${preset.taxaVideoMaximaMbps} Mbps em taxa constante`,
+      preset.id === '4k' ? 'renderizar em Full HD' : ROTA_SERVIDOR),
     sondarConfiguracao(
       typeof AudioEncoder !== 'undefined' ? AudioEncoder : undefined,
       configuracoesAudioCandidatas(), 'codificação de áudio',
       'AAC dual-mono, 48 kHz, 128 kbps em taxa constante'),
   ]);
   relatorio.renderizacao.configuracaoVideo = {
+    preset: preset.id, presetNome: preset.nome,
+    largura: configVideo.width || preset.largura,
+    altura: configVideo.height || preset.altura,
     codec: configVideo.codec, bitrateMode: configVideo.bitrateMode || null,
     hardwareAcceleration: configVideo.hardwareAcceleration || null,
-    taxaAlvoBps: TAXA_VIDEO_BPS,
+    taxaAlvoBps: preset.taxaVideoAlvoBps,
     taxaSolicitadaBps: configVideo.bitrate || null };
   relatorio.renderizacao.configuracaoAudio = {
     codec: configAudio.codec, bitrateMode: configAudio.bitrateMode || null,
@@ -4163,19 +4904,22 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   relatorio.renderizacao.taxaVideo = {
     metodo: retomada
       ? 'solicitação calibrada guardada no ponto de retomada'
-      : 'pré-renderização em 1080 × 1920 medindo a curva de ' +
-        'resposta deste conteúdo em duas taxas solicitadas, ' +
-        'solicitação da renderização completa nascida dessa curva ' +
-        'e controle de orçamento amortecido pelo acumulado real e ' +
-        'pela distribuição da calibragem',
+      : `pré-renderização em ${preset.largura} × ${preset.altura} ` +
+        'medindo a curva de resposta deste conteúdo em duas taxas ' +
+        'solicitadas do preset, solicitação da renderização ' +
+        'completa nascida dessa curva e controle de orçamento ' +
+        'amortecido pelo acumulado real e pela distribuição da ' +
+        'calibragem',
     calibracao: calibracaoTaxaVideo,
     vinheta: calibracaoTaxaVideo && !calibracaoTaxaVideo.falha
       ? calibracaoTaxaVideo.vinheta || null : null,
     taxaSolicitadaBps: taxaVideoSolicitadaInicial,
     taxaSolicitadaFinalBps: taxaVideoSolicitadaInicial,
     ajustes: ajustesTaxaVideo,
-    alvoMbps: TAXA_VIDEO_ALVO_MBPS,
-    faixaVigenteMbps: [TAXA_VIDEO_MINIMA_MBPS, TAXA_VIDEO_MAXIMA_MBPS] };
+    preset: preset.id, presetNome: preset.nome,
+    alvoMbps: preset.taxaVideoAlvoMbps,
+    faixaVigenteMbps: [preset.taxaVideoMinimaMbps,
+      preset.taxaVideoMaximaMbps] };
 
   const nomeArquivo = `video-${pacote.manifesto.producao.slug}.mp4`;
   const nomeInterno = nomeArquivo;
@@ -4192,6 +4936,34 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   }
   const pastaPartes = await comNovasTentativas(
     () => pastaSaida.getDirectoryHandle('partes', { create: true }));
+  if (!retomada) {
+    const bytesEstimados = relatorio.renderizacao.bytesSaidaEstimados;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.storage &&
+          navigator.storage.estimate) {
+        const estimativa = await navigator.storage.estimate();
+        if (estimativa && estimativa.quota) {
+          const livre = estimativa.quota - (estimativa.usage || 0);
+          const necessario = bytesEstimados * 2;
+          relatorio.renderizacao.espacoAparelho = {
+            livreEstimadoBytes: livre, necessarioBytes: necessario };
+          if (livre < necessario) {
+            throw new ErroPacote([defeito(
+              `espaço no aparelho para ${preset.nome}`,
+              `${Math.round(livre / 1048576)} MB livres estimados`,
+              `${Math.ceil(necessario / 1048576)} MB para partes ` +
+                `guardadas e vídeo em ${preset.nome}`,
+              preset.id === '4k'
+                ? 'liberar espaço no aparelho ou renderizar em Full HD'
+                : 'liberar espaço no aparelho')]);
+          }
+        }
+      }
+    } catch (erro) {
+      if (erro instanceof ErroPacote) throw erro;
+      /* estimativa indisponível: a renderização segue */
+    }
+  }
 
   // Partes do arquivo em formação: cada ponto de retomada fecha a
   // parte atual no armazenamento privado e guarda o estado. Parte
@@ -4217,7 +4989,11 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     await comNovasTentativas(() => parteAtual.escrita.write(
       { type: 'write', position: posicao - parteAtual.inicio, data: bytes }));
   };
-  montador = new MontadorMp4(escreverNaParte);
+  montador = new MontadorMp4(escreverNaParte, { preset,
+    metadados: metadadosArquivo, criadoEm,
+    duracaoQuadros: totalQuadros,
+    amostrasAudioPrevistas:
+      Math.ceil(totalAmostrasAudio / 1024) + 4 });
   let erroCodificacao = null;
   let descricaoAvcC = retomada && retomada.avcC && retomada.avcC.length
     ? Uint8Array.from(retomada.avcC) : null;
@@ -4225,6 +5001,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   let primeiroTimestampAudio = null;
   if (retomada) {
     montador.posicao = retomada.posicao;
+    montador.inicioMoov = retomada.inicioMoov || 0;
+    montador.reservaMoovBytes = retomada.reservaMoovBytes;
     montador.inicioMdat = retomada.inicioMdat;
     montador.blocoPosicao = retomada.posicao;
     montador.video.amostras = retomada.videoAmostras.map(
@@ -4393,7 +5171,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       taxaSolicitadaTrechoBps: taxaVideoSolicitada,
       taxaSolicitadaMediaBps: quadrosPonderadosTaxa > 0
         ? solicitacaoPonderadaTaxa / quadrosPonderadosTaxa : null,
-      taxaEsperadaRestanteMbps, projecaoMbps,
+      taxaEsperadaRestanteMbps, projecaoMbps, preset,
       ajustesFeitos: ajustesAnterioresTaxa + ajustesTaxaVideo.length,
       expoenteResposta });
     // Mudança pequena demais não troca codificador nem força
@@ -4437,13 +5215,13 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     const trecho = await registrarTrechoTaxaVideo(quadro);
     if (!trecho) return;
     trocarTaxaSolicitada(novaTaxa, quadro, trecho, { inicioAjuste,
-      taxaEsperadaRestanteMbps: TAXA_VIDEO_ALVO_CALIBRACAO_MBPS,
+      taxaEsperadaRestanteMbps: preset.taxaVideoAlvoCalibracaoMbps,
       motivo: 'vinheta-limitada-pelo-alvo' });
   };
   const canvas = typeof OffscreenCanvas !== 'undefined'
-    ? new OffscreenCanvas(LARGURA, ALTURA)
+    ? new OffscreenCanvas(preset.largura, preset.altura)
     : document.createElement('canvas');
-  canvas.width = LARGURA; canvas.height = ALTURA;
+  canvas.width = preset.largura; canvas.height = preset.altura;
   const ctx = canvas.getContext('2d');
 
   const audioArquivo = await pacote.arquivo(pacote.linha.audio.arquivo);
@@ -4516,8 +5294,12 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       slug: pacote.manifesto.producao.slug,
       manchete: pacote.manifesto.producao.manchete,
       portal: pacote.manifesto.producao.portal,
-      totalQuadros, proximoQuadro,
+      totalQuadros, proximoQuadro, preset: preset.id,
+      presetNome: preset.nome, criadoEm,
+      metadados: metadadosArquivo,
       posicao: montador.posicao, inicioMdat: montador.inicioMdat,
+      inicioMoov: montador.inicioMoov,
+      reservaMoovBytes: montador.reservaMoovBytes,
       videoAmostras: montador.video.amostras,
       avcC: descricaoAvcC ? [...descricaoAvcC] : [],
       taxaSolicitadaBps: taxaVideoSolicitada, expoenteResposta,
@@ -4608,9 +5390,9 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       const previaDevida = opcoes.aoQuadro &&
         (quadro % 30 === 0 || quadro === totalQuadros - 1);
       const detalheDireto = renderizador.quadroDiretoDetalhado
-        ? await renderizador.quadroDiretoDetalhado(quadro)
+        ? await renderizador.quadroDiretoDetalhado(quadro, preset)
         : renderizador.quadroDireto
-          ? { quadroFonte: await renderizador.quadroDireto(quadro),
+          ? { quadroFonte: await renderizador.quadroDireto(quadro, preset),
               motivo: null }
           : { quadroFonte: null,
               motivo: 'caminho-direto-indisponivel' };
@@ -4633,7 +5415,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       // e prévia devida, o desenho é só para a tela e quem entra
       // no codificador continua sendo o quadro direto.
       if (!direto || previaDevida) {
-        await renderizador.desenhar(ctx, quadro);
+        if (ctx && ctx.setTransform) ctx.setTransform(1, 0, 0, 1, 0, 0);
+        await renderizador.desenhar(ctx, quadro, preset);
       }
       const msDesenho = performance.now() - inicioDesenho;
       desempenho.desenhoEDecodificacaoMs += msDesenho;
@@ -4732,7 +5515,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
                 (quadrosPonderadosTaxa + quadrosDesdeUltimoAjuste)
               : taxaVideoSolicitada;
           const projecao = projecaoFechamentoTaxaVideo({
-            quadrosFeitos: quadro + 1, totalQuadros, bytesFeitos,
+            preset, quadrosFeitos: quadro + 1, totalQuadros, bytesFeitos,
             taxaEntregueTrechoMbps,
             taxaSolicitadaBps: taxaVideoSolicitada,
             taxaSolicitadaMediaBps: mediaSolicitadaTaxa,
@@ -4745,7 +5528,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
           // com evidência forte; desvio acumulado grande corrige
           // já, em qualquer ponto da peça.
           const decisao = decisaoAjusteTaxaVideo({
-            projecaoMbps, quadrosFeitos: quadro + 1, totalQuadros,
+            preset, projecaoMbps, quadrosFeitos: quadro + 1, totalQuadros,
             ajustesFeitos: ajustesAnterioresTaxa +
               ajustesTaxaVideo.length,
             quadrosDesdeUltimoAjuste: quadroUltimoAjusteReal === null
@@ -4860,9 +5643,32 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     progresso('conferindo', totalQuadros, 0.99);
     const arquivo = await handleFinal.getFile();
     const conferencia = await conferirArquivoGerado(arquivo,
-      { duracaoQuadros: totalQuadros });
+      { duracaoQuadros: totalQuadros, preset,
+        metadados: metadadosArquivo });
     relatorio.conferencias = conferencia.conferencias;
     relatorio.especificacoes = conferencia.especificacoes;
+    relatorio.metadados = {
+      descritivos: metadadosArquivo,
+      lidosDoArquivo: conferencia.especificacoes.metadados,
+      tecnicos: {
+        estrutura: 'ftyp, moov antes do mdat, mdat',
+        preset: preset.nome, largura: preset.largura,
+        altura: preset.altura,
+        quadrosPorSegundo: preset.quadrosPorSegundo,
+        faixaTaxaVideoMbps: [preset.taxaVideoMinimaMbps,
+          preset.taxaVideoMaximaMbps],
+        codec: conferencia.especificacoes.video.codec,
+        perfil: conferencia.especificacoes.video.perfil,
+        nivel: conferencia.especificacoes.video.nivel,
+        cor: 'BT.709 limitado',
+        taxaVideoMbps: conferencia.especificacoes.video.taxaMbps,
+        taxaVideoDeclaradaMbps:
+          conferencia.especificacoes.video.taxaDeclaradaMbps,
+        audio: 'AAC dual-mono, 48 kHz, 128 kbps',
+        idiomaAudio: conferencia.especificacoes.audio.idioma,
+        origemMaterial: relatorio.pacote.origemMaterial,
+      },
+    };
     relatorio.identidadeCanais = conferencia.identidade;
     // Defeito nomeado na conferência não apaga a peça renderizada:
     // o arquivo volta com o relatório e o aviso, e o editor decide
@@ -4902,7 +5708,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         relatorio.especificacoes = relatorio.especificacoes || {
           bytesArquivo: arquivo.size,
           duracaoSegundos: totalQuadros / QUADROS_POR_SEGUNDO,
-          video: { formato: 'avc1', largura: LARGURA, altura: ALTURA,
+          video: { formato: 'avc1', largura: preset.largura,
+            altura: preset.altura,
             quadros: totalQuadros, quadrosChave: 0, taxaMbps: 0 },
           audio: { formato: 'mp4a', canais: 2, amostragemHz: AMOSTRAGEM_AUDIO,
             amostrasAac: 0, taxaKbps: 0, primingAmostras: 0 } };
@@ -5054,11 +5861,19 @@ export function aplicarRenderizacaoHistorico(registro, relatorio, arquivo = null
   const audio = esp.audio || {};
   const renderizacao = (relatorio && relatorio.renderizacao) || {};
   const defeitos = (relatorio && relatorio.defeitos) || [];
+  const qualidade = (relatorio && relatorio.preset) ||
+    esp.preset || (renderizacao.preset
+      ? { id: renderizacao.preset, nome: renderizacao.presetNome }
+      : null);
   return {
     ...registro,
     renderizacoes: (registro.renderizacoes || 0) + 1,
     ultimaRenderizacao: {
       estado: defeitos.length ? 'concluida-com-defeito' : 'concluida',
+      qualidade: qualidade
+        ? { id: textoOuVazio(qualidade.id) || null,
+            nome: textoOuVazio(qualidade.nome) || null }
+        : null,
       em: quando,
       versaoAplicativo: textoOuVazio(relatorio && relatorio.versao) || VERSAO_APLICATIVO,
       tempoMs: numeroOuNulo(renderizacao.tempoMs),
@@ -5086,11 +5901,16 @@ export function aplicarRenderizacaoHistorico(registro, relatorio, arquivo = null
 
 // Tentativa interrompida (cancelamento ou falha) também fica registrada,
 // sem apagar a última renderização concluída.
-export function aplicarTentativaHistorico(registro, estado, agora = new Date()) {
+export function aplicarTentativaHistorico(registro, estado, agora = new Date(),
+    preset = null) {
   if (!registro) return registro;
   const quando = agora instanceof Date ? agora.toISOString() : String(agora);
+  const qualidade = preset ? presetSaida(preset) : null;
   return { ...registro,
-    ultimaTentativa: { estado, em: quando }, atualizadoEm: quando };
+    ultimaTentativa: { estado, em: quando,
+      qualidade: qualidade
+        ? { id: qualidade.id, nome: qualidade.nome } : null },
+    atualizadoEm: quando };
 }
 
 function normalizarBusca(texto) {
@@ -5109,6 +5929,8 @@ export function filtrarHistorico(registros, termo = '') {
     r.titulo, r.materia, r.legenda,
     r.pauta && r.pauta.portal, r.pauta && r.pauta.slug,
     r.lidoEm, r.ultimaRenderizacao && r.ultimaRenderizacao.em,
+    r.ultimaRenderizacao && r.ultimaRenderizacao.qualidade &&
+      r.ultimaRenderizacao.qualidade.nome,
   ].join(' ')).includes(busca));
 }
 

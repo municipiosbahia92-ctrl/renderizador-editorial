@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.9.9';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado } from './nucleo.js?v=0.10.0';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -196,6 +196,31 @@ $('btn-atualizar-depois').addEventListener('click', () => { $('cartao-atualizaca
 // Passo 1 e 2: pacote, conferência e prévia dos quadros declarados.
 let pacoteAtual = null;
 let renderizadorAtual = null;
+// Qualidade da renderização, escolhida na tela da pauta: padrão
+// Full HD, última escolha lembrada neste aparelho para a pauta
+// seguinte. Trocar não pede o pacote de novo.
+const CHAVE_QUALIDADE = 'renderizador-qualidade';
+let qualidadeAtual = PRESET_PADRAO;
+try {
+  const lembrada = localStorage.getItem(CHAVE_QUALIDADE);
+  if (lembrada && PRESETS_SAIDA[lembrada]) qualidadeAtual = lembrada;
+} catch { /* sem memória, vale o padrão */ }
+function aplicarQualidade(id, lembrar = true) {
+  if (!PRESETS_SAIDA[id]) return qualidadeAtual;
+  qualidadeAtual = id;
+  for (const botao of document.querySelectorAll('.opcao-qualidade')) {
+    botao.setAttribute('aria-pressed',
+      botao.dataset.preset === id ? 'true' : 'false');
+  }
+  if (lembrar) {
+    try { localStorage.setItem(CHAVE_QUALIDADE, id); } catch { /* segue */ }
+  }
+  return qualidadeAtual;
+}
+for (const botao of document.querySelectorAll('.opcao-qualidade')) {
+  botao.addEventListener('click', () => aplicarQualidade(botao.dataset.preset));
+}
+aplicarQualidade(qualidadeAtual, false);
 let filaDesenho = Promise.resolve();
 let conferenciasPacote = [];
 let previaDesenhada = false;
@@ -452,12 +477,19 @@ function mostrarRetomada(estado) {
     ? Math.floor(100 * estado.proximoQuadro / estado.totalQuadros) : 0;
   const mesmoPacote = pacoteAtual &&
     pacoteAtual.manifesto.hash_pacote === estado.hashPacote;
-  $('texto-retomada').textContent = mesmoPacote
-    ? `${estado.manchete || 'Pauta'}, parou em ${pct}%. ` +
-      'O progresso está guardado neste aparelho.'
-    : `${estado.manchete || 'Pauta'}, parou em ${pct}%. ` +
-      'Adicione o pacote desta pauta para retomar.';
-  $('btn-retomar-render').hidden = !mesmoPacote;
+  const qualidadeGuardada = estado.preset &&
+    PRESETS_SAIDA[estado.preset] ? PRESETS_SAIDA[estado.preset].nome
+    : null;
+  if (qualidadeGuardada) aplicarQualidade(estado.preset);
+  $('texto-retomada').textContent = !qualidadeGuardada
+    ? `${estado.manchete || 'Pauta'}, parou em ${pct}%, guardado ` +
+      'por versão anterior. Descarte o progresso e renderize de novo.'
+    : mesmoPacote
+      ? `${estado.manchete || 'Pauta'}, ${qualidadeGuardada}, ` +
+        `parou em ${pct}%. O progresso está guardado neste aparelho.`
+      : `${estado.manchete || 'Pauta'}, ${qualidadeGuardada}, ` +
+        `parou em ${pct}%. Adicione o pacote desta pauta para retomar.`;
+  $('btn-retomar-render').hidden = !mesmoPacote || !qualidadeGuardada;
   cartao.hidden = false;
 }
 async function verificarRetomadaDoPacote() {
@@ -1040,7 +1072,8 @@ async function registrarTentativaHistorico(estado) {
   const registro = registrosHistorico.find(
     (r) => r.id === pacoteAtual.manifesto.hash_pacote);
   if (!registro) return null;
-  return guardarRegistroHistorico(aplicarTentativaHistorico(registro, estado));
+  return guardarRegistroHistorico(
+    aplicarTentativaHistorico(registro, estado, new Date(), qualidadeAtual));
 }
 function formatarDataHora(iso) {
   if (!iso) return '—';
@@ -1090,6 +1123,8 @@ function desenharHistorico() {
     botao.innerHTML = `<strong>${escaparHtml(registro.titulo || 'Pauta sem título')}</strong>` +
       `<span>, ${escaparHtml(registro.pauta.portal || '')}, ${escaparHtml(formatarDataHora(registro.lidoEm))}` +
       (render ? `, ${escaparHtml(formatarDataHora(render.em))}` : '') +
+      (render && render.qualidade && render.qualidade.nome
+        ? `, ${escaparHtml(render.qualidade.nome)}` : '') +
       (registro.exportadoEm ? '' : ', sem exportar') + '</span>';
     botao.addEventListener('click', () => abrirRegistroHistorico(registro.id));
     const limpar = document.createElement('button');
@@ -1117,6 +1152,8 @@ function abrirRegistroHistorico(id) {
     ['Leituras', String(registro.leituras || 0)],
     ['Renderizações', String(registro.renderizacoes || 0)],
     ['Última renderização', render ? formatarDataHora(render.em) : '—'],
+    ['Qualidade', render && render.qualidade && render.qualidade.nome
+      ? render.qualidade.nome : '—'],
     ['Estado', render
       ? (render.estado === 'concluida' ? 'concluída' : 'com defeito')
       : (registro.ultimaTentativa ? `${registro.ultimaTentativa.estado}, ${formatarDataHora(registro.ultimaTentativa.em)}` : '—')],
@@ -1268,6 +1305,19 @@ function atualizarProgressoRender(fracao) {
 }
 async function renderizar(opcoes = {}) {
   if (!pacoteAtual || !renderizadorAtual || sinalRender) return null;
+  if (opcoes.retomada && opcoes.retomada.preset &&
+      opcoes.retomada.preset !== qualidadeAtual) {
+    const guardada = PRESETS_SAIDA[opcoes.retomada.preset].nome;
+    const escolhida = PRESETS_SAIDA[qualidadeAtual].nome;
+    if (!confirm(`O progresso guardado é em ${guardada}. ` +
+        `Descartar e renderizar em ${escolhida}?`)) {
+      aplicarQualidade(opcoes.retomada.preset);
+    } else {
+      await descartarRetomada().catch(() => {});
+      mostrarRetomada(null);
+      opcoes = { ...opcoes, retomada: null };
+    }
+  }
   // Desenho de prévia em andamento termina antes: os dois usam os
   // mesmos decodificadores da composição.
   await filaDesenho.catch(() => {});
@@ -1301,6 +1351,7 @@ async function renderizar(opcoes = {}) {
     if ($('cartao-retomada')) $('cartao-retomada').hidden = true;
     resultadoRender = await renderizarPacote(pacoteAtual, renderizadorAtual, {
       sinal: sinalRender,
+      preset: opcoes.preset || qualidadeAtual,
       retomada: opcoes.retomada || null,
       limiteQuadros: opcoes.limiteQuadros,
       aoQuadro: (canvas) => {
@@ -1361,7 +1412,9 @@ async function renderizar(opcoes = {}) {
     $('video-pronto').src = urlVideoPronto;
     const esp = relatorio.especificacoes;
     $('resumo-pronto').textContent =
-      `${relatorio.pacote.manchete}, ${formatarTempo(esp.duracaoSegundos * 1000)}, ` +
+      `${relatorio.pacote.manchete}, ` +
+      `${relatorio.preset ? relatorio.preset.nome + ', ' : ''}` +
+      `${formatarTempo(esp.duracaoSegundos * 1000)}, ` +
       `${(arquivo.size / 1048576).toFixed(1).replace('.', ',')} MB`;
     atualizarCartazes();
     const defeitos = relatorio.defeitos || resultadoRender.defeitos || [];
@@ -1398,8 +1451,12 @@ async function renderizar(opcoes = {}) {
       statusRender('Cancelada. Progresso guardado apagado.');
     } else if (erro instanceof ErroPacote) {
       registrarTentativaHistorico('interrompida-na-conferencia').catch(() => {});
-      statusRender('Parou na conferência. Adicione o pacote de novo; ' +
-        'se continuar, o detalhe está no diagnóstico.');
+      const defeitosErro = erro.defeitos || [];
+      statusRender(defeitosErro.length
+        ? defeitosErro.map((d) => `${d.item}: ${d.medido}. ` +
+            `Vigente: ${d.vigente}. Rota: ${d.rota}.`).join(' ')
+        : 'Parou na conferência. Adicione o pacote de novo; ' +
+          'se continuar, o detalhe está no diagnóstico.');
     } else {
       registrarTentativaHistorico('falha').catch(() => {});
       statusRender('Não foi possível renderizar: ' + (erro.message || erro) + ' Tente de novo.');
@@ -1497,6 +1554,8 @@ $('btn-relatorio-render').addEventListener('click', compartilharRelatorioRender)
 // interface do editor.
 window.__renderizador = {
   versao: VERSAO,
+  qualidade: () => qualidadeAtual,
+  aplicarQualidade,
   carregarPacote,
   desenharQuadro: (quadro) => enfileirarDesenho(quadro),
   renderizar,

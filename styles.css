@@ -114,6 +114,12 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .barra-icones>button{flex:0 0 auto;margin:0;padding:10px 8px;white-space:nowrap}
 .barra-icones .primary{margin:0}
 .barra-icones-direita{width:100%;justify-content:flex-end;margin:0}
+/* Seletor de qualidade na mesma linha discreta das ações da pauta:
+   nome direto, sem texto técnico, a escolha vigente em destaque. */
+.seletor-qualidade{display:inline-flex;align-items:center;flex:0 0 auto}
+.barra-icones .opcao-qualidade{color:var(--texto-2);padding:10px 6px}
+.barra-icones .opcao-qualidade[aria-pressed="true"]{color:var(--texto);
+  font-weight:700;box-shadow:inset 0 -2px 0 var(--detalhe)}
 /* Posição estratégica por fase: a ação do momento fica centrada sob
    o conteúdo dela, com respiro; secundárias acompanham em volta. */
 #btn-cancelar-render{display:inline-flex;width:auto;margin:0}

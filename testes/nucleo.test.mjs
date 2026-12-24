@@ -5,7 +5,8 @@ import {
   analisarMoovCompleto, caminhoSeguro, conferirArquivoGerado,
   configuracoesAudioCandidatas, configuracoesVideoCandidatas, hashPacote,
   movimentoCamada, opacidadeCamada, quadrosDeclarados, retanguloCover,
-  TEXTOS_PACOTE, sha256Texto, validarLinhaDoTempo, validarManifesto,
+  TEXTOS_PACOTE, montarMetadadosArquivo, sha256Texto,
+  validarLinhaDoTempo, validarManifesto,
 } from '../nucleo.js';
 
 test('SHA-256 incremental confere com o valor conhecido', () => {
@@ -97,19 +98,26 @@ test('cabeçalho WAV declara canais, amostragem e amostras', () => {
   assert.equal(wav.amostras, 48000);
 });
 
-async function montarMp4Sintetico({ quadros = 90, ordemApresentacao = null } = {}) {
+async function montarMp4Sintetico({ quadros = 90, ordemApresentacao = null,
+    preset = 'full-hd', bytesPorQuadro = 50000 } = {}) {
   const partes = [];
   let tamanho = 0;
+  const criadoEm = '2026-12-23T22:00:00.000Z';
+  const metadados = montarMetadadosArquivo(
+    { autor: 'Municípios Bahia', titulo: 'Manchete sintética',
+      descricao: 'Descrição factual da pauta sintética.' },
+    preset, criadoEm);
   const montador = new MontadorMp4(async (posicao, bytes) => {
     partes.push([posicao, bytes]);
     tamanho = Math.max(tamanho, posicao + bytes.length);
-  });
+  }, { preset, metadados, criadoEm, duracaoQuadros: quadros });
   await montador.iniciar();
   montador.video.avcC = new Uint8Array([1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]);
   montador.audio.primingAmostras = 1024;
   const ordem = ordemApresentacao || Array.from({ length: quadros }, (_, i) => i);
   for (const quadro of ordem) {
-    montador.adicionarVideo(new Uint8Array(50000), quadro, quadro % 60 === 0);
+    montador.adicionarVideo(new Uint8Array(bytesPorQuadro), quadro,
+      quadro % 60 === 0);
   }
   const amostrasAac = Math.ceil(quadros * 1600 / 1024) + 1;
   for (let i = 0; i < amostrasAac; i++) {
@@ -118,13 +126,13 @@ async function montarMp4Sintetico({ quadros = 90, ordemApresentacao = null } = {
   const montagem = await montador.finalizar(quadros);
   const arquivoBytes = new Uint8Array(tamanho);
   for (const [posicao, bytes] of partes) arquivoBytes.set(bytes, posicao);
-  return { bytes: arquivoBytes, montagem };
+  return { bytes: arquivoBytes, montagem, metadados };
 }
 
 test('montador em fluxo gera MP4 lido de volta com as especificações', async () => {
-  const { bytes, montagem } = await montarMp4Sintetico();
+  const { bytes, montagem, metadados } = await montarMp4Sintetico();
   assert.equal(montagem.bytesArquivo, bytes.length);
-  const analise = analisarMoovCompleto(bytes.subarray(bytes.length - montagem.bytesMoov));
+  const analise = analisarMoovCompleto(bytes.subarray(montagem.inicioMoov, montagem.inicioMoov + montagem.bytesMoov));
   assert.equal(analise.video.formato, 'avc1');
   assert.equal(analise.video.largura, 1080);
   assert.equal(analise.video.altura, 1920);
@@ -136,7 +144,8 @@ test('montador em fluxo gera MP4 lido de volta com as especificações', async (
   assert.equal(analise.audio.amostragemHz, 48000);
   assert.equal(analise.audio.edicao.mediaTime, 1024);
   const conferencia = await conferirArquivoGerado(
-    new Blob([bytes], { type: 'video/mp4' }), { duracaoQuadros: 90 });
+    new Blob([bytes], { type: 'video/mp4' }),
+    { duracaoQuadros: 90, preset: 'full-hd', metadados });
   assert.deepEqual(conferencia.defeitos, []);
   assert.ok(conferencia.especificacoes.video.taxaMbps > 11.9);
   assert.ok(conferencia.especificacoes.audio.taxaKbps > 110);
@@ -146,7 +155,7 @@ test('ordem de decodificação com quadros B preserva a apresentação', async (
   const ordem = [0, 3, 1, 2, 6, 4, 5, 9, 7, 8];
   const { bytes, montagem } = await montarMp4Sintetico(
     { quadros: 10, ordemApresentacao: ordem });
-  const analise = analisarMoovCompleto(bytes.subarray(bytes.length - montagem.bytesMoov));
+  const analise = analisarMoovCompleto(bytes.subarray(montagem.inicioMoov, montagem.inicioMoov + montagem.bytesMoov));
   assert.deepEqual(analise.video.quadrosApresentacao, ordem);
 });
 
@@ -946,8 +955,8 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.9.9');
-  assert.equal(VERSAO_FORMATO, '1.2');
+  assert.equal(VERSAO_APLICATIVO, '0.10.0');
+  assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
   assert.deepEqual(DIMENSOES_CARTAZES_PACOTE,
@@ -1093,7 +1102,8 @@ test('montador coalesce amostras em blocos de escrita com contrafluxo', async ()
   const montador = new MontadorMp4(async (posicao, bytes) => {
     escritas.push([posicao, bytes.length]);
   });
-  await montador.iniciar();
+  await montador.iniciar({ duracaoQuadros: 300,
+    amostrasAudioPrevistas: 300 });
   montador.video.avcC = new Uint8Array([1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]);
   for (let quadro = 0; quadro < 300; quadro++) {
     montador.adicionarVideo(new Uint8Array(46000), quadro, quadro % 60 === 0);
@@ -1908,6 +1918,401 @@ test('prévia na tela não desvia a vinheta do caminho direto', async () => {
     assert.deepEqual(
       resultado.relatorio.renderizacao.taxaVideo.faixaVigenteMbps,
       [10, 12]);
+  } finally {
+    for (const [nome, valor] of Object.entries(anteriores)) {
+      if (valor === undefined) delete globalThis[nome];
+      else globalThis[nome] = valor;
+    }
+  }
+});
+
+import { PRESETS_SAIDA, PRESET_PADRAO, presetSaida, estimarBytesSaida,
+  metadadosDescritivosPacote, origemMaterialPacote,
+  formatoComMaterialMaior } from '../nucleo.js';
+
+test('tabela única de presets declara Full HD e 4K', () => {
+  assert.equal(PRESET_PADRAO, 'full-hd');
+  assert.deepEqual(Object.keys(PRESETS_SAIDA), ['full-hd', '4k']);
+  const fullHd = presetSaida();
+  assert.equal(fullHd.nome, 'Full HD');
+  assert.deepEqual([fullHd.largura, fullHd.altura], [1080, 1920]);
+  assert.deepEqual([fullHd.taxaVideoMinimaMbps,
+    fullHd.taxaVideoMaximaMbps, fullHd.taxaVideoAlvoMbps], [10, 12, 11]);
+  assert.deepEqual(fullHd.calibracaoTaxasSolicitadasBps,
+    [16000000, 48000000]);
+  const quatroK = presetSaida('4k');
+  assert.equal(quatroK.nome, '4K');
+  assert.deepEqual([quatroK.largura, quatroK.altura, quatroK.escala],
+    [2160, 3840, 2]);
+  assert.deepEqual([quatroK.taxaVideoMinimaMbps,
+    quatroK.taxaVideoMaximaMbps, quatroK.taxaVideoAlvoMbps], [35, 45, 40]);
+  assert.equal(quatroK.quadrosPorSegundo, 30);
+  assert.ok(estimarBytesSaida(60, '4k') > 295000000 &&
+    estimarBytesSaida(60, '4k') < 310000000);
+  assert.ok(estimarBytesSaida(60, 'full-hd') < 90 * 1048576);
+  assert.throws(() => presetSaida('8k'),
+    (erro) => erro.defeitos[0].item === 'qualidade de saída');
+});
+
+test('codificador por preset: 4K só perfil e nível que comportam o quadro', () => {
+  const candidatas = configuracoesVideoCandidatas(null, '4k');
+  assert.equal(candidatas[0].codec, 'avc1.640034');
+  assert.equal(candidatas[0].width, 2160);
+  assert.equal(candidatas[0].height, 3840);
+  assert.equal(candidatas[0].bitrate, 105000000);
+  const codecs = [...new Set(candidatas.map((c) => c.codec))];
+  assert.deepEqual(codecs, ['avc1.640034', 'avc1.640033', 'avc1.4d0034']);
+  assert.ok(candidatas.every((c) => c.colorSpace.fullRange === false &&
+    c.framerate === 30));
+  const fullHd = configuracoesVideoCandidatas(null, 'full-hd');
+  assert.equal(fullHd[0].width, 1080);
+  assert.equal(fullHd[0].bitrate, 29000000);
+});
+
+test('calibragem e orçamento seguem a faixa do preset', () => {
+  const base = { quadrosFeitos: 600, totalQuadros: 1800, ajustesFeitos: 0,
+    quadrosDesdeUltimoAjuste: Infinity, direcaoUltimoAjuste: 0 };
+  assert.equal(decisaoAjusteTaxaVideo(
+    { ...base, preset: '4k', projecaoMbps: 40 }).ajustar, false);
+  const severo = decisaoAjusteTaxaVideo(
+    { ...base, preset: '4k', projecaoMbps: 34 });
+  assert.deepEqual([severo.ajustar, severo.severo, severo.direcao],
+    [true, true, 1]);
+  assert.equal(decisaoAjusteTaxaVideo(
+    { ...base, preset: 'full-hd', projecaoMbps: 11 }).ajustar, false);
+  const curva = taxaSolicitadaDaCalibracao({ preset: '4k', medicoes: [
+    { bytesCalibracao: 20.3e6 / 8 * 6.4, quadrosCalibracao: 192,
+      janelas: 8, taxaSolicitadaCalibracaoBps: 58000000 },
+    { bytesCalibracao: 49e6 / 8 * 6.4, quadrosCalibracao: 192,
+      janelas: 8, taxaSolicitadaCalibracaoBps: 175000000 },
+  ] });
+  assert.equal(curva.preset, '4k');
+  assert.ok(curva.taxaSolicitadaBps > 58000000 &&
+    curva.taxaSolicitadaBps < 175000000,
+    `solicitada=${curva.taxaSolicitadaBps}`);
+  const limiteVinheta = taxaSolicitadaVinhetaDaCalibracao(
+    { quadros: 24, bytes: [60e6 / 8 * 0.8, 90e6 / 8 * 0.8],
+      bytesChave: [0, 0] },
+    [58000000, 175000000], '4k');
+  assert.ok(limiteVinheta.taxaSolicitadaLimiteBps < 58000000);
+  const ajustada = taxaVideoSolicitadaAjustada({ preset: '4k',
+    quadrosFeitos: 600, totalQuadros: 1800,
+    bytesVideoFeitos: 30e6 / 8 * 20, quadrosTrecho: 120,
+    bytesTrecho: 30e6 / 8 * 4, taxaSolicitadaTrechoBps: 90000000,
+    taxaSolicitadaMediaBps: 90000000, taxaEsperadaRestanteMbps: 30,
+    projecaoMbps: 32, ajustesFeitos: 0, expoenteResposta: 0.55 });
+  assert.ok(ajustada > 90000000, `ajustada=${ajustada}`);
+});
+
+test('metadados descritivos nascem do pacote, com autor do portal', () => {
+  const declarado = metadadosDescritivosPacote({ manifesto: {
+    producao: { portal: 'municipios-bahia', manchete: 'Manchete' },
+    metadados: { autor: 'Municípios Bahia', titulo: 'Título declarado',
+      descricao: 'Descrição declarada.' } } });
+  assert.equal(declarado.autor, 'Municípios Bahia');
+  assert.equal(declarado.titulo, 'Título declarado');
+  assert.equal(declarado.origem.descricao, 'declarada-no-pacote');
+  const antigo = metadadosDescritivosPacote({
+    manifesto: { versao_formato: '1.2',
+      producao: { portal: 'municipios-bahia', manchete: 'Manchete antiga' } },
+    textos: { materia: 'Manchete antiga\nSubtítulo do fato.\n' +
+      'Abertura da matéria com o essencial.' } });
+  assert.equal(antigo.autor, 'Municípios Bahia');
+  assert.equal(antigo.titulo, 'Manchete antiga');
+  assert.match(antigo.descricao, /Subtítulo do fato/);
+  assert.equal(origemMaterialPacote(
+    { versao_formato: '1.2' }, '4k'),
+    'material do pacote em 1080, ampliação na renderização');
+  assert.equal(origemMaterialPacote(
+    { versao_formato: '1.3' }, '4k'),
+    'material do pacote em resolução maior');
+  assert.equal(formatoComMaterialMaior({ versao_formato: '1.3' }), true);
+  assert.equal(formatoComMaterialMaior({ versao_formato: '1.2' }), false);
+});
+
+test('manifesto 1.3 declara presets e metadados e vale', () => {
+  const manifesto = manifestoCompleto();
+  manifesto.versao_formato = '1.3';
+  manifesto.versao_minima_aplicativo = VERSAO_APLICATIVO;
+  manifesto.saida = { video_codec: 'h264', presets: ['full-hd', '4k'],
+    quadros_por_segundo: 30, espaco_cor: 'bt709-limitado',
+    audio_codec: 'aac', audio_canais: 2, audio_dual_mono: true,
+    audio_amostragem_hz: 48000, audio_taxa_kbps: 128 };
+  manifesto.metadados = { autor: 'Municípios Bahia',
+    titulo: 'Manchete da pauta de teste',
+    descricao: 'Descrição factual.' };
+  assert.deepEqual(validarManifesto(manifesto), []);
+  manifesto.saida.presets = ['8k'];
+  assert.ok(validarManifesto(manifesto).some((d) =>
+    d.item === 'presets declarados do pacote'));
+});
+
+test('MP4 em 4K fecha na faixa, com metadados verdadeiros lidos de volta', async () => {
+  const { bytes, montagem, metadados } = await montarMp4Sintetico(
+    { preset: '4k', bytesPorQuadro: 160000 });
+  const analise = analisarMoovCompleto(bytes.subarray(
+    montagem.inicioMoov, montagem.inicioMoov + montagem.bytesMoov));
+  assert.equal(analise.video.largura, 2160);
+  assert.equal(analise.video.altura, 3840);
+  assert.equal(analise.video.nivelCodec, 5.2);
+  assert.equal(analise.metadadosDescritivos.autor, 'Municípios Bahia');
+  assert.equal(analise.metadadosDescritivos.titulo, 'Manchete sintética');
+  assert.equal(analise.metadadosDescritivos.comentario, '4K');
+  assert.equal(analise.metadadosDescritivos.criadoEm,
+    '2026-12-23T22:00:00.000Z');
+  assert.equal(analise.cabecalhoFilme.criadoEm,
+    analise.metadadosDescritivos.criadoEm);
+  assert.equal(analise.cabecalhoFilme.modificadoEm,
+    analise.metadadosDescritivos.criadoEm);
+  assert.equal(analise.audio.idioma, 'por');
+  const conferencia = await conferirArquivoGerado(
+    new Blob([bytes], { type: 'video/mp4' }),
+    { duracaoQuadros: 90, preset: '4k', metadados });
+  assert.deepEqual(conferencia.defeitos, []);
+  assert.equal(conferencia.especificacoes.preset.nome, '4K');
+  assert.ok(conferencia.especificacoes.video.taxaMbps >= 35 &&
+    conferencia.especificacoes.video.taxaMbps <= 45);
+  assert.equal(conferencia.especificacoes.metadados.autor,
+    'Municípios Bahia');
+  // A mesma peça conferida como Full HD reprova nomeando a faixa.
+  const trocada = await conferirArquivoGerado(
+    new Blob([bytes], { type: 'video/mp4' }),
+    { duracaoQuadros: 90, preset: 'full-hd', metadados });
+  assert.ok(trocada.defeitos.some((d) => d.item === 'Taxa de vídeo'));
+});
+
+test('composição em 4K desenha no dobro, estáticas no tamanho do destino', async () => {
+  const escalas = [];
+  const canvases = [];
+  class CanvasFalso {
+    constructor(largura, altura) {
+      this.width = largura; this.height = altura;
+      canvases.push([largura, altura]);
+      this.ctx = { imageSmoothingEnabled: true,
+        imageSmoothingQuality: 'high', globalAlpha: 1, fillStyle: null,
+        save() {}, restore() {}, beginPath() {}, rect() {}, clip() {},
+        fillRect() {}, scale: (x, y) => escalas.push([x, y]),
+        createLinearGradient: () => ({ addColorStop() {} }),
+        drawImage() {} };
+    }
+    getContext() { return this.ctx; }
+  }
+  const anterior = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = CanvasFalso;
+  try {
+    const pacote = {
+      linha: { duracao_quadros: 30, fundo: '#06132b', camadas: [
+        { id: 'foto', tipo: 'foto-inferior', ordem: 1, arquivo: 'foto.jpg',
+          inicio_quadro: 0, fim_quadro: 30,
+          destino: { x: 0, y: 1401, largura: 1080, altura: 519 } },
+      ] },
+      imagens: new Map([['foto.jpg', { width: 2160, height: 1038 }]]),
+      videos: new Map(),
+      arquivo: async () => { throw new Error('sem leitura'); },
+    };
+    const renderizador = new Renderizador(pacote);
+    const copias = [];
+    const ctx = { imageSmoothingEnabled: true,
+      imageSmoothingQuality: 'high', globalAlpha: 1,
+      globalCompositeOperation: 'source-over', fillStyle: null,
+      save() {}, restore() {}, beginPath() {}, rect() {}, clip() {},
+      fillRect() {}, scale: (x, y) => escalas.push([x, y]),
+      createLinearGradient: () => ({ addColorStop() {} }),
+      drawImage: (fonte, ...args) => copias.push([fonte, ...args]) };
+    await renderizador.desenhar(ctx, 0, '4k');
+    assert.deepEqual(canvases, [[2160, 1038]]);
+    assert.ok(escalas.some(([x, y]) => x === 2 && y === 2));
+    assert.deepEqual(copias[0].slice(1), [0, 1401, 1080, 519]);
+    await renderizador.desenhar(ctx, 0, 'full-hd');
+    assert.deepEqual(canvases[1], [1080, 519]);
+  } finally {
+    if (anterior === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = anterior;
+  }
+});
+
+test('vinheta direta só no tamanho exato do preset', async () => {
+  const pacote = {
+    linha: { duracao_quadros: 240, fundo: '#06132b', camadas: [
+      { id: 'vinheta', tipo: 'vinheta', ordem: 1,
+        arquivo: 'midia/vinheta.mp4', fonte_quadro_inicial: 0,
+        inicio_quadro: 0, fim_quadro: 240,
+        destino: { x: 0, y: 0, largura: 1080, altura: 1920 } },
+    ] },
+    imagens: new Map(), videos: new Map(),
+    arquivo: async () => { throw new Error('sem leitura'); },
+  };
+  const renderizador = new Renderizador(pacote);
+  const fonte1080 = { displayWidth: 1080, displayHeight: 1920,
+    codedWidth: 1080, codedHeight: 1920, rotation: 0 };
+  renderizador.fontes.set('midia/vinheta.mp4',
+    { quadro: async () => fonte1080 });
+  assert.equal(await renderizador.quadroDireto(10, 'full-hd'), fonte1080);
+  const detalhe = await renderizador.quadroDiretoDetalhado(10, '4k');
+  assert.equal(detalhe.quadroFonte, null);
+  assert.equal(detalhe.motivo, 'fonte-diferente-do-quadro-cheio');
+  assert.deepEqual(detalhe.esperado, { largura: 2160, altura: 3840 });
+  const fonte4k = { displayWidth: 2160, displayHeight: 3840,
+    codedWidth: 2160, codedHeight: 3840, rotation: 0 };
+  renderizador.fontes.set('midia/vinheta.mp4',
+    { quadro: async () => fonte4k });
+  assert.equal(await renderizador.quadroDireto(10, '4k'), fonte4k);
+});
+
+test('aparelho que recusa o 4K nomeia a recusa e a rota, sem trocar a qualidade', async () => {
+  const anteriores = {};
+  for (const nome of ['VideoEncoder', 'AudioEncoder', 'AudioData',
+    'VideoFrame', 'OffscreenCanvas']) anteriores[nome] = globalThis[nome];
+  let instancias = 0;
+  globalThis.VideoEncoder = class {
+    static async isConfigSupported(config) {
+      return { supported: config.width === 1080, config };
+    }
+    constructor() { instancias++; }
+  };
+  globalThis.AudioEncoder = class {
+    static async isConfigSupported(config) {
+      return { supported: true, config };
+    }
+    constructor() {}
+  };
+  try {
+    const pacote = {
+      manifesto: { pacote_id: 'teste-4k', hash_pacote: 'a'.repeat(64),
+        versao_formato: '1.2',
+        producao: { portal: 'municipios-bahia', manchete: 'Teste',
+          slug: 'teste-4k', hash_montagem: 'b'.repeat(64) } },
+      linha: { duracao_quadros: 90,
+        audio: { arquivo: 'audio/audio-master.wav' } },
+      textos: { materia: 'Teste\nAbertura.', legenda: 'Legenda.' },
+      arquivo: async () => new Blob([new Uint8Array(44)]),
+    };
+    await assert.rejects(
+      () => renderizarPacote(pacote, { desenhar: async () => {} },
+        { preset: '4k' }),
+      (erro) => erro.defeitos &&
+        erro.defeitos[0].item === 'codificação de vídeo em 4K' &&
+        erro.defeitos[0].rota === 'renderizar em Full HD');
+    assert.equal(instancias, 0);
+    await assert.rejects(
+      () => renderizarPacote(pacote, { desenhar: async () => {} },
+        { preset: '4k', retomada: { preset: 'full-hd',
+            reservaMoovBytes: 1000, hashPacote: 'a'.repeat(64),
+            totalQuadros: 90, proximoQuadro: 30 } }),
+      (erro) => erro.defeitos &&
+        erro.defeitos[0].item === 'ponto de retomada em outra qualidade');
+  } finally {
+    for (const [nome, valor] of Object.entries(anteriores)) {
+      if (valor === undefined) delete globalThis[nome];
+      else globalThis[nome] = valor;
+    }
+  }
+});
+
+test('renderização em 4K fecha na faixa e o histórico guarda a qualidade', async () => {
+  const anteriores = {};
+  for (const nome of ['VideoEncoder', 'AudioEncoder', 'AudioData',
+    'VideoFrame', 'OffscreenCanvas']) anteriores[nome] = globalThis[nome];
+  const configs = [];
+  globalThis.VideoEncoder = class {
+    static async isConfigSupported(config) {
+      return { supported: true, config };
+    }
+    constructor({ output }) {
+      this.output = output; this.encodeQueueSize = 0;
+    }
+    configure(config) { this.config = config; configs.push(config); }
+    encode(quadro, { keyFrame }) {
+      const bytes = Math.round(this.config.bitrate * 0.35 / 30 / 8);
+      const dados = new Uint8Array(bytes);
+      this.output({ byteLength: bytes, timestamp: quadro.timestamp,
+        type: keyFrame ? 'key' : 'delta',
+        copyTo: (destino) => destino.set(dados) },
+      { decoderConfig: { description: new Uint8Array(
+          [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
+    }
+    async flush() {}
+    close() {}
+  };
+  globalThis.AudioEncoder = class {
+    static async isConfigSupported(config) {
+      return { supported: true, config };
+    }
+    constructor({ output }) {
+      this.output = output; this.encodeQueueSize = 0; this.amostras = 0;
+    }
+    configure(config) { this.config = config; }
+    encode(dados) { this.amostras += dados.numberOfFrames; }
+    async flush() {
+      const bytes = Math.round(this.amostras / 48000 * 16000);
+      const dados = new Uint8Array(bytes);
+      this.output({ byteLength: bytes, timestamp: 0,
+        duration: this.amostras / 48000 * 1000000,
+        copyTo: (destino) => destino.set(dados) },
+      { decoderConfig: { description: new Uint8Array([0x11, 0x90]) } });
+    }
+    close() {}
+  };
+  globalThis.AudioData = class {
+    constructor(opcoes) { Object.assign(this, opcoes); } close() {}
+  };
+  globalThis.VideoFrame = class {
+    constructor(_canvas, opcoes) { Object.assign(this, opcoes); } close() {}
+  };
+  globalThis.OffscreenCanvas = class {
+    constructor(largura, altura) { this.width = largura; this.height = altura; }
+    getContext() { return { setTransform() {} }; }
+  };
+  try {
+    const totalQuadros = 180;
+    const amostras = totalQuadros * 1600;
+    const wav = new Uint8Array(44 + amostras * 4);
+    const vista = new DataView(wav.buffer);
+    const texto = (pos, valor) => wav.set(new TextEncoder().encode(valor), pos);
+    texto(0, 'RIFF'); texto(8, 'WAVE'); texto(12, 'fmt '); texto(36, 'data');
+    vista.setUint32(16, 16, true); vista.setUint16(20, 1, true);
+    vista.setUint16(22, 2, true); vista.setUint32(24, 48000, true);
+    vista.setUint16(34, 16, true); vista.setUint32(40, amostras * 4, true);
+    const pacote = {
+      manifesto: { pacote_id: 'teste-4k-render',
+        hash_pacote: 'c'.repeat(64), versao_formato: '1.2',
+        producao: { portal: 'municipios-bahia',
+          manchete: 'Manchete em 4K', slug: 'teste-4k-render',
+          hash_montagem: 'd'.repeat(64) } },
+      linha: { duracao_quadros: totalQuadros,
+        audio: { arquivo: 'audio/audio-master.wav' } },
+      textos: { materia: 'Manchete em 4K\nSubtítulo do fato.\nAbertura.',
+        legenda: 'Legenda.' },
+      arquivo: async () => new Blob([wav]),
+    };
+    const desenhados = [];
+    const resultado = await renderizarPacote(pacote, {
+      desenhar: async (_ctx, _quadro, preset) => {
+        desenhados.push(preset && preset.id);
+      },
+    }, { preset: '4k' });
+    assert.ok(configs.length >= 3);
+    assert.ok(configs.every((c) => c.width === 2160 && c.height === 3840));
+    assert.ok(desenhados.length && desenhados.every((id) => id === '4k'));
+    assert.equal(resultado.relatorio.preset.nome, '4K');
+    assert.equal(resultado.relatorio.pacote.origemMaterial,
+      'material do pacote em 1080, ampliação na renderização');
+    assert.equal(resultado.relatorio.conferenciaAprovada, true,
+      JSON.stringify(resultado.relatorio.defeitos));
+    assert.equal(resultado.relatorio.especificacoes.video.largura, 2160);
+    assert.ok(resultado.relatorio.especificacoes.video.taxaMbps >= 35 &&
+      resultado.relatorio.especificacoes.video.taxaMbps <= 45);
+    assert.equal(resultado.relatorio.metadados.lidosDoArquivo.autor,
+      'Municípios Bahia');
+    const registro = aplicarRenderizacaoHistorico(
+      montarRegistroHistorico({ manifesto: {
+          hash_pacote: 'c'.repeat(64),
+          producao: { manchete: 'Manchete em 4K',
+            portal: 'municipios-bahia', slug: 'teste-4k-render' } },
+        textos: pacote.textos }),
+      resultado.relatorio, resultado.arquivo);
+    assert.deepEqual(registro.ultimaRenderizacao.qualidade,
+      { id: '4k', nome: '4K' });
   } finally {
     for (const [nome, valor] of Object.entries(anteriores)) {
       if (valor === undefined) delete globalThis[nome];
