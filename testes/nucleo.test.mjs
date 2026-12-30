@@ -15,10 +15,13 @@ import {
 // das duas passagens. O desvio declarado simula entrega fora da
 // tolerância para a recusa segura nomeada.
 function codificadorSegmentoSimulado({ desvio = 0, registro = null } = {}) {
-  return async ({ preset, quadrosYuv, totalQuadros,
+  return async ({ preset, partesYuv, totalQuadros,
       taxaSolicitadaBps, aoProgresso }) => {
     if (registro) registro.push({ preset: preset.id, totalQuadros,
-      taxaSolicitadaBps, bytesBrutos: quadrosYuv.length });
+      taxaSolicitadaBps,
+      bytesBrutos: partesYuv.reduce((total, parte) =>
+        total + parte.length, 0),
+      partes: partesYuv.map((parte) => parte.length) });
     if (aoProgresso) { aoProgresso(1, 1); aoProgresso(2, 1); }
     const bytesPorQuadro = Math.round(
       preset.contratoBps * (1 + desvio) / 30 / 8);
@@ -404,6 +407,11 @@ test('argumentos do x264 declaram duas passagens e preenchimento válido', () =>
     taxaSolicitadaBps: 40691700, passagem: 2, quadrosSegmento: 30 });
   assert.ok(quatroK.includes('2160x3840'));
   assert.ok(quatroK.includes('5.1'));
+  const montada = argumentosPassagemX264({ preset: 'full-hd',
+    taxaSolicitadaBps: orcamento.taxaSolicitadaBps, passagem: 1,
+    quadrosSegmento: 60, entrada: '/entrada-yuv/entrada.yuv' });
+  assert.equal(montada[montada.indexOf('-i') + 1],
+    '/entrada-yuv/entrada.yuv');
 });
 
 test('quadro composto converte para YUV 4:2:0 BT.709 limitado', () => {
@@ -492,7 +500,9 @@ test('renderização pelo orçamento fecha no contrato, uma composição por qua
     assert.equal(registro.length, totalQuadros / 60);
     assert.ok(registro.every((r) => r.totalQuadros === 60 &&
       r.taxaSolicitadaBps === Math.round(11000000 / 0.984) &&
-      r.bytesBrutos === 1080 * 1920 * 3 / 2 * 60));
+      r.bytesBrutos === 1080 * 1920 * 3 / 2 * 60 &&
+      r.partes.length === 6 &&
+      r.partes.every((bytes) => bytes === 1080 * 1920 * 3 / 2 * 10)));
     const taxaVideo = resultado.relatorio.renderizacao.taxaVideo;
     assert.equal(taxaVideo.contratoBps, 11000000);
     assert.equal(taxaVideo.bytesContrato, 16500000);
@@ -677,7 +687,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.13.0');
+  assert.equal(VERSAO_APLICATIVO, '0.13.1');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -1242,6 +1252,33 @@ test('vinheta em quadro cheio vai direta, sem cópia de canvas', async () => {
   assert.equal(await comMarca.quadroDireto(120), null);
 });
 
+test('fonte de vídeo encerrada é liberada no avanço da peça', () => {
+  const pacote = {
+    linha: { duracao_quadros: 240, fundo: '#06132b', camadas: [
+      { id: 'cena-a', tipo: 'segmento-video', ordem: 1,
+        arquivo: 'midia/a.mp4', inicio_quadro: 0, fim_quadro: 90,
+        destino: { x: 0, y: 0, largura: 1080, altura: 1401 } },
+      { id: 'cena-b', tipo: 'segmento-video', ordem: 1,
+        arquivo: 'midia/b.mp4', inicio_quadro: 90, fim_quadro: 240,
+        destino: { x: 0, y: 0, largura: 1080, altura: 1401 } },
+    ] },
+    imagens: new Map(), videos: new Map(),
+    arquivo: async () => { throw new Error('sem leitura'); },
+  };
+  const renderizador = new Renderizador(pacote);
+  const fechadas = [];
+  renderizador.fontes.set('midia/a.mp4',
+    { fechar: () => fechadas.push('a') });
+  renderizador.fontes.set('midia/b.mp4',
+    { fechar: () => fechadas.push('b') });
+  renderizador.liberarFontesAte(89);
+  assert.deepEqual(fechadas, []);
+  renderizador.liberarFontesAte(90);
+  assert.deepEqual(fechadas, ['a']);
+  assert.equal(renderizador.fontes.has('midia/a.mp4'), false);
+  assert.equal(renderizador.fontes.has('midia/b.mp4'), true);
+});
+
 import { montarTrechosECenasRelatorio, criarMonitorAparelhoRelatorio }
   from '../nucleo.js';
 
@@ -1546,8 +1583,10 @@ test('codificador por preset: contrato, nível e segmento declarados', () => {
   assert.equal(quatroK.taxaSolicitadaBps, Math.round(40000000 / 0.983));
   assert.equal(quatroK.nivelX264, '5.1');
   assert.equal(quatroK.quadrosPorSegmento, 30);
+  assert.equal(quatroK.quadrosPorParte, 2);
   const fullHd = presetSaida('full-hd');
   assert.equal(fullHd.quadrosPorSegmento, 60);
+  assert.equal(fullHd.quadrosPorParte, 10);
   assert.equal(fullHd.toleranciaFracao, 0.05);
 });
 
@@ -2188,15 +2227,15 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.13.0');
+  assert.equal(VERSAO_APLICATIVO, '0.13.1');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.13.0' });
+    { versao: '0.13.1' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.13\.0/, nome);
+    assert.match(conteudo, /0\.13\.1/, nome);
     assert.doesNotMatch(conteudo, /0\.11\.8/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.13\.0/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.13\.0/);
+    /renderizador-editorial-v0\.13\.1/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.13\.1/);
 });

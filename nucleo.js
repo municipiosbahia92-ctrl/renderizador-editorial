@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.13.0';
+export const VERSAO_APLICATIVO = '0.13.1';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -88,7 +88,9 @@ export const ALTURA = 1920;
 // seletor, pelo orçamento, pelo codificador, pela composição,
 // pela conferência e pelo relatório: contrato, fator de
 // compensação do desvio residual medido, tolerância de liberação,
-// nível do x264 e tamanho do segmento de quadros brutos. O editor
+// nível do x264, tamanho do segmento de quadros brutos e tamanho
+// da parte em que os quadros do segmento são compostos e entregues
+// ao codificador. O editor
 // escolhe na tela da pauta; o padrão é Full HD e a última escolha
 // fica lembrada no aparelho.
 export const PRESETS_SAIDA = {
@@ -98,7 +100,7 @@ export const PRESETS_SAIDA = {
     taxaVideoMinimaMbps: 10, taxaVideoMaximaMbps: 12,
     taxaVideoAlvoMbps: 11, contratoBps: 11000000,
     fatorCompensacao: 1 / 0.984, toleranciaFracao: 0.05,
-    nivelX264: '5.0', quadrosPorSegmento: 60,
+    nivelX264: '5.0', quadrosPorSegmento: 60, quadrosPorParte: 10,
     nivelMinimoCodec: 5.0,
   },
   '4k': {
@@ -107,7 +109,7 @@ export const PRESETS_SAIDA = {
     taxaVideoMinimaMbps: 35, taxaVideoMaximaMbps: 45,
     taxaVideoAlvoMbps: 40, contratoBps: 40000000,
     fatorCompensacao: 1 / 0.983, toleranciaFracao: 0.05,
-    nivelX264: '5.1', quadrosPorSegmento: 30,
+    nivelX264: '5.1', quadrosPorSegmento: 30, quadrosPorParte: 2,
     nivelMinimoCodec: 5.1,
   },
 };
@@ -2091,6 +2093,36 @@ export class Renderizador {
     // alinhada ao pixel não reamostra nada.
     this.cacheEstatico = new Map();
     this.ativasCache = null;
+    // Último quadro de cada arquivo de vídeo e de cada camada:
+    // fonte e camada estática cuja janela terminou são liberadas
+    // no avanço da peça, e o aparelho guarda só o que ainda entra
+    // na composição.
+    this.fimPorArquivoVideo = new Map();
+    for (const camada of pacote.linha.camadas) {
+      if (camada.tipo === 'segmento-video' || camada.tipo === 'vinheta') {
+        const fim = this.fimPorArquivoVideo.get(camada.arquivo) || 0;
+        this.fimPorArquivoVideo.set(camada.arquivo,
+          Math.max(fim, camada.fim_quadro));
+      }
+    }
+  }
+  liberarFontesAte(quadro) {
+    for (const [arquivo, fonte] of this.fontes) {
+      const fim = this.fimPorArquivoVideo.get(arquivo);
+      if (fim != null && quadro >= fim) {
+        fonte.fechar();
+        this.fontes.delete(arquivo);
+      }
+    }
+    for (const camada of this.camadasOrdenadas) {
+      if (quadro >= camada.fim_quadro) {
+        for (const chave of [...this.cacheEstatico.keys()]) {
+          if (chave.startsWith(`${camada.id}@`)) {
+            this.cacheEstatico.delete(chave);
+          }
+        }
+      }
+    }
   }
   async _conferirSuporte(fonte) {
     // Segmentos da mesma peça dividem codec e dimensões: a sondagem
@@ -2542,12 +2574,12 @@ export function liberacaoTaxaVideo(preset, taxaEntregueBps) {
 // quadro-chave na abertura do segmento e unidade de acesso
 // delimitada para a montagem separar as amostras.
 export function argumentosPassagemX264({ preset, taxaSolicitadaBps,
-    passagem, quadrosSegmento }) {
+    passagem, quadrosSegmento, entrada = 'entrada.yuv' }) {
   const escolhido = presetSaida(preset);
   const taxa = String(Math.round(taxaSolicitadaBps));
   const comum = ['-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p',
     '-s', `${escolhido.largura}x${escolhido.altura}`,
-    '-r', String(QUADROS_POR_SEGUNDO), '-i', 'entrada.yuv', '-an',
+    '-r', String(QUADROS_POR_SEGUNDO), '-i', entrada, '-an',
     '-c:v', 'libx264', '-preset', 'veryfast',
     '-profile:v', 'high', '-level:v', escolhido.nivelX264,
     '-b:v', taxa, '-minrate', taxa, '-maxrate', taxa,
@@ -2582,23 +2614,36 @@ export function converterRgbaParaYuv420(rgba, largura, altura,
   const planoU = deslocamento + largura * altura;
   const planoV = planoU + largura * altura / 4;
   const meiaLargura = largura >> 1;
-  for (let y = 0; y < altura; y++) {
+  const tabelaR = TABELA_Y_R, tabelaG = TABELA_Y_G, tabelaB = TABELA_Y_B;
+  // Duas linhas por vez: a luma das duas e a crominância da média
+  // do bloco 2 × 2 nascem na mesma passagem pelos pixels, sem
+  // teste de paridade dentro do laço.
+  for (let y = 0; y < altura; y += 2) {
     const linha = y * largura;
-    const linhaPar = (y & 1) === 0;
-    for (let x = 0; x < largura; x++) {
-      const i = (linha + x) * 4;
-      const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
-      saida[planoY + linha + x] = 16 +
-        ((TABELA_Y_R[r] + TABELA_Y_G[g] + TABELA_Y_B[b]) >> 8);
-      if (linhaPar && (x & 1) === 0) {
-        const i2 = i + 4, i3 = i + largura * 4, i4 = i3 + 4;
-        const rm = (r + rgba[i2] + rgba[i3] + rgba[i4]) >> 2;
-        const gm = (g + rgba[i2 + 1] + rgba[i3 + 1] + rgba[i4 + 1]) >> 2;
-        const bm = (b + rgba[i2 + 2] + rgba[i3 + 2] + rgba[i4 + 2]) >> 2;
-        const c = (y >> 1) * meiaLargura + (x >> 1);
-        saida[planoU + c] = 128 + ((-25 * rm - 87 * gm + 112 * bm) >> 8);
-        saida[planoV + c] = 128 + ((112 * rm - 102 * gm - 10 * bm) >> 8);
-      }
+    const iLinha = linha * 4;
+    const iLinhaSeguinte = iLinha + largura * 4;
+    const cLinha = (y >> 1) * meiaLargura;
+    for (let x = 0; x < largura; x += 2) {
+      const i = iLinha + x * 4;
+      const j = iLinhaSeguinte + x * 4;
+      const r00 = rgba[i], g00 = rgba[i + 1], b00 = rgba[i + 2];
+      const r01 = rgba[i + 4], g01 = rgba[i + 5], b01 = rgba[i + 6];
+      const r10 = rgba[j], g10 = rgba[j + 1], b10 = rgba[j + 2];
+      const r11 = rgba[j + 4], g11 = rgba[j + 5], b11 = rgba[j + 6];
+      const p = planoY + linha + x;
+      saida[p] = 16 + ((tabelaR[r00] + tabelaG[g00] + tabelaB[b00]) >> 8);
+      saida[p + 1] = 16 +
+        ((tabelaR[r01] + tabelaG[g01] + tabelaB[b01]) >> 8);
+      saida[p + largura] = 16 +
+        ((tabelaR[r10] + tabelaG[g10] + tabelaB[b10]) >> 8);
+      saida[p + largura + 1] = 16 +
+        ((tabelaR[r11] + tabelaG[g11] + tabelaB[b11]) >> 8);
+      const rm = (r00 + r01 + r10 + r11) >> 2;
+      const gm = (g00 + g01 + g10 + g11) >> 2;
+      const bm = (b00 + b01 + b10 + b11) >> 2;
+      const c = cLinha + (x >> 1);
+      saida[planoU + c] = 128 + ((-25 * rm - 87 * gm + 112 * bm) >> 8);
+      saida[planoV + c] = 128 + ((112 * rm - 102 * gm - 10 * bm) >> 8);
     }
   }
   return saida;
@@ -2607,12 +2652,16 @@ export function converterRgbaParaYuv420(rgba, largura, altura,
 // Quadro composto para a entrada bruta do segmento: a conversão
 // nativa do aparelho para I420 em BT.709 limitado quando ela
 // existe, e a conversão declarada do RGBA do canvas nos demais
-// casos. O caminho usado entra no relatório da renderização.
+// casos. O caminho usado entra no relatório da renderização. A
+// sondagem do caminho nativo roda uma vez por preset: o resultado
+// vale para os quadros seguintes da mesma qualidade.
+const sondagemConversaoQuadro = new Map();
 export async function converterQuadroParaYuv420(canvas, ctx, preset,
     destino, deslocamento) {
   const escolhido = presetSaida(preset);
   const bytesQuadro = escolhido.largura * escolhido.altura * 3 / 2;
-  if (typeof VideoFrame !== 'undefined') {
+  if (typeof VideoFrame !== 'undefined' &&
+      sondagemConversaoQuadro.get(escolhido.id) !== 'rgba-yuv420') {
     let quadro = null;
     try {
       quadro = new VideoFrame(canvas, { alpha: 'discard' });
@@ -2629,10 +2678,13 @@ export async function converterQuadroParaYuv420(canvas, ctx, preset,
         await quadro.copyTo(
           destino.subarray(deslocamento, deslocamento + bytesQuadro),
           opcoes);
+        sondagemConversaoQuadro.set(escolhido.id, 'i420-nativo');
         return 'i420-nativo';
       }
-    } catch (_) { /* conversão declarada abaixo */ }
-    finally { if (quadro && quadro.close) quadro.close(); }
+      sondagemConversaoQuadro.set(escolhido.id, 'rgba-yuv420');
+    } catch (_) {
+      sondagemConversaoQuadro.set(escolhido.id, 'rgba-yuv420');
+    } finally { if (quadro && quadro.close) quadro.close(); }
   }
   const imagem = ctx.getImageData(
     0, 0, escolhido.largura, escolhido.altura);
@@ -2811,17 +2863,25 @@ function encerrarCodificadorX264() {
 
 // Duas passagens verdadeiras sobre o segmento de quadros brutos:
 // a primeira analisa complexidade e distribuição, a segunda
-// produz mirando o orçamento solicitado do segmento. Limite de
-// tempo proporcional à duração do segmento, com recusa nomeada;
-// cancelamento pelo editor encerra o codificador na hora.
-export async function codificarSegmentoX264({ preset, quadrosYuv,
+// produz mirando o orçamento solicitado do segmento. Os quadros
+// chegam em partes e entram no codificador como arquivo montado
+// a partir das partes: o codificador lê a entrada em fatias, no
+// ritmo das passagens, e a memória do aparelho guarda uma parte
+// por vez na composição. Aparelho sem montagem de arquivo codifica
+// parte a parte, cada parte com as suas duas passagens e o mesmo
+// orçamento solicitado. Limite de tempo proporcional à duração do
+// segmento, com recusa nomeada; cancelamento pelo editor encerra
+// o codificador na hora.
+const PASTA_ENTRADA_X264 = '/entrada-yuv';
+export async function codificarSegmentoX264({ preset, partesYuv,
     totalQuadros, taxaSolicitadaBps, sinal = null,
     aoProgresso = null }) {
   const escolhido = presetSaida(preset);
   const ff = await carregarCodificadorX264();
   const limiteSegundos = 120 + totalQuadros *
     (escolhido.id === '4k' ? 3 : 0.6);
-  const executarPassagem = async (passagem) => {
+  const bytesQuadro = escolhido.largura * escolhido.altura * 3 / 2;
+  const executarPassagem = async (passagem, entrada, quadros) => {
     if (sinal && sinal.cancelado) throw new ErroCancelamento();
     progressoPassagemX264 = aoProgresso
       ? (fracao) => aoProgresso(passagem, fracao) : null;
@@ -2830,8 +2890,8 @@ export async function codificarSegmentoX264({ preset, quadrosYuv,
     try {
       const resultado = await Promise.race([
         ff.exec(argumentosPassagemX264({ preset: escolhido,
-          taxaSolicitadaBps, passagem,
-          quadrosSegmento: totalQuadros })),
+          taxaSolicitadaBps, passagem, quadrosSegmento: quadros,
+          entrada })),
         new Promise((_, rejeitar) => {
           temporizador = setTimeout(() => {
             encerrarCodificadorX264();
@@ -2869,21 +2929,53 @@ export async function codificarSegmentoX264({ preset, quadrosYuv,
       progressoPassagemX264 = null;
     }
   };
-  try {
-    await ff.writeFile('entrada.yuv', quadrosYuv);
-    await executarPassagem(1);
-    await executarPassagem(2);
+  const codificarEntrada = async (entrada, quadros) => {
+    await executarPassagem(1, entrada, quadros);
+    await executarPassagem(2, entrada, quadros);
     const dados = await ff.readFile('saida.h264');
-    const fluxo = analisarFluxoH264(
+    return analisarFluxoH264(
       dados instanceof Uint8Array ? dados : new Uint8Array(dados));
+  };
+  let montado = false;
+  try {
+    try { await ff.createDir(PASTA_ENTRADA_X264); } catch (_) { /* pasta pronta */ }
+    try {
+      montado = await ff.mount('WORKERFS',
+        { blobs: [{ name: 'entrada.yuv',
+            data: new Blob(partesYuv) }] },
+        PASTA_ENTRADA_X264) === true;
+    } catch (_) { montado = false; }
+    let fluxo;
+    let caminhoEntrada;
+    if (montado) {
+      fluxo = await codificarEntrada(
+        `${PASTA_ENTRADA_X264}/entrada.yuv`, totalQuadros);
+      caminhoEntrada = 'arquivo-montado';
+    } else {
+      const amostras = [];
+      let avcC = null;
+      for (const parte of partesYuv) {
+        const quadrosParte = parte.length / bytesQuadro;
+        await ff.writeFile('entrada.yuv', parte);
+        const fluxoParte = await codificarEntrada(
+          'entrada.yuv', quadrosParte);
+        amostras.push(...fluxoParte.amostras);
+        if (!avcC) avcC = fluxoParte.avcC;
+      }
+      fluxo = { amostras, avcC };
+      caminhoEntrada = 'partes-em-memoria';
+    }
     if (fluxo.amostras.length !== totalQuadros || !fluxo.avcC) {
       throw new ErroPacote([defeito('amostras do x264',
         `${fluxo.amostras.length} amostras de ${totalQuadros} quadros`,
         `${totalQuadros} amostras com descrição H.264`,
         'fechar e reabrir o aplicativo e renderizar de novo')]);
     }
-    return fluxo;
+    return { ...fluxo, caminhoEntrada };
   } finally {
+    if (montado) {
+      try { await ff.unmount(PASTA_ENTRADA_X264); } catch (_) { /* já desmontado */ }
+    }
     for (const nome of ['entrada.yuv', 'saida.h264', 'passo-0.log',
         'passo-0.log.mbtree']) {
       try { await ff.deleteFile(nome); } catch (_) { /* já removido */ }
@@ -5157,8 +5249,10 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     contratoBps: orcamento.contratoBps,
     taxaSolicitadaBps: orcamento.taxaSolicitadaBps,
     fatorCompensacao: orcamento.fatorCompensacao,
-    entradaQuadros: 'bruta YUV 4:2:0 BT.709 limitado, por segmento',
-    quadrosPorSegmento: preset.quadrosPorSegmento };
+    entradaQuadros: 'bruta YUV 4:2:0 BT.709 limitado, por segmento, ' +
+      'composta e entregue em partes',
+    quadrosPorSegmento: preset.quadrosPorSegmento,
+    quadrosPorParte: preset.quadrosPorParte };
   relatorio.renderizacao.configuracaoAudio = {
     codec: configAudio.codec, bitrateMode: configAudio.bitrateMode || null,
     taxaAlvoBps: TAXA_AUDIO_BPS,
@@ -5412,7 +5506,15 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       const fimSegmento = Math.min(totalQuadros,
         inicioSegmento + preset.quadrosPorSegmento);
       const quadrosSegmento = fimSegmento - inicioSegmento;
-      const quadrosYuv = new Uint8Array(bytesQuadroBruto * quadrosSegmento);
+      if (renderizador.liberarFontesAte) {
+        renderizador.liberarFontesAte(inicioSegmento);
+      }
+      // Os quadros do segmento nascem em partes do tamanho
+      // declarado do preset: a composição guarda uma parte por
+      // vez, e as partes juntas formam a entrada do codificador.
+      const partesYuv = [];
+      let parteYuv = null;
+      let quadrosNaParte = 0;
       const inicioComposicao = performance.now();
       for (let quadro = inicioSegmento; quadro < fimSegmento; quadro++) {
         if (sinal.cancelado) throw new ErroCancelamento();
@@ -5448,9 +5550,20 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         cenaMedida.taxaSolicitadaPonderada +=
           orcamento.taxaSolicitadaBps;
         if (previaDevida) opcoes.aoQuadro(canvas, quadro);
+        if (!parteYuv) {
+          const quadrosParte = Math.min(preset.quadrosPorParte,
+            fimSegmento - quadro);
+          parteYuv = new Uint8Array(bytesQuadroBruto * quadrosParte);
+          quadrosNaParte = 0;
+        }
         caminhoConversaoQuadro = await converterQuadroParaYuv420(
-          canvas, ctx, preset, quadrosYuv,
-          (quadro - inicioSegmento) * bytesQuadroBruto);
+          canvas, ctx, preset, parteYuv,
+          quadrosNaParte * bytesQuadroBruto);
+        quadrosNaParte++;
+        if (quadrosNaParte * bytesQuadroBruto >= parteYuv.length) {
+          partesYuv.push(parteYuv);
+          parteYuv = null;
+        }
         if (quadro % 5 === 0 || quadro === fimSegmento - 1) {
           progresso('compondo', quadro + 1,
             fracaoSegmentos(inicioSegmento) +
@@ -5464,7 +5577,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       temposEtapa.composicaoMs += msComposicao;
       const inicioPassagens = performance.now();
       let msPrimeira = 0;
-      const fluxo = await codificarSegmento({ preset, quadrosYuv,
+      const fluxo = await codificarSegmento({ preset, partesYuv,
         totalQuadros: quadrosSegmento,
         taxaSolicitadaBps: orcamento.taxaSolicitadaBps, sinal,
         aoProgresso: (passagem, fracaoPassagem) => {
@@ -5487,6 +5600,10 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       temposEtapa.primeiraPassagemMs += msPrimeira;
       temposEtapa.segundaPassagemMs += msPassagens - msPrimeira;
       desempenho.segmentos++;
+      if (fluxo.caminhoEntrada) {
+        relatorio.renderizacao.configuracaoVideo.caminhoEntradaSegmento =
+          fluxo.caminhoEntrada;
+      }
       if (!descricaoAvcC && fluxo.avcC) descricaoAvcC = fluxo.avcC;
       fluxo.amostras.forEach((amostra, indice) => {
         montador.adicionarVideo(amostra.dados,
