@@ -21,7 +21,7 @@
 </head>
 <body>
 <h1>Prova de conceito — taxa por orçamento</h1>
-<p id="versao-prova" style="font-size:22px;font-weight:700">Versão da prova: 10</p>
+<p id="versao-prova" style="font-size:22px;font-weight:700">Versão da prova: 11</p>
 <p>Compara, no mesmo conteúdo sintético e no mesmo contrato de taxa
 média, duas estratégias: <strong>A</strong> WebCodecs do aparelho
 solicitando a taxa do contrato, e <strong>B</strong> H.264 (x264)
@@ -214,13 +214,12 @@ async function carregarFfmpeg() {
   const wasmURL = await toBlobURL(`${base}/ffmpeg-core.wasm`,
     'application/wasm');
   registrar('B — WebAssembly baixado; iniciando (pode levar minutos na primeira vez)…');
-  const classWorkerURL = await toBlobURL(
-    'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/worker.js',
-    'text/javascript');
+  const classWorkerURL = new URL(
+    './poc-ffmpeg/worker-autonomo.js', location.href).href;
   await Promise.race([
     instancia.load({ coreURL, wasmURL, classWorkerURL }),
     new Promise((_, rejeitar) => setTimeout(
-      () => rejeitar(new Error('tempo esgotado ao iniciar o x264 (300 s)')), 300000)),
+      () => rejeitar(new Error('tempo esgotado ao iniciar o x264 (120 s)')), 120000)),
   ]);
   registrar('B — x264 iniciado.');
   ffmpeg = instancia;
@@ -341,7 +340,7 @@ document.getElementById('exportar').addEventListener('click', async () => {
     preset: document.getElementById('preset').selectedOptions[0].textContent,
     linhas, registro: registroEl.textContent,
   }];
-  const texto = 'Prova de conceito — taxa por orçamento (versão da prova: 10)\n' +
+  const texto = 'Prova de conceito — taxa por orçamento (versão da prova: 11)\n' +
     `Execuções nesta sessão: ${blocos.length}\n\n` +
     blocos.map((b, i) => `=== Execução ${i + 1} de ${blocos.length} ===\n` +
       'Conteúdo: ' + b.conteudo + '\nPreset: ' + b.preset + '\n\n' +
