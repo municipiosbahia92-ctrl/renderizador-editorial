@@ -45,7 +45,7 @@ informações diferentes e aparecem separadas.</p>
     </select>
   </label>
 </p>
-<p><button id="executar">Executar comparação</button> <button id="exportar">Exportar achados</button> <button id="novo-teste">Novo teste</button> <a href="./"><button type="button">Voltar ao Renderizador</button></a></p>
+<p><button id="executar">Executar comparação</button> <button id="bateria">Executar bateria completa (10 testes)</button> <button id="exportar">Exportar achados</button> <button id="novo-teste">Novo teste</button> <a href="./"><button type="button">Voltar ao Renderizador</button></a></p>
 <canvas id="quadro" width="540" height="960"></canvas>
 <h2>Resultado</h2>
 <table>
@@ -278,6 +278,36 @@ document.getElementById('executar').addEventListener('click', async () => {
   botao.disabled = false;
 });
 
+
+
+document.getElementById('bateria').addEventListener('click', async () => {
+  const botaoBateria = document.getElementById('bateria');
+  const botaoExecutar = document.getElementById('executar');
+  botaoBateria.disabled = true;
+  const conteudos = [...document.getElementById('conteudo').options]
+    .map((o) => o.value);
+  const presets = [...document.getElementById('preset').options]
+    .map((o) => o.value);
+  let numero = 0;
+  const total = conteudos.length * presets.length;
+  for (const conteudo of conteudos) {
+    for (const preset of presets) {
+      numero++;
+      document.getElementById('conteudo').value = conteudo;
+      document.getElementById('preset').value = preset;
+      document.getElementById('resultado').innerHTML = '';
+      registroEl.textContent = '';
+      registrar(`Bateria completa: teste ${numero} de ${total}.`);
+      botaoExecutar.click();
+      while (botaoExecutar.disabled) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+  }
+  registrar(`Bateria completa concluída: ${total} testes. ` +
+    'Toque em Exportar achados para enviar todos de uma vez.');
+  botaoBateria.disabled = false;
+});
 
 document.getElementById('novo-teste').addEventListener('click', () => {
   document.getElementById('resultado').innerHTML = '';
