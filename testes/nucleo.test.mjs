@@ -449,6 +449,61 @@ test('fluxo H.264 vira amostras com avcC e quadro-chave nomeado', () => {
   assert.equal(amostras[0].dados.length, 4 + 4 + 4 + 3);
 });
 
+test('amostras com quadros B declaram a ordem de apresentação pelo POC', () => {
+  // Escritor de bits para montar SPS e fatias com POC conhecido:
+  // amostras em ordem de decodificação com POC 0, 8, 4, 2, 6
+  // apresentam nos quadros 0, 4, 2, 1, 3 do segmento.
+  const escritor = () => {
+    const bits = [];
+    const api = {
+      u: (valor, quantidade) => {
+        for (let i = quantidade - 1; i >= 0; i--) {
+          bits.push((valor >> i) & 1);
+        }
+        return api;
+      },
+      ue: (valor) => {
+        const codigo = valor + 1;
+        const zeros = Math.floor(Math.log2(codigo));
+        for (let i = 0; i < zeros; i++) bits.push(0);
+        return api.u(codigo, zeros + 1);
+      },
+      bytes: () => {
+        const saida = new Uint8Array(Math.ceil((bits.length + 1) / 8));
+        bits.forEach((bit, i) => {
+          if (bit) saida[i >> 3] |= 1 << (7 - (i & 7));
+        });
+        saida[bits.length >> 3] |= 1 << (7 - (bits.length & 7));
+        return saida;
+      },
+    };
+    return api;
+  };
+  const nal = (tipo, corpo) =>
+    new Uint8Array([0, 0, 0, 1, tipo, ...corpo]);
+  const sps = escritor().u(100, 8).u(0, 8).u(0x32, 8).ue(0)
+    .ue(1).ue(0).ue(0).u(0, 1).u(0, 1)
+    .ue(0).ue(0).ue(2).ue(1).u(0, 1)
+    .ue(67).ue(119).u(1, 1).u(1, 1).u(0, 1).u(0, 1).bytes();
+  const fatia = (tipo, poc, idr) => {
+    const e = escritor().ue(0).ue(0).ue(0).u(0, 4);
+    if (idr) e.ue(0);
+    return nal(tipo, e.u(poc, 6).bytes());
+  };
+  const fluxo = new Uint8Array([
+    ...nal(9, [0x10]), ...nal(7, sps), ...nal(8, [0xbb]),
+    ...fatia(5, 0, true),
+    ...nal(9, [0x10]), ...fatia(1, 8, false),
+    ...nal(9, [0x10]), ...fatia(1, 4, false),
+    ...nal(9, [0x10]), ...fatia(1, 2, false),
+    ...nal(9, [0x10]), ...fatia(1, 6, false),
+  ]);
+  const { amostras } = analisarFluxoH264(fluxo);
+  assert.equal(amostras.length, 5);
+  assert.deepEqual(amostras.map((a) => a.ordemApresentacao),
+    [0, 4, 2, 1, 3]);
+});
+
 
 test('renderização pelo orçamento fecha no contrato, uma composição por quadro', async () => {
   class AudioEncoderSimulado {
@@ -692,7 +747,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.13.2');
+  assert.equal(VERSAO_APLICATIVO, '0.13.3');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2190,7 +2245,7 @@ test('limpeza de cópia restrita ao escopo e ao prefixo do aplicativo', () => {
   assert.match(indice, /c\.startsWith\('renderizador-editorial-'\)/);
   const trabalhador = lerArquivoAplicativo('sw.js');
   assert.match(trabalhador,
-    /k\.startsWith\('renderizador-editorial-'\) && k !== CACHE/);
+    /k\.startsWith\('renderizador-editorial-v'\) && k !== CACHE/);
 });
 
 test('endereço temporário só é revogado depois do uso concluído', () => {
@@ -2232,17 +2287,19 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.13.2');
+  assert.equal(VERSAO_APLICATIVO, '0.13.3');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.13.2' });
+    { versao: '0.13.3', compilacao: '2026.12.30-1' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.13\.2/, nome);
-    assert.doesNotMatch(conteudo, /0\.11\.8/, nome);
+    assert.match(conteudo, /0\.13\.3/, nome);
+    assert.match(conteudo, /2026\.12\.30-1/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.13\.2/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.13\.2/);
+    /renderizador-editorial-v' \+ VERSAO \+ '-' \+ COMPILACAO/);
+  assert.match(lerArquivoAplicativo('x264/worker-autonomo.js'),
+    /2026\.12\.30-1/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.13\.3/);
 });
 
 import { descreverErro, embrulharErro, modoCodificadorX264,
@@ -2421,4 +2478,187 @@ test('linha de montagem codifica em paralelo e confirma na ordem', async () => {
       else globalThis[nome] = valor;
     }
   }
+});
+
+import { COMPILACAO_ID, ARQUIVOS_DISTRIBUICAO,
+  divergenciasManifestoDistribuicao, divergenciasCoerenciaConjunto,
+  baixarPacotePorLink, LIMITE_IMPORTACAO_LINK_BYTES,
+  reconhecerImportacaoLinkIncompleta } from '../nucleo.js';
+import { createHash } from 'node:crypto';
+
+test('manifesto de distribuição íntegro e divergência simulada recusada em cada conferência', () => {
+  const manifesto = JSON.parse(lerArquivoAplicativo('MANIFESTO.json'));
+  assert.equal(manifesto.versao, VERSAO_APLICATIVO);
+  assert.equal(manifesto.compilacao, COMPILACAO_ID);
+  const arquivos = new Map();
+  for (const caminho of ARQUIVOS_DISTRIBUICAO) {
+    const bytes = readFileSync(new URL(`../${caminho}`, import.meta.url));
+    arquivos.set(caminho, { bytes: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex') });
+  }
+  assert.deepEqual(
+    divergenciasManifestoDistribuicao(manifesto, arquivos), []);
+  const clonar = () => JSON.parse(JSON.stringify(manifesto));
+  let m = clonar(); m.versao = '0.0.0';
+  assert.ok(divergenciasManifestoDistribuicao(m, arquivos)
+    .some((d) => d.includes('versão')));
+  m = clonar(); m.compilacao = 'outra';
+  assert.ok(divergenciasManifestoDistribuicao(m, arquivos)
+    .some((d) => d.includes('compilação')));
+  m = clonar(); m.arquivos = m.arquivos.slice(1);
+  assert.ok(divergenciasManifestoDistribuicao(m, arquivos).length);
+  m = clonar(); m.arquivos[0].sha256 = '0'.repeat(64);
+  assert.ok(divergenciasManifestoDistribuicao(m, arquivos)
+    .some((d) => d.includes('SHA-256')));
+  m = clonar(); m.arquivos[0].bytes += 1;
+  assert.ok(divergenciasManifestoDistribuicao(m, arquivos)
+    .some((d) => d.includes('tamanho')));
+  m = clonar();
+  m.arquivos.push({ caminho: 'extra.js', bytes: 1, sha256: '0' });
+  assert.ok(divergenciasManifestoDistribuicao(m, arquivos)
+    .some((d) => d.includes('inesperado')));
+});
+
+test('biblioteca do codificador é local, núcleo com integridade e prontidões separadas', () => {
+  const nucleo = lerArquivoAplicativo('nucleo.js');
+  assert.match(nucleo, /\.\/x264\/biblioteca\/index\.js/);
+  assert.doesNotMatch(nucleo, /@ffmpeg\/ffmpeg@/);
+  assert.match(nucleo, /integridade: \{[\s\S]*?'[0-9a-f]{64}'/);
+  assert.match(nucleo, /estadoProntidaoOffline/);
+  for (const campo of ['aplicativoGuardado', 'bibliotecaLocal',
+      'nucleoMultithreadGuardado', 'nucleoSimplesGuardado',
+      'modoCodificacao', 'threads',
+      'renderizacaoOfflinePreparada']) {
+    assert.match(nucleo, new RegExp(campo), campo);
+  }
+  const app = lerArquivoAplicativo('app.js');
+  assert.match(app, /estadoProntidaoOffline\(\)/);
+  assert.doesNotMatch(app, /'Pronto offline\.'/);
+  const sw = lerArquivoAplicativo('sw.js');
+  assert.match(sw, /x264\/biblioteca\/index\.js/);
+  assert.match(sw, /MANIFESTO\.json/);
+  assert.match(sw, /versao\.json/);
+});
+
+test('ciclo de vida: temporizador cancelado e limpeza centralizada do seletor', () => {
+  const nucleo = lerArquivoAplicativo('nucleo.js');
+  assert.match(nucleo, /clearTimeout\(temporizadorPartida\)/);
+  assert.match(nucleo, /partidaEncerrada/);
+  const app = lerArquivoAplicativo('app.js');
+  assert.match(app, /registrarLimpezaTentativa/);
+  assert.match(app, /encerrarTentativa\(tentativa\)/);
+  assert.match(app, /registrarLimpezaTentativa\(tentativa,/);
+  assert.match(app, /removeEventListener\('focus'/);
+  assert.match(app, /removeEventListener\('visibilitychange'/);
+});
+
+test('link em fluxo: teto declarado, fechamento, promoção e limpeza', async () => {
+  assert.equal(LIMITE_IMPORTACAO_LINK_BYTES, 600 * 1024 * 1024);
+  const indice = lerArquivoAplicativo('index.html');
+  assert.match(indice, /600 MB/);
+  assert.match(indice, /btn-cancelar-link/);
+  // armazenamento em memória simulado sobre a rota real
+  const anterior = globalThis.navigator;
+  const arquivos = new Map();
+  const pasta = {
+    async getFileHandle(nome, opcoes) {
+      if (!arquivos.has(nome)) {
+        if (!opcoes || !opcoes.create) {
+          const erro = new Error('não existe');
+          erro.name = 'NotFoundError'; throw erro;
+        }
+        arquivos.set(nome, new Uint8Array(0));
+      }
+      return {
+        async createWritable() {
+          const partes = [];
+          return {
+            async write(parte) { partes.push(new Uint8Array(parte)); },
+            async close() {
+              const total = partes.reduce((s, p) => s + p.length, 0);
+              const junto = new Uint8Array(total);
+              let pos = 0;
+              for (const p of partes) { junto.set(p, pos); pos += p.length; }
+              arquivos.set(nome, junto);
+            },
+            async abort() {},
+          };
+        },
+        async getFile() {
+          const bytes = arquivos.get(nome);
+          return new File([bytes], nome);
+        },
+      };
+    },
+    async removeEntry(nome) { arquivos.delete(nome); },
+  };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { storage: { getDirectory: async () => pasta,
+      estimate: async () => ({ quota: 10 * 1024 ** 3, usage: 0 }) } },
+  });
+  const anteriorFetch = globalThis.fetch;
+  const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4]);
+  globalThis.fetch = async () => new Response(
+    new ReadableStream({ start(c) { c.enqueue(zip); c.close(); } }),
+    { status: 200, headers: { 'content-length': String(zip.length) } });
+  try {
+    const resultado = await baixarPacotePorLink(
+      'https://exemplo.invalid/pacote.zip',
+      { raiz: pasta, fetchImpl: globalThis.fetch });
+    assert.equal(resultado.estadoFinal, 'promovido-apos-fechamento');
+    assert.equal(resultado.arquivo.size, zip.length);
+    assert.ok(arquivos.has('importacao-link-incompleto.zip'));
+    await resultado.concluir();
+    assert.ok(!arquivos.has('importacao-link-incompleto.zip'));
+    // cancelamento limpa o incompleto
+    const controlador = new AbortController();
+    globalThis.fetch = async (url, opcoes) => {
+      controlador.abort();
+      throw Object.assign(new Error('cancelado'),
+        { name: 'AbortError' });
+    };
+    await assert.rejects(baixarPacotePorLink(
+      'https://exemplo.invalid/pacote.zip',
+      { sinal: controlador.signal, raiz: pasta,
+        fetchImpl: globalThis.fetch }));
+    assert.ok(!arquivos.has('importacao-link-incompleto.zip'));
+    // incompleto de abertura anterior reconhecido e descartado
+    arquivos.set('importacao-link-incompleto.zip', zip);
+    const reconhecida = await reconhecerImportacaoLinkIncompleta(pasta);
+    assert.equal(reconhecida.reconhecida, true);
+    assert.ok(!arquivos.has('importacao-link-incompleto.zip'));
+  } finally {
+    globalThis.fetch = anteriorFetch;
+    if (anterior === undefined) delete globalThis.navigator;
+    else Object.defineProperty(globalThis, 'navigator',
+      { configurable: true, value: anterior });
+  }
+});
+
+test('documentação de entrada inventaria todas as rotas existentes', () => {
+  const documento = lerArquivoAplicativo('INVESTIGACAO-ENTRADA.md');
+  for (const rota of ['Botão do seletor', 'Link direto do ZIP',
+      'Abrir no Safari', 'Colar', 'Arrastar', '600 MB']) {
+    assert.match(documento, new RegExp(rota), rota);
+  }
+  const app = lerArquivoAplicativo('app.js');
+  assert.match(app, /paste/);
+  assert.match(app, /drop/);
+});
+
+test('coerência do conjunto: divergência de compilação recusada nomeando a parte', () => {
+  assert.deepEqual(divergenciasCoerenciaConjunto({
+    pagina: COMPILACAO_ID, nucleo: COMPILACAO_ID,
+    trabalhadorServico: COMPILACAO_ID,
+    trabalhadorCodificador: COMPILACAO_ID,
+    biblioteca: COMPILACAO_ID, manifesto: COMPILACAO_ID,
+    cache: COMPILACAO_ID }), []);
+  const divergencias = divergenciasCoerenciaConjunto({
+    pagina: 'antiga', nucleo: COMPILACAO_ID,
+    manifesto: COMPILACAO_ID });
+  assert.equal(divergencias.length, 1);
+  assert.match(divergencias[0], /pagina/);
+  const app = lerArquivoAplicativo('app.js');
+  assert.match(app, /divergenciasCoerenciaConjunto/);
 });

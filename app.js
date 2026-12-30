@@ -1,6 +1,7 @@
-import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.13.2';
+import { VERSAO_APLICATIVO, COMPILACAO_ID, estadoProntidaoOffline, baixarPacotePorLink, reconhecerImportacaoLinkIncompleta, divergenciasCoerenciaConjunto, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.13.3';
 
 const VERSAO = VERSAO_APLICATIVO;
+const COMPILACAO_PAGINA = '2026.12.30-1';
 const $ = (id) => document.getElementById(id);
 function comportamentoRolagem() {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
@@ -206,9 +207,38 @@ if ('serviceWorker' in navigator) {
       } catch { /* sem internet ou servidor fora do ar: a versão guardada segue */ }
     }
     const pronto = await navigator.serviceWorker.ready;
-    $('offline').textContent = pronto.active
-      ? 'Pronto offline.'
-      : 'Guardando para uso offline…';
+    // Coerência do conjunto na partida e prontidões separadas:
+    // aplicativo guardado, biblioteca local, núcleo guardado,
+    // modo de codificação e renderização offline preparada.
+    let manifestoCompilacao = null;
+    try {
+      const respostaManifesto = await fetch('MANIFESTO.json');
+      if (respostaManifesto.ok) {
+        manifestoCompilacao = (await respostaManifesto.json()).compilacao;
+      }
+    } catch { /* manifesto fora do alcance: prontidão declara */ }
+    const divergencias = divergenciasCoerenciaConjunto({
+      pagina: COMPILACAO_PAGINA, nucleo: COMPILACAO_ID,
+      manifesto: manifestoCompilacao });
+    const prontidao = await estadoProntidaoOffline().catch(() => null);
+    if (divergencias.length) {
+      $('offline').textContent = 'Conjunto divergente: ' +
+        divergencias.join('; ') +
+        '. Conecte-se e atualize para baixar o conjunto coerente.';
+    } else if (prontidao) {
+      $('offline').textContent =
+        'Aplicativo ' + (prontidao.aplicativoGuardado ? 'guardado' : 'guardando') +
+        ' · biblioteca local pronta' +
+        ' · núcleo ' + (prontidao.nucleoMultithreadGuardado ||
+            prontidao.nucleoSimplesGuardado ? 'guardado' : 'a guardar com internet') +
+        ' · modo ' + prontidao.modoCodificacao +
+        ' · renderização offline ' +
+        (prontidao.renderizacaoOfflinePreparada ? 'preparada' : 'a preparar') + '.';
+    } else {
+      $('offline').textContent = pronto.active
+        ? 'Aplicativo guardado. Renderize uma vez com internet para guardar o núcleo.'
+        : 'Guardando para uso offline…';
+    }
   }).catch((e) => { $('offline').textContent = 'Offline indisponível (' + (e.message || e) + '). Abra com internet e tente de novo.'; });
 } else {
   $('offline').textContent = 'Sem suporte offline. Use o Safari atualizado.';
@@ -682,6 +712,24 @@ let indiceFormaEntrada = (() => {
   } catch { return 0; }
 })();
 let tentativaEntrada = null;
+// Limpeza centralizada por tentativa do seletor: cada vigia
+// registrado declara a sua remoção, e o encerramento da tentativa
+// — escolha, cancelamento, falha, retorno sem evento ou toque
+// seguinte — aciona todas as remoções de uma vez. Tentativa
+// encerrada fica sem vigias e sem interferência na seguinte.
+function registrarLimpezaTentativa(tentativa, limpeza) {
+  if (!tentativa.limpezas) tentativa.limpezas = [];
+  tentativa.limpezas.push(limpeza);
+}
+function encerrarTentativa(tentativa) {
+  if (!tentativa || tentativa.resolvida) return;
+  tentativa.resolvida = true;
+  if (tentativaEntrada === tentativa) tentativaEntrada = null;
+  for (const limpeza of tentativa.limpezas || []) {
+    try { limpeza(); } catch { /* remoção já feita */ }
+  }
+  tentativa.limpezas = [];
+}
 let carregandoPacote = false;
 let falhasSeguidasEntrada = 0;
 function avancarFormaEntrada() {
@@ -697,8 +745,7 @@ function tratarEscolha(arquivos, tentativa) {
   // sem escolha nem cancelamento, pego pela vigia, avança a forma.
   if (tentativa) {
     if (tentativa.resolvida) return;
-    tentativa.resolvida = true;
-    if (tentativaEntrada === tentativa) tentativaEntrada = null;
+    encerrarTentativa(tentativa);
   }
   const lista = arquivos ? [...arquivos] : [];
   registrarDiagnosticoEntrada(lista.length ? 'change' : 'cancel-ou-vazio', {
@@ -736,8 +783,7 @@ function vigiarRetornoDoSeletor(tentativa) {
   const aoVoltar = () => {
     setTimeout(() => {
       if (tentativa.resolvida) return;
-      tentativa.resolvida = true;
-      if (tentativaEntrada === tentativa) tentativaEntrada = null;
+      encerrarTentativa(tentativa);
       avancarFormaEntrada();
       falhasSeguidasEntrada += 1;
       registrarDiagnosticoEntrada('retorno-sem-escolha', {
@@ -757,6 +803,8 @@ function vigiarRetornoDoSeletor(tentativa) {
     }, 700);
   };
   window.addEventListener('focus', aoVoltar, { once: true });
+  registrarLimpezaTentativa(tentativa,
+    () => window.removeEventListener('focus', aoVoltar));
   const aoMudarVisibilidade = () => {
     if (document.visibilityState === 'visible') {
       document.removeEventListener('visibilitychange', aoMudarVisibilidade);
@@ -764,6 +812,9 @@ function vigiarRetornoDoSeletor(tentativa) {
     }
   };
   document.addEventListener('visibilitychange', aoMudarVisibilidade);
+  registrarLimpezaTentativa(tentativa, () =>
+    document.removeEventListener('visibilitychange',
+      aoMudarVisibilidade));
 }
 function abrirSeletorNovo(tentativa, { accept = null, multiple = false } = {}) {
   // Campo novo a cada toque evita o estado preso de um campo
@@ -801,12 +852,12 @@ $('btn-escolher-pacote').addEventListener('click', () => {
   // voltou): ela é dada como sem escolha e a forma seguinte entra já
   // neste toque, sem travar o botão.
   if (tentativaEntrada && !tentativaEntrada.resolvida) {
-    tentativaEntrada.resolvida = true;
-    tentativaEntrada = null;
+    encerrarTentativa(tentativaEntrada);
     avancarFormaEntrada();
   }
   const forma = FORMAS_ENTRADA[indiceFormaEntrada];
-  const tentativa = { forma, resolvida: false, campo: null, aberturaRegistrada: false };
+  const tentativa = { forma, resolvida: false, campo: null,
+    aberturaRegistrada: false, limpezas: [] };
   tentativaEntrada = tentativa;
   registrarDiagnosticoEntrada('toque', { forma: forma.id });
   const registrarAbertura = (sinal) => {
@@ -814,7 +865,10 @@ $('btn-escolher-pacote').addEventListener('click', () => {
     tentativa.aberturaRegistrada = true;
     registrarDiagnosticoEntrada('abertura-registrada', { forma: forma.id, sinal });
   };
-  window.addEventListener('blur', () => registrarAbertura('blur'), { once: true });
+  const aoPerderFoco = () => registrarAbertura('blur');
+  window.addEventListener('blur', aoPerderFoco, { once: true });
+  registrarLimpezaTentativa(tentativa,
+    () => window.removeEventListener('blur', aoPerderFoco));
   const aoOcultar = () => {
     if (document.visibilityState === 'hidden') {
       document.removeEventListener('visibilitychange', aoOcultar);
@@ -822,6 +876,8 @@ $('btn-escolher-pacote').addEventListener('click', () => {
     }
   };
   document.addEventListener('visibilitychange', aoOcultar);
+  registrarLimpezaTentativa(tentativa, () =>
+    document.removeEventListener('visibilitychange', aoOcultar));
   vigiarRetornoDoSeletor(tentativa);
   // Acionamento síncrono dentro do toque: é a interação direta do
   // editor que autoriza o iOS a apresentar o seletor nativo.
@@ -832,8 +888,7 @@ $('btn-escolher-pacote').addEventListener('click', () => {
         accept: 'sem-filtro', multiple: 'nao', campo: 'persistente' });
     }
   } catch (erro) {
-    tentativa.resolvida = true;
-    if (tentativaEntrada === tentativa) tentativaEntrada = null;
+    encerrarTentativa(tentativa);
     avancarFormaEntrada();
     const alternativa = $('alternativa-importacao');
     if (alternativa) { alternativa.hidden = false; alternativa.open = true; }
@@ -870,6 +925,7 @@ document.addEventListener('drop', (evento) => {
 // arquivo à mesma conferência do seletor. O processamento segue
 // local; o endereço informado não entra no diagnóstico.
 let importandoPorLink = false;
+let controladorLink = null;
 async function importarPacotePorLink() {
   if (importandoPorLink || carregandoPacote) return;
   const campo = $('link-pacote');
@@ -886,71 +942,66 @@ async function importarPacotePorLink() {
     return;
   }
   importandoPorLink = true;
+  controladorLink = new AbortController();
   const botao = $('btn-importar-link');
+  const botaoCancelar = $('btn-cancelar-link');
   botao.disabled = true;
-  registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'inicio' });
+  if (botaoCancelar) botaoCancelar.hidden = false;
+  registrarDiagnosticoEntrada('importacao-por-link',
+    { etapa: 'inicio', limiteMb: 600, rota: 'link-em-fluxo' });
+  let download = null;
   try {
     mostrarProgressoPacote(0);
-    statusPacote('Baixando pacote…');
-    const resposta = await fetch(url.href, { credentials: 'omit' });
-    if (!resposta.ok) throw new Error('resposta ' + resposta.status);
-    const total = Number(resposta.headers.get('content-length')) || 0;
-    const limite = 600 * 1024 * 1024;
-    if (total > limite) throw new Error('pacote acima do limite de importação');
-    const partes = [];
-    let recebidos = 0;
+    statusPacote('Baixando pacote em fluxo (até 600 MB)…');
     let ultimoProgressoLink = 0;
-    if (resposta.body && resposta.body.getReader) {
-      const leitor = resposta.body.getReader();
-      for (;;) {
-        const { done, value } = await leitor.read();
-        if (done) break;
-        recebidos += value.byteLength;
-        if (recebidos > limite) { await leitor.cancel(); throw new Error('pacote acima do limite de importação'); }
-        partes.push(value);
-        if (total) {
-          const agoraProgresso = performance.now();
-          if (agoraProgresso - ultimoProgressoLink >= 150 ||
-              recebidos >= total) {
-            ultimoProgressoLink = agoraProgresso;
-            mostrarProgressoPacote(recebidos / total);
-            statusPacote(`Baixando pacote · ${Math.round(recebidos / total * 100)}%`);
-          }
+    download = await baixarPacotePorLink(url.href, {
+      sinal: controladorLink.signal,
+      aoProgresso: ({ recebidos, total }) => {
+        if (!total) return;
+        const agoraProgresso = performance.now();
+        if (agoraProgresso - ultimoProgressoLink >= 150 ||
+            recebidos >= total) {
+          ultimoProgressoLink = agoraProgresso;
+          mostrarProgressoPacote(recebidos / total);
+          statusPacote(
+            `Baixando pacote · ${Math.round(recebidos / total * 100)}%`);
         }
-      }
-    } else {
-      const buffer = await resposta.arrayBuffer();
-      recebidos = buffer.byteLength;
-      partes.push(new Uint8Array(buffer));
-    }
-    const blob = new Blob(partes, { type: 'application/zip' });
-    const cabeca = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
-    if (cabeca[0] !== 0x50 || cabeca[1] !== 0x4b) {
-      registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'conteudo-nao-zip',
-        faixaTamanho: faixaTamanho(blob.size) });
-      esconderProgressoPacote();
-      statusPacote('O link não entregou um ZIP. Use o link direto do arquivo.');
-      return;
-    }
-    registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'entrega',
-      faixaTamanho: faixaTamanho(blob.size) });
+      } });
+    registrarDiagnosticoEntrada('importacao-por-link',
+      { etapa: 'entrega', rota: download.rota,
+        estadoFinal: download.estadoFinal,
+        faixaTamanho: faixaTamanho(download.arquivo.size) });
     falhasSeguidasEntrada = 0;
     carregandoPacote = true;
     try {
-      await carregarPacote(new File([blob], 'pacote-importado.zip',
-        { type: 'application/zip' }));
+      await carregarPacote(download.arquivo);
     } finally { carregandoPacote = false; }
   } catch (erro) {
-    registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'falha',
-      excecao: erro && erro.name ? erro.name : 'Error' });
+    const cancelado = erro && erro.name === 'AbortError';
+    registrarDiagnosticoEntrada('importacao-por-link',
+      { etapa: cancelado ? 'cancelado' : 'falha',
+        excecao: erro && erro.name ? erro.name : 'Error' });
     esconderProgressoPacote();
-    statusPacote('Não foi possível baixar. Confira o link ou abra no Safari.');
+    statusPacote(cancelado
+      ? 'Download cancelado. O arquivo incompleto foi limpo.'
+      : (erro && erro.defeitos && erro.defeitos[0]
+          ? erro.defeitos[0].item + ': ' + erro.defeitos[0].medido +
+            '. Rota: ' + erro.defeitos[0].rota + '.'
+          : 'Não foi possível baixar. Confira o link ou abra no Safari.'));
   } finally {
+    if (download && download.concluir) {
+      await download.concluir().catch(() => {});
+    }
     importandoPorLink = false;
+    controladorLink = null;
     botao.disabled = false;
+    if (botaoCancelar) botaoCancelar.hidden = true;
   }
 }
 $('btn-importar-link').addEventListener('click', importarPacotePorLink);
+$('btn-cancelar-link').addEventListener('click', () => {
+  if (controladorLink) controladorLink.abort();
+});
 $('link-pacote').addEventListener('keydown', (evento) => {
   if (evento.key === 'Enter') { evento.preventDefault(); importarPacotePorLink(); }
 });
@@ -980,6 +1031,12 @@ $('btn-limpar-diagnostico-entrada').addEventListener('click', () => {
 // adicionar o ZIP de novo. Sem ponto guardado, as saídas de
 // sessões anteriores saem como sempre.
 (async () => {
+  const incompleta = await reconhecerImportacaoLinkIncompleta()
+    .catch(() => null);
+  if (incompleta && incompleta.reconhecida) {
+    statusPacote('Download anterior incompleto reconhecido e ' +
+      'descartado com limpeza. Importe o pacote de novo.');
+  }
   const estado = await lerEstadoRetomada().catch(() => null);
   atualizarDeclaracaoModoMemoria();
   if (!estado) { limparSaidasAnteriores().catch(() => {}); return; }

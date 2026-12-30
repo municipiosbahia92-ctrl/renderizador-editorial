@@ -6,7 +6,105 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.13.2';
+export const VERSAO_APLICATIVO = '0.13.3';
+// Identificador único de compilação do conjunto publicado: o mesmo
+// em página, núcleo, trabalhador de serviço, trabalhador do
+// codificador, manifesto de distribuição, versao.json e caches. A
+// coerência do conjunto é conferida na partida; conjunto divergente
+// tem a inicialização impedida com recusa nomeada.
+export const COMPILACAO_ID = '2026.12.30-1';
+// Lista explícita dos arquivos que compõem a distribuição. O
+// manifesto nasce desta lista, e somente dela: temporários,
+// relatórios e artefatos de desenvolvimento ficam fora.
+export const ARQUIVOS_DISTRIBUICAO = Object.freeze([
+  'index.html', 'styles.css', 'app.js', 'nucleo.js', 'sw.js',
+  'versao.json', 'manifest.webmanifest', 'MANIFESTO.json',
+  'icons/icon-192.png', 'icons/icon-512.png',
+  'x264/worker-autonomo.js',
+  'x264/biblioteca/index.js', 'x264/biblioteca/classes.js',
+  'x264/biblioteca/const.js', 'x264/biblioteca/errors.js',
+  'x264/biblioteca/utils.js',
+  'INVESTIGACAO-ENTRADA.md', 'README.md',
+  'testes/nucleo.test.mjs',
+]);
+// Conferência do manifesto de distribuição contra os arquivos
+// reais: versão, compilação, quantidade, caminho, tamanho e
+// SHA-256 de cada arquivo listado, obrigatórios ausentes e
+// inesperados. O próprio manifesto entra na lista sem hash, por
+// ser o documento que declara os demais. Devolve as divergências
+// nomeadas; lista vazia é o conjunto íntegro.
+export function divergenciasManifestoDistribuicao(manifesto, arquivos) {
+  const divergencias = [];
+  if (!manifesto || typeof manifesto !== 'object') {
+    return ['manifesto ausente ou ilegível'];
+  }
+  if (manifesto.versao !== VERSAO_APLICATIVO) {
+    divergencias.push(`versão do manifesto ${manifesto.versao} ` +
+      `diferente da vigente ${VERSAO_APLICATIVO}`);
+  }
+  if (manifesto.compilacao !== COMPILACAO_ID) {
+    divergencias.push(`compilação do manifesto ${manifesto.compilacao} ` +
+      `diferente da vigente ${COMPILACAO_ID}`);
+  }
+  const declarados = new Map((manifesto.arquivos || [])
+    .map((a) => [a.caminho, a]));
+  if (manifesto.total_arquivos !== ARQUIVOS_DISTRIBUICAO.length ||
+      declarados.size !== ARQUIVOS_DISTRIBUICAO.length) {
+    divergencias.push(`quantidade declarada ${manifesto.total_arquivos} ` +
+      `diferente da lista da distribuição ` +
+      `${ARQUIVOS_DISTRIBUICAO.length}`);
+  }
+  for (const caminho of ARQUIVOS_DISTRIBUICAO) {
+    const declarado = declarados.get(caminho);
+    if (!declarado) {
+      divergencias.push(`arquivo obrigatório ausente do manifesto: ${caminho}`);
+      continue;
+    }
+    const real = arquivos && arquivos.get(caminho);
+    if (!real) {
+      divergencias.push(`arquivo obrigatório ausente no conjunto: ${caminho}`);
+      continue;
+    }
+    if (caminho === 'MANIFESTO.json') continue;
+    if (declarado.bytes !== real.bytes) {
+      divergencias.push(`tamanho divergente em ${caminho}: ` +
+        `${declarado.bytes} declarados, ${real.bytes} reais`);
+    }
+    if (declarado.sha256 !== real.sha256) {
+      divergencias.push(`SHA-256 divergente em ${caminho}`);
+    }
+  }
+  for (const caminho of declarados.keys()) {
+    if (!ARQUIVOS_DISTRIBUICAO.includes(caminho)) {
+      divergencias.push(`arquivo inesperado no manifesto: ${caminho}`);
+    }
+  }
+  if (arquivos) {
+    for (const caminho of arquivos.keys()) {
+      if (!ARQUIVOS_DISTRIBUICAO.includes(caminho)) {
+        divergencias.push(`arquivo inesperado no conjunto: ${caminho}`);
+      }
+    }
+  }
+  return divergencias;
+}
+// Coerência do conjunto na partida: página, núcleo, trabalhador de
+// serviço, trabalhador do codificador, biblioteca, manifesto e
+// cache declaram a mesma compilação. Devolve as divergências
+// nomeadas; lista vazia é o conjunto coerente.
+export function divergenciasCoerenciaConjunto(partes = {}) {
+  const divergencias = [];
+  const esperado = partes.compilacao || COMPILACAO_ID;
+  for (const nome of ['pagina', 'nucleo', 'trabalhadorServico',
+      'trabalhadorCodificador', 'biblioteca', 'manifesto', 'cache']) {
+    const valor = partes[nome];
+    if (valor != null && valor !== esperado) {
+      divergencias.push(`${nome} na compilação ${valor}, ` +
+        `diferente da vigente ${esperado}`);
+    }
+  }
+  return divergencias;
+}
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -638,6 +736,129 @@ export async function obterRaizArmazenamento() {
   raizArmazenamento = new DiretorioMemoria('');
   modoArmazenamentoAtual = 'memoria';
   return raizArmazenamento;
+}
+// Importação por link em fluxo: teto próprio da rota declarado,
+// download gravado em blocos no armazenamento do aparelho em
+// arquivo temporário identificado como incompleto desde a
+// criação, fechamento em ordem declarada e promoção a pacote
+// somente após escrita, fechamento e conferência de tamanho.
+// Arquivo incompleto permanece fora do extrator em todos os
+// caminhos; interrupção, cancelamento e falta de espaço limpam o
+// temporário com desfecho nomeado.
+export const LIMITE_IMPORTACAO_LINK_BYTES = 600 * 1024 * 1024;
+export const NOME_IMPORTACAO_LINK_INCOMPLETA =
+  'importacao-link-incompleto.zip';
+export async function reconhecerImportacaoLinkIncompleta(raiz = null) {
+  const diretorio = raiz || await obterRaizArmazenamento();
+  try {
+    const handle = await diretorio.getFileHandle(
+      NOME_IMPORTACAO_LINK_INCOMPLETA);
+    const arquivo = await handle.getFile();
+    await diretorio.removeEntry(NOME_IMPORTACAO_LINK_INCOMPLETA);
+    return { reconhecida: true, bytesDescartados: arquivo.size,
+      desfecho: 'incompleto-descartado-com-limpeza' };
+  } catch (_) {
+    return { reconhecida: false, bytesDescartados: 0, desfecho: null };
+  }
+}
+export async function baixarPacotePorLink(url, opcoes = {}) {
+  const limite = opcoes.limiteBytes || LIMITE_IMPORTACAO_LINK_BYTES;
+  const buscar = opcoes.fetchImpl || fetch;
+  const raiz = opcoes.raiz || await obterRaizArmazenamento();
+  const aoProgresso = opcoes.aoProgresso || (() => {});
+  const sinal = opcoes.sinal || null;
+  let escrita = null;
+  let recebidos = 0;
+  const limparTemporario = async () => {
+    try { await raiz.removeEntry(NOME_IMPORTACAO_LINK_INCOMPLETA); }
+    catch (_) { /* temporário já removido */ }
+  };
+  try {
+    const resposta = await buscar(url, { credentials: 'omit',
+      signal: sinal || undefined });
+    if (!resposta.ok) {
+      throw new ErroPacote([defeito('importação por link',
+        `servidor respondeu ${resposta.status}`,
+        'ZIP entregue pelo link direto',
+        'conferir o link ou importar pelo seletor de arquivos')]);
+    }
+    const total = Number(resposta.headers &&
+      resposta.headers.get('content-length')) || 0;
+    if (total > limite) {
+      throw new ErroPacote([defeito('importação por link',
+        `${total} bytes declarados pelo servidor`,
+        `até ${limite} bytes nesta rota`,
+        'importar pelo seletor de arquivos')]);
+    }
+    const handle = await raiz.getFileHandle(
+      NOME_IMPORTACAO_LINK_INCOMPLETA, { create: true });
+    escrita = await handle.createWritable();
+    if (resposta.body && resposta.body.getReader) {
+      const leitor = resposta.body.getReader();
+      for (;;) {
+        if (sinal && sinal.aborted) {
+          await leitor.cancel().catch(() => {});
+          throw erroNomeado('AbortError', 'download cancelado');
+        }
+        const { done, value } = await leitor.read();
+        if (done) break;
+        recebidos += value.byteLength;
+        if (recebidos > limite) {
+          await leitor.cancel().catch(() => {});
+          throw new ErroPacote([defeito('importação por link',
+            `${recebidos} bytes recebidos`,
+            `até ${limite} bytes nesta rota`,
+            'importar pelo seletor de arquivos')]);
+        }
+        await escrita.write(value);
+        aoProgresso({ recebidos, total });
+      }
+    } else {
+      const bytes = new Uint8Array(await resposta.arrayBuffer());
+      recebidos = bytes.byteLength;
+      if (recebidos > limite) {
+        throw new ErroPacote([defeito('importação por link',
+          `${recebidos} bytes recebidos`,
+          `até ${limite} bytes nesta rota`,
+          'importar pelo seletor de arquivos')]);
+      }
+      await escrita.write(bytes);
+      aoProgresso({ recebidos, total });
+    }
+    await escrita.close();
+    escrita = null;
+    const arquivo = await handle.getFile();
+    if (total && arquivo.size !== total) {
+      throw new ErroPacote([defeito('importação por link',
+        `${arquivo.size} bytes gravados de ${total} declarados`,
+        'arquivo completo conferido pelo tamanho',
+        'baixar de novo ou importar pelo seletor de arquivos')]);
+    }
+    const cabeca = new Uint8Array(
+      await arquivo.slice(0, 2).arrayBuffer());
+    if (cabeca[0] !== 0x50 || cabeca[1] !== 0x4b) {
+      throw new ErroPacote([defeito('importação por link',
+        'conteúdo entregue não é ZIP',
+        'ZIP entregue pelo link direto',
+        'usar o link direto do arquivo')]);
+    }
+    // Promoção: somente o arquivo fechado e conferido sai do
+    // estado incompleto e entra na conferência do seletor.
+    const promovido = typeof File !== 'undefined'
+      ? new File([arquivo], 'pacote-importado.zip',
+          { type: 'application/zip' })
+      : arquivo;
+    return { arquivo: promovido, recebidos, total,
+      limiteBytes: limite, rota: 'link-em-fluxo',
+      estadoFinal: 'promovido-apos-fechamento',
+      concluir: limparTemporario };
+  } catch (erro) {
+    if (escrita) {
+      try { await escrita.abort(); } catch (_) { /* já encerrada */ }
+    }
+    await limparTemporario();
+    throw erro;
+  }
 }
 // SHA-256 incremental: o hash de cada arquivo é medido enquanto ele
 // atravessa a leitura em fluxo, sem guardar o arquivo inteiro na memória.
@@ -2751,12 +2972,104 @@ export async function converterQuadroParaYuv420(canvas, ctx, preset,
   return 'rgba-yuv420';
 }
 
+// Ordem de apresentação das amostras do fluxo: o codificador com
+// quadros B entrega as amostras em ordem de decodificação, e o
+// instante de apresentação de cada uma nasce do contador de ordem
+// de imagem (POC) declarado no cabeçalho de cada fatia, lido com
+// os parâmetros do SPS do próprio fluxo. A amostra declara a sua
+// posição de apresentação dentro do segmento, e a montagem do MP4
+// grava essa posição como o quadro da amostra, com a tabela de
+// composição declarando o deslocamento de cada uma.
+function rbspDeNal(nal) {
+  const saida = [];
+  let zeros = 0;
+  for (let i = 1; i < nal.length; i++) {
+    const byte = nal[i];
+    if (zeros >= 2 && byte === 3) { zeros = 0; continue; }
+    saida.push(byte);
+    zeros = byte === 0 ? zeros + 1 : 0;
+  }
+  return Uint8Array.from(saida);
+}
+class LeitorBits {
+  constructor(bytes) { this.bytes = bytes; this.posicao = 0; }
+  bit() {
+    const byte = this.bytes[this.posicao >> 3] || 0;
+    const valor = (byte >> (7 - (this.posicao & 7))) & 1;
+    this.posicao++;
+    return valor;
+  }
+  bits(quantidade) {
+    let valor = 0;
+    for (let i = 0; i < quantidade; i++) valor = (valor << 1) | this.bit();
+    return valor;
+  }
+  ue() {
+    let zeros = 0;
+    while (this.bit() === 0 && zeros < 31) zeros++;
+    return (1 << zeros) - 1 + this.bits(zeros);
+  }
+  se() {
+    const valor = this.ue();
+    return valor % 2 ? (valor + 1) / 2 : -valor / 2;
+  }
+}
+function parametrosSps(nal) {
+  try {
+    const leitor = new LeitorBits(rbspDeNal(nal));
+    const perfil = leitor.bits(8);
+    leitor.bits(16);
+    leitor.ue();
+    let chroma = 1;
+    if ([100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135]
+      .includes(perfil)) {
+      chroma = leitor.ue();
+      if (chroma === 3) leitor.bit();
+      leitor.ue();
+      leitor.ue();
+      leitor.bit();
+      if (leitor.bit()) {
+        const listas = chroma !== 3 ? 8 : 12;
+        for (let i = 0; i < listas; i++) {
+          if (!leitor.bit()) continue;
+          const tamanho = i < 6 ? 16 : 64;
+          let ultimo = 8;
+          let proximo = 8;
+          for (let j = 0; j < tamanho; j++) {
+            if (proximo !== 0) {
+              proximo = (ultimo + leitor.se() + 256) % 256;
+            }
+            ultimo = proximo !== 0 ? proximo : ultimo;
+          }
+        }
+      }
+    }
+    const bitsFrameNum = leitor.ue() + 4;
+    const tipoPoc = leitor.ue();
+    const bitsPoc = tipoPoc === 0 ? leitor.ue() + 4 : null;
+    return { bitsFrameNum, tipoPoc, bitsPoc };
+  } catch (_) { return null; }
+}
+function pocDaFatia(nal, sps) {
+  if (!sps || sps.tipoPoc !== 0 || !sps.bitsPoc) return null;
+  try {
+    const leitor = new LeitorBits(rbspDeNal(nal));
+    leitor.ue();
+    leitor.ue();
+    leitor.ue();
+    leitor.bits(sps.bitsFrameNum);
+    if ((nal[0] & 0x1f) === 5) leitor.ue();
+    return leitor.bits(sps.bitsPoc);
+  } catch (_) { return null; }
+}
+
 // Leitura do fluxo H.264 em unidades de acesso: cada amostra
 // nasce com os bytes em formato de comprimento prefixado, pronta
-// para a montagem do MP4, com o quadro-chave nomeado e a
-// descrição avcC montada do SPS e do PPS do próprio fluxo. As
-// unidades de preenchimento válidas seguem dentro da amostra,
-// contando nos bytes da trilha como o padrão declara.
+// para a montagem do MP4, com o quadro-chave nomeado, a posição
+// de apresentação declarada pelo POC e a descrição avcC montada
+// do SPS e do PPS do próprio fluxo. As unidades de preenchimento
+// válidas seguem dentro da amostra, contando nos bytes da trilha
+// como o padrão declara.
 export function analisarFluxoH264(bytes) {
   const nals = [];
   let inicio = -1;
@@ -2778,7 +3091,7 @@ export function analisarFluxoH264(bytes) {
     nals.push(bytes.subarray(inicio));
   }
   void comprimentoCodigo;
-  let sps = null, pps = null;
+  let sps = null, pps = null, parametros = null;
   const amostras = [];
   let atual = null;
   const fechar = () => {
@@ -2793,21 +3106,51 @@ export function analisarFluxoH264(bytes) {
         dados.set(parte, pos + 4);
         pos += 4 + parte.length;
       }
-      amostras.push({ dados, chave: atual.chave });
+      amostras.push({ dados, chave: atual.chave, poc: atual.poc });
     }
     atual = null;
   };
   for (const nal of nals) {
     if (!nal.length) continue;
     const tipo = nal[0] & 0x1f;
-    if (tipo === 7) { sps = nal; continue; }
+    if (tipo === 7) { sps = nal; parametros = parametrosSps(nal); continue; }
     if (tipo === 8) { pps = nal; continue; }
-    if (tipo === 9) { fechar(); atual = { partes: [], chave: false }; continue; }
-    if (!atual) atual = { partes: [], chave: false };
+    if (tipo === 9) {
+      fechar();
+      atual = { partes: [], chave: false, poc: null };
+      continue;
+    }
+    if (!atual) atual = { partes: [], chave: false, poc: null };
     if (tipo === 5) atual.chave = true;
+    if ((tipo === 1 || tipo === 5) && atual.poc == null) {
+      atual.poc = pocDaFatia(nal, parametros);
+    }
     atual.partes.push(nal);
   }
   fechar();
+  // Posição de apresentação de cada amostra dentro do fluxo: o POC
+  // desenrolado além do módulo declarado no SPS, ordenado. Fluxo
+  // sem POC legível em alguma amostra declara ordem nula, e quem
+  // codifica recusa o segmento com o defeito nomeado.
+  if (amostras.length && amostras.every((a) => a.poc != null) &&
+      parametros && parametros.bitsPoc) {
+    const modulo = 1 << parametros.bitsPoc;
+    let voltas = 0;
+    let anterior = null;
+    for (const amostra of amostras) {
+      if (anterior != null && amostra.poc < anterior - modulo / 2) voltas++;
+      if (anterior != null && amostra.poc > anterior + modulo / 2) voltas--;
+      amostra.pocDesenrolado = amostra.poc + voltas * modulo;
+      anterior = amostra.poc;
+    }
+    const ordenadas = [...amostras]
+      .sort((a, b) => a.pocDesenrolado - b.pocDesenrolado);
+    ordenadas.forEach((amostra, indice) => {
+      amostra.ordemApresentacao = indice;
+    });
+  } else {
+    for (const amostra of amostras) amostra.ordemApresentacao = null;
+  }
   let avcC = null;
   if (sps && pps && sps.length >= 4) {
     avcC = new Uint8Array(11 + sps.length + pps.length);
@@ -2870,15 +3213,32 @@ const NUCLEOS_X264 = {
     pacote: '@ffmpeg/core-mt',
     cache: 'renderizador-editorial-x264-mt-0.12.6',
     base: 'https://cdn.jsdelivr.net/npm/@ffmpeg/core-mt@0.12.6/dist/esm',
+    integridade: {
+      'ffmpeg-core.js':
+        '57b96c0f87548fbe6b43d50618cd18206ccd98dfa97c0caa3eaf8af53ab68af0',
+      'ffmpeg-core.wasm':
+        '6a6863fa9f08ee79c47363547421e12a90624b9bbbd8c10ebf7d5967cab14649',
+      'ffmpeg-core.worker.js':
+        'dcf69439966525662b52d638253615af23d09677ad135e674d1a9989169ded89',
+    },
   },
   simples: {
     pacote: '@ffmpeg/core',
     cache: 'renderizador-editorial-x264-0.12.6',
     base: 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm',
+    integridade: {
+      'ffmpeg-core.js':
+        'c972f5abeafcd5f3949e54edfbdc74a9badb27025809feb1945d468ffbcfb7f1',
+      'ffmpeg-core.wasm':
+        '2390efa7fb66e7e42dbae15427571a5ffc96b829480904c30f471f0a78967f61',
+    },
   },
 };
-const BIBLIOTECA_X264 =
-  'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js';
+// Biblioteca do codificador hospedada no próprio aplicativo, com as
+// dependências locais versionadas ao lado dela: a importação nasce
+// do conjunto publicado e guardado no cache, sem rede na partida.
+const BIBLIOTECA_X264 = './x264/biblioteca/index.js';
+export const VERSAO_BIBLIOTECA_X264 = '@ffmpeg/ffmpeg 0.12.10 local';
 let bibliotecaFFmpegX264 = null;
 const urlsNucleoX264 = new Map();
 const instanciasX264 = [];
@@ -2918,7 +3278,68 @@ async function arquivoNucleoX264(nucleo, nome, tipo, aoProgresso) {
     }
   }
   const blob = await resposta.blob();
+  // Integridade do conjunto guardado: cada arquivo do núcleo é
+  // conferido pelo SHA-256 declarado antes de entrar na partida.
+  // Arquivo divergente sai do cache e a recusa é nomeada, com a
+  // rota de baixar o conjunto coerente com rede.
+  const esperado = nucleo.integridade && nucleo.integridade[nome];
+  if (esperado) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const sha = new Sha256();
+    for (let i = 0; i < bytes.length; i += 1024 * 1024) {
+      sha.atualizar(bytes.subarray(i, i + 1024 * 1024));
+    }
+    if (sha.hex() !== esperado) {
+      if (cache) { try { await cache.delete(url); } catch (_) { /* segue */ } }
+      throw new ErroPacote([defeito('núcleo do codificador x264',
+        `${nome} divergente da integridade declarada`,
+        'conjunto do codificador íntegro e coerente',
+        'conectar à rede para baixar o conjunto coerente e ' +
+          'renderizar de novo')]);
+    }
+  }
   return URL.createObjectURL(new Blob([blob], { type: tipo }));
+}
+
+// Prontidões do uso offline, cada uma declarada separadamente:
+// aplicativo guardado, biblioteca local no conjunto, núcleo
+// WebAssembly guardado em cada modo, modo de codificação do
+// aparelho e renderização offline efetivamente preparada.
+export async function estadoProntidaoOffline() {
+  const modo = modoCodificadorX264();
+  const estado = {
+    aplicativoGuardado: false,
+    bibliotecaLocal: true,
+    nucleoMultithreadGuardado: false,
+    nucleoSimplesGuardado: false,
+    modoCodificacao: modo.modo,
+    threads: modo.threads,
+    renderizacaoOfflinePreparada: false,
+  };
+  try {
+    if (typeof caches !== 'undefined') {
+      const nomes = await caches.keys();
+      estado.aplicativoGuardado = nomes.some((nome) =>
+        nome.startsWith(PREFIXO_CACHE_APLICATIVO + 'v'));
+      for (const [chave, campo] of [['multithread',
+          'nucleoMultithreadGuardado'], ['simples',
+          'nucleoSimplesGuardado']]) {
+        const nucleo = NUCLEOS_X264[chave];
+        if (!nomes.includes(nucleo.cache)) continue;
+        const cache = await caches.open(nucleo.cache);
+        const guardados = await Promise.all(
+          Object.keys(nucleo.integridade).map((nome) =>
+            cache.match(`${nucleo.base}/${nome}`)));
+        estado[campo] = guardados.every(Boolean);
+      }
+    }
+  } catch (_) { /* prontidão declarada pelo que foi conferido */ }
+  estado.renderizacaoOfflinePreparada = estado.aplicativoGuardado &&
+    estado.bibliotecaLocal &&
+    (modo.modo === 'multithread'
+      ? estado.nucleoMultithreadGuardado || estado.nucleoSimplesGuardado
+      : estado.nucleoSimplesGuardado);
+  return estado;
 }
 
 async function urlsDoNucleoX264(modo, aoProgresso) {
@@ -2971,19 +3392,40 @@ async function criarInstanciaX264(aoProgresso = null) {
   const urls = await urlsDoNucleoX264(modo, aoProgresso);
   const classWorkerURL = new URL(
     './x264/worker-autonomo.js', location.href).href;
+  // Temporizador de partida com ciclo de vida fechado: cancelado
+  // em sucesso e em falha, e partida que termina depois do
+  // vencimento encontra a instância encerrada e permanece
+  // encerrada, sem reativação.
+  let temporizadorPartida = null;
+  let partidaEncerrada = false;
   try {
     await Promise.race([
       ff.load({ coreURL: urls.coreURL, wasmURL: urls.wasmURL,
         ...(urls.workerURL ? { workerURL: urls.workerURL } : {}),
-        classWorkerURL }),
-      new Promise((_, rejeitar) => setTimeout(() => rejeitar(
-        new ErroPacote([defeito('partida do codificador x264',
-          'tempo esgotado ao iniciar (120 s)',
-          'x264 iniciado no aparelho',
-          'fechar e reabrir o aplicativo e renderizar de novo')])),
-        120000)),
+        classWorkerURL }).then((valor) => {
+          if (partidaEncerrada) {
+            try { ff.terminate(); } catch (_) { /* já encerrado */ }
+            throw new ErroPacote([defeito('partida do codificador x264',
+              'partida concluída depois do tempo declarado',
+              'x264 iniciado dentro do tempo declarado',
+              'fechar e reabrir o aplicativo e renderizar de novo')]);
+          }
+          return valor;
+        }),
+      new Promise((_, rejeitar) => {
+        temporizadorPartida = setTimeout(() => {
+          partidaEncerrada = true;
+          rejeitar(new ErroPacote([defeito(
+            'partida do codificador x264',
+            'tempo esgotado ao iniciar (120 s)',
+            'x264 iniciado no aparelho',
+            'fechar e reabrir o aplicativo e renderizar de novo')]));
+        }, 120000);
+      }),
     ]);
   } catch (erro) {
+    partidaEncerrada = true;
+    if (temporizadorPartida) clearTimeout(temporizadorPartida);
     try { ff.terminate(); } catch (_) { /* já encerrado */ }
     if (modo === 'multithread') {
       // Núcleo multithread que não parte neste aparelho: a rota dos
@@ -2994,6 +3436,7 @@ async function criarInstanciaX264(aoProgresso = null) {
     }
     throw erro;
   }
+  if (temporizadorPartida) clearTimeout(temporizadorPartida);
   return instancia;
 }
 
@@ -3167,12 +3610,19 @@ export async function codificarSegmentoX264({ preset, partesYuv,
     } else {
       const amostras = [];
       let avcC = null;
+      let quadrosAntes = 0;
       for (const parte of partesYuv) {
         const quadrosParte = parte.length / bytesQuadro;
         await ff.writeFile('entrada.yuv', parte);
         const fluxoParte = await codificarEntrada(
           'entrada.yuv', quadrosParte);
-        amostras.push(...fluxoParte.amostras);
+        for (const amostra of fluxoParte.amostras) {
+          if (amostra.ordemApresentacao != null) {
+            amostra.ordemApresentacao += quadrosAntes;
+          }
+          amostras.push(amostra);
+        }
+        quadrosAntes += quadrosParte;
         if (!avcC) avcC = fluxoParte.avcC;
       }
       fluxo = { amostras, avcC };
@@ -3182,6 +3632,16 @@ export async function codificarSegmentoX264({ preset, partesYuv,
       throw new ErroPacote([defeito('amostras do x264',
         `${fluxo.amostras.length} amostras de ${totalQuadros} quadros`,
         `${totalQuadros} amostras com descrição H.264`,
+        'fechar e reabrir o aplicativo e renderizar de novo')]);
+    }
+    const ordens = fluxo.amostras.map((a) => a.ordemApresentacao);
+    const ordemIntegra = ordens.every((ordem) => Number.isInteger(ordem)) &&
+      [...ordens].sort((a, b) => a - b)
+        .every((ordem, indice) => ordem === indice);
+    if (!ordemIntegra) {
+      throw new ErroPacote([defeito('ordem de apresentação do x264',
+        'posição de apresentação ilegível ou repetida nas amostras',
+        'uma posição de apresentação por quadro do segmento',
         'fechar e reabrir o aplicativo e renderizar de novo')]);
     }
     instancia.segmentos++;
@@ -5444,6 +5904,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     caminhoDiretoQuadros: 0, caminhoCanvasQuadros: 0, motivosCanvas: {},
     fases: fasesRelatorioZeradas() }));
   const trechosMedidosRelatorio = [];
+  const segmentosRelatorio = [];
   const inicioPreparacao = performance.now();
   progresso('preparando', quadroInicial,
     totalQuadros ? 0.02 * quadroInicial / totalQuadros : 0);
@@ -5496,6 +5957,12 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     bytesContrato: orcamento.bytesContrato,
     bytesSolicitados: orcamento.bytesSolicitados,
     toleranciaFracao: orcamento.toleranciaFracao,
+    metodoMedicao: 'taxa média da trilha de vídeo = soma dos ' +
+      'tamanhos dos pacotes da trilha de vídeo × 8 ÷ duração ' +
+      'efetiva da trilha; áudio, metadados, capas, legenda, ' +
+      'capítulos e estrutura do contêiner fora da conta; taxa ' +
+      'contratada, solicitada e entregue declaradas separadamente',
+    compilacao: COMPILACAO_ID,
     preset: preset.id, presetNome: preset.nome,
     alvoMbps: preset.taxaVideoAlvoMbps,
     faixaVigenteMbps: [preset.taxaVideoMinimaMbps,
@@ -5898,10 +6365,23 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
           fluxo.threadsCodificador;
       }
       if (!descricaoAvcC && fluxo.avcC) descricaoAvcC = fluxo.avcC;
+      // A amostra entra na montagem com o quadro da sua posição de
+      // apresentação declarada pelo POC: amostras com quadros B
+      // chegam em ordem de decodificação, e a tabela de composição
+      // do MP4 declara o deslocamento de cada uma.
       fluxo.amostras.forEach((amostra, indice) => {
         montador.adicionarVideo(amostra.dados,
-          inicioSegmento + indice, amostra.chave);
+          inicioSegmento + (amostra.ordemApresentacao ?? indice),
+          amostra.chave);
       });
+      segmentosRelatorio.push({ indice: segmento.indice,
+        inicioQuadro: inicioSegmento, fimQuadro: fimSegmento,
+        caminhoEntrada: fluxo.caminhoEntrada || null,
+        caminhoConversao: composto.caminhoConversao || null,
+        modoCodificador: fluxo.modoCodificador || null,
+        threadsCodificador: fluxo.threadsCodificador ?? null,
+        ordemApresentacaoDeclarada: fluxo.amostras.every(
+          (a) => Number.isInteger(a.ordemApresentacao)) });
       const inicioTrecho = Math.floor(inicioSegmento /
         QUADROS_POR_TRECHO_RELATORIO) * QUADROS_POR_TRECHO_RELATORIO;
       trechosMedidosRelatorio.push({
@@ -6054,6 +6534,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       Object.entries(temposEtapa).map(
         ([etapa, ms]) => [etapa, Math.round(ms)]));
     relatorio.arquivo = { nome: nomeArquivo, bytes: montagem.bytesArquivo };
+    relatorio.renderizacao.segmentos = segmentosRelatorio;
     anexarTrechosECenasRelatorio();
 
     progresso('conferindo', totalQuadros, 0.97);

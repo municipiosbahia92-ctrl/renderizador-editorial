@@ -3,11 +3,22 @@
 // A atualização baixa a versão nova completa para a cópia dela e só
 // assume quando o editor confirma fora de uma renderização; até lá, a
 // versão em uso segue inteira, sem mistura de arquivos entre versões.
-const CACHE = 'renderizador-editorial-v0.13.2';
-const ASSETS = ['./index.html', './styles.css?v=0.13.2',
-  './app.js?v=0.13.2', './nucleo.js?v=0.13.2',
-  './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',
-  './x264/worker-autonomo.js'];
+const VERSAO = '0.13.3';
+const COMPILACAO = '2026.12.30-1';
+const CACHE = 'renderizador-editorial-v' + VERSAO + '-' + COMPILACAO;
+// Conjunto inteiro da compilação, guardado de uma vez na
+// instalação: página, estilo, scripts, biblioteca local do
+// codificador, trabalhador, manifesto e versão. A ativação só
+// acontece com o conjunto completo guardado; atualização que
+// falha no meio preserva o conjunto anterior funcional.
+const ASSETS = ['./index.html', './styles.css?v=0.13.3',
+  './app.js?v=0.13.3', './nucleo.js?v=0.13.3',
+  './manifest.webmanifest', './versao.json', './MANIFESTO.json',
+  './icons/icon-192.png', './icons/icon-512.png',
+  './x264/worker-autonomo.js',
+  './x264/biblioteca/index.js', './x264/biblioteca/classes.js',
+  './x264/biblioteca/const.js', './x264/biblioteca/errors.js',
+  './x264/biblioteca/utils.js'];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(
     ASSETS.map((asset) => new Request(asset, { cache: 'reload' })))));
@@ -18,7 +29,7 @@ self.addEventListener('activate', (event) => {
   // mesma origem.
   event.waitUntil(caches.keys()
     .then((keys) => Promise.all(keys
-      .filter((k) => k.startsWith('renderizador-editorial-') && k !== CACHE)
+      .filter((k) => k.startsWith('renderizador-editorial-v') && k !== CACHE)
       .map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });

@@ -1,4 +1,6 @@
 // Trabalhador do x264 em arquivo único da mesma origem.
+// Compilação do conjunto: 2026.12.30-1 (versão 0.13.3).
+const COMPILACAO_ID = "2026.12.30-1";
 const MIME_TYPE_JAVASCRIPT = "text/javascript";
 const MIME_TYPE_WASM = "application/wasm";
 const CORE_VERSION = "0.12.6";
