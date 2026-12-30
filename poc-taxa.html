@@ -21,6 +21,7 @@
 </head>
 <body>
 <h1>Prova de conceito — taxa por orçamento</h1>
+<p id="versao-prova" style="font-size:22px;font-weight:700">Versão da prova: 7</p>
 <p>Compara, no mesmo conteúdo sintético e no mesmo contrato de taxa
 média, duas estratégias: <strong>A</strong> WebCodecs do aparelho
 solicitando a taxa do contrato, e <strong>B</strong> H.264 (x264)
@@ -319,7 +320,7 @@ document.getElementById('exportar').addEventListener('click', async () => {
     preset: document.getElementById('preset').selectedOptions[0].textContent,
     linhas, registro: registroEl.textContent,
   }];
-  const texto = 'Prova de conceito — taxa por orçamento (versão da prova: 6)\n' +
+  const texto = 'Prova de conceito — taxa por orçamento (versão da prova: 7)\n' +
     `Execuções nesta sessão: ${blocos.length}\n\n` +
     blocos.map((b, i) => `=== Execução ${i + 1} de ${blocos.length} ===\n` +
       'Conteúdo: ' + b.conteudo + '\nPreset: ' + b.preset + '\n\n' +
