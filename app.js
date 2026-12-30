@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.11.8';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.13.0';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1404,10 +1404,15 @@ async function renderizar(opcoes = {}) {
   if ($('moldura-previa-render')) { $('moldura-previa-render').hidden = false; $('moldura-previa-render').dataset.previa = 'nao'; }
   try {
     if (navigator.wakeLock) travaTelaRender = await navigator.wakeLock.request('screen').catch(() => null);
-    const etapas = { preparando: 'Preparando…',
-      calibrando: 'Preparando…',
-      renderizando: 'Renderizando…', finalizando: 'Finalizando…',
-      conferindo: 'Conferindo…', concluido: 'Concluído' };
+    const etapas = { preparando: 'Preparando e conferindo espaço…',
+      'baixando-nucleo': 'Guardando o núcleo do codificador…',
+      'iniciando-codificador': 'Iniciando o codificador…',
+      compondo: 'Compondo os quadros…',
+      'primeira-passagem': 'Primeira passagem do x264…',
+      'segunda-passagem': 'Segunda passagem do x264…',
+      finalizando: 'Codificando o áudio e montando o arquivo…',
+      conferindo: 'Conferindo o arquivo gerado…',
+      concluido: 'Concluído' };
     let ultimoStatus = 0;
     if ($('cartao-retomada')) $('cartao-retomada').hidden = true;
     resultadoRender = await renderizarPacote(pacoteAtual, renderizadorAtual, {
@@ -1416,10 +1421,9 @@ async function renderizar(opcoes = {}) {
       retomada: opcoes.retomada || null,
       limiteQuadros: opcoes.limiteQuadros,
       aoQuadro: (canvas) => {
-        // Prévia só da renderização completa, em resolução máxima:
-        // na calibragem o vídeo não aparece, só a animação com a
-        // porcentagem. A cópia é para um canvas pequeno, a cada
-        // trinta quadros, sem disputar o aparelho com o codificador.
+        // Prévia da composição em resolução máxima, copiada para
+        // um canvas pequeno a cada trinta quadros, sem disputar o
+        // aparelho com o codificador.
         const moldura = $('moldura-previa-render');
         const previa = $('previa-render');
         if (!moldura || !previa || moldura.hidden ||
@@ -1432,37 +1436,33 @@ async function renderizar(opcoes = {}) {
         // círculo, percentual e textos a cada poucos quadros força
         // repintura constante e disputa o aparelho com o codificador.
         const agora = performance.now();
-        const calibrando = progresso.etapa === 'calibrando';
-        if (agora - ultimoStatus >= (calibrando ? 100 : 250) ||
+        const preparando = progresso.etapa === 'preparando' ||
+          progresso.etapa === 'baixando-nucleo' ||
+          progresso.etapa === 'iniciando-codificador';
+        if (agora - ultimoStatus >= (preparando ? 100 : 250) ||
             progresso.etapa === 'concluido' ||
-            (calibrando && progresso.calibracaoFracao >= 1)) {
-          // Na calibragem, círculo e percentual são da amostra de calibragem;
-          // ao começar a renderização completa, voltam a zero e
-          // contam os quadros da peça em resolução máxima.
-          const fracaoTela = calibrando
-            ? (progresso.calibracaoFracao ?? progresso.fracao)
-            : progresso.fracao;
+            progresso.etapa === 'conferindo') {
+          // Círculo e percentual seguem a fração real da etapa
+          // nomeada, sem cem por cento antes da conferência.
+          const fracaoTela = progresso.fracao;
           atualizarProgressoRender(fracaoTela);
           ultimoStatus = agora;
-          // O contorno do vídeo fica na tela desde o preparo: na
-          // calibragem a moldura está vazia, sem o vídeo, e o traço
-          // circula as bordas dela; na renderização completa, a
-          // prévia aparece dentro do mesmo contorno.
+          // O contorno do vídeo fica na tela desde o preparo e a
+          // prévia aparece dentro dele na composição.
           if ($('moldura-previa-render')) {
             $('moldura-previa-render').hidden = false;
             $('moldura-previa-render').dataset.previa =
-              calibrando || progresso.etapa === 'preparando' ? 'nao' : 'sim';
+              preparando ? 'nao' : 'sim';
           }
-          // Um estado só na tela, na linha abaixo do vídeo:
-          // preparando, renderizando, finalizando e conferindo
-          // aparecem uma vez cada, sem repetição em outro lugar.
+          // Um estado só na tela, na linha abaixo do vídeo: a
+          // etapa nomeada vigente, uma vez, sem repetição.
           $('quadro-render').textContent =
             etapas[progresso.etapa] || progresso.etapa;
           $('medida-decorrido').textContent = formatarTempo(progresso.decorridoMs);
-          $('medida-restante').textContent = calibrando ? 'estimando…'
+          $('medida-restante').textContent = preparando ? 'estimando…'
             : progresso.restanteMs != null
             ? `cerca de ${formatarTempo(progresso.restanteMs)}` : 'estimando…';
-          $('medida-tamanho').textContent = calibrando ? '—'
+          $('medida-tamanho').textContent = preparando ? '—'
             : `${(progresso.bytesEscritos / 1048576).toFixed(1).replace('.', ',')} MB`;
         }
       },

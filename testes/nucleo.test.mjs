@@ -3,11 +3,46 @@ import test from 'node:test';
 import {
   MontadorMp4, Sha256, analisarCabecalhoWav, analisarEntradasCentrais,
   analisarMoovCompleto, caminhoSeguro, conferirArquivoGerado,
-  configuracoesAudioCandidatas, configuracoesVideoCandidatas, hashPacote,
+  configuracoesAudioCandidatas, hashPacote,
   movimentoCamada, opacidadeCamada, quadrosDeclarados, retanguloCover,
   TEXTOS_PACOTE, montarMetadadosArquivo, sha256Texto,
   validarLinhaDoTempo, validarManifesto,
 } from '../nucleo.js';
+
+// Codificador de segmento simulado no mesmo contrato do x264:
+// recebe os quadros brutos do segmento e entrega amostras com os
+// bytes do orçamento do contrato, descrição H.264 e progresso
+// das duas passagens. O desvio declarado simula entrega fora da
+// tolerância para a recusa segura nomeada.
+function codificadorSegmentoSimulado({ desvio = 0, registro = null } = {}) {
+  return async ({ preset, quadrosYuv, totalQuadros,
+      taxaSolicitadaBps, aoProgresso }) => {
+    if (registro) registro.push({ preset: preset.id, totalQuadros,
+      taxaSolicitadaBps, bytesBrutos: quadrosYuv.length });
+    if (aoProgresso) { aoProgresso(1, 1); aoProgresso(2, 1); }
+    const bytesPorQuadro = Math.round(
+      preset.contratoBps * (1 + desvio) / 30 / 8);
+    return {
+      amostras: Array.from({ length: totalQuadros }, (_, indice) => ({
+        dados: new Uint8Array(bytesPorQuadro),
+        chave: indice === 0 })),
+      avcC: new Uint8Array(
+        [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]),
+    };
+  };
+}
+function canvasSimulado() {
+  return class {
+    constructor(largura, altura) {
+      this.width = largura; this.height = altura;
+    }
+    getContext() {
+      return { setTransform() {}, drawImage() {},
+        getImageData: (_x, _y, largura, altura) => ({
+          data: new Uint8ClampedArray(largura * altura * 4) }) };
+    }
+  };
+}
 
 test('SHA-256 incremental confere com o valor conhecido', () => {
   assert.equal(sha256Texto('abc'),
@@ -99,7 +134,7 @@ test('cabeçalho WAV declara canais, amostragem e amostras', () => {
 });
 
 async function montarMp4Sintetico({ quadros = 90, ordemApresentacao = null,
-    preset = 'full-hd', bytesPorQuadro = 50000 } = {}) {
+    preset = 'full-hd', bytesPorQuadro = 45833 } = {}) {
   const partes = [];
   let tamanho = 0;
   const criadoEm = '2026-12-23T22:00:00.000Z';
@@ -147,7 +182,7 @@ test('montador em fluxo gera MP4 lido de volta com as especificações', async (
     new Blob([bytes], { type: 'video/mp4' }),
     { duracaoQuadros: 90, preset: 'full-hd', metadados });
   assert.deepEqual(conferencia.defeitos, []);
-  assert.ok(conferencia.especificacoes.video.taxaMbps > 11.9);
+  assert.ok(Math.abs(conferencia.especificacoes.video.taxaMbps - 11) < 0.1);
   assert.ok(conferencia.especificacoes.audio.taxaKbps > 110);
 });
 
@@ -159,14 +194,7 @@ test('ordem de decodificação com quadros B preserva a apresentação', async (
   assert.deepEqual(analise.video.quadrosApresentacao, ordem);
 });
 
-test('configurações candidatas declaram a solicitação calibrada vigente', () => {
-  const video = configuracoesVideoCandidatas()[0];
-  assert.equal(video.width, 1080);
-  assert.equal(video.height, 1920);
-  assert.equal(video.bitrate, 29000000);
-  assert.equal(video.framerate, 30);
-  assert.equal(video.avc.format, 'avc');
-  assert.equal(video.colorSpace.fullRange, false);
+test('configuração de áudio declara AAC dual-mono em taxa constante', () => {
   const audio = configuracoesAudioCandidatas()[0];
   assert.deepEqual(audio, { codec: 'mp4a.40.2', sampleRate: 48000,
     numberOfChannels: 2, bitrate: 128000, bitrateMode: 'constant' });
@@ -267,10 +295,7 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
   globalThis.AudioEncoder = AudioEncoderSimulado;
   globalThis.AudioData = class { constructor(opcoes) { Object.assign(this, opcoes); } close() {} };
   globalThis.VideoFrame = class { constructor(_canvas, opcoes) { Object.assign(this, opcoes); } close() {} };
-  globalThis.OffscreenCanvas = class {
-    constructor(largura, altura) { this.width = largura; this.height = altura; }
-    getContext() { return {}; }
-  };
+  globalThis.OffscreenCanvas = canvasSimulado();
   try {
     const wav = new Uint8Array(44 + 48000 * 4);
     const vista = new DataView(wav.buffer);
@@ -286,7 +311,8 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
       linha: { duracao_quadros: 30, audio: { arquivo: 'audio/audio-master.wav' } },
       arquivo: async () => new Blob([wav]),
     };
-    const resultado = await renderizarPacote(pacote, { desenhar: async () => {} });
+    const resultado = await renderizarPacote(pacote, { desenhar: async () => {} },
+      { codificarSegmento: codificadorSegmentoSimulado() });
     assert.ok(resultado.arquivo.size > 1000000);
     assert.equal(resultado.nomeArquivo, 'video-teste-preservado.mp4');
     assert.equal(resultado.relatorio.conferenciaAprovada, false);
@@ -296,18 +322,15 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
     assert.equal(resultado.relatorio.renderizacao.configuracaoAudio.bitrateMode,
       'constant');
     assert.equal(instanciasAudio, 1);
-    assert.equal(resultado.relatorio.renderizacao.configuracaoVideo.bitrateMode,
-      'constant');
-    // A pré-renderização de calibragem rodou antes, em resolução
-    // cheia, e a solicitação da renderização completa nasceu da
-    // curva medida neste conteúdo.
-    assert.equal(resultado.relatorio.renderizacao.taxaVideo.calibracao.largura,
-      1080);
-    assert.equal(resultado.relatorio.renderizacao.configuracaoVideo.taxaSolicitadaBps,
-      12000000);
-    assert.deepEqual(resultado.relatorio.renderizacao.taxaVideo.faixaVigenteMbps,
-      [10, 12]);
-    assert.equal(resultado.relatorio.renderizacao.passadasTaxaVideo, undefined);
+    // As três taxas separadas: contrato, orçamento solicitado
+    // compensado e entregue medida da trilha.
+    const taxaVideo = resultado.relatorio.renderizacao.taxaVideo;
+    assert.equal(taxaVideo.contratoBps, 11000000);
+    assert.equal(taxaVideo.taxaSolicitadaBps,
+      Math.round(11000000 / 0.984));
+    assert.ok(Math.abs(taxaVideo.entregueMbps - 11) < 0.1);
+    assert.equal(taxaVideo.liberacao.dentro, true);
+    assert.deepEqual(taxaVideo.faixaVigenteMbps, [10, 12]);
     assert.ok(resultado.relatorio.conferencias.some(
       (c) => c.id === 'taxa-video' && c.ok));
   } finally {
@@ -318,254 +341,103 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
   }
 });
 
-import { taxaVideoSolicitadaAjustada, projecaoFechamentoTaxaVideo,
-  decisaoAjusteTaxaVideo, distribuicaoCalibracaoTaxaVideo,
-  janelasCalibracaoTaxaVideo,
-  taxaSolicitadaDaCalibracao } from '../nucleo.js';
+import { orcamentoVideo, liberacaoTaxaVideo, argumentosPassagemX264,
+  converterRgbaParaYuv420, analisarFluxoH264 } from '../nucleo.js';
 
-test('curva de resposta medida neste conteúdo calibra qualquer arquivo', () => {
-  const janelas = janelasCalibracaoTaxaVideo(2647);
-  assert.equal(janelas.length, 8);
-  assert.equal(janelas.reduce((t, j) => t + j.quadros, 0), 192);
-  // Primeira janela ancorada no início: a curva enxerga a cena de
-  // abertura, a mais complexa da peça do relatório da 0.7.3, que
-  // a janela centrada começando no quadro 286 nunca media.
-  assert.equal(janelas[0].inicio, 0);
-  assert.ok(janelas[1].inicio > janelas[0].inicio + janelas[0].quadros);
-  assert.ok(janelas[7].inicio + janelas[7].quadros < 2647);
-  // Dois pontos medidos em resolução cheia, sem tradução entre
-  // resoluções e sem fator de outra peça: a razão baixa/cheia
-  // mediu 0,41–0,52 no céu parado e 0,68–0,72 na peça
-  // movimentada, então quem decide é a curva deste conteúdo.
-  const bytesDe = (mbps) => Math.round(mbps * 1000000 / 8 * (192 / 30));
-  const medicao = (d16, d48) => ({ medicoes: [
-    { bytesCalibracao: bytesDe(d16), quadrosCalibracao: 192, janelas: 8,
-      taxaSolicitadaCalibracaoBps: 16000000 },
-    { bytesCalibracao: bytesDe(d48), quadrosCalibracao: 192, janelas: 8,
-      taxaSolicitadaCalibracaoBps: 48000000 }] });
-  // Céu quase parado: entrega satura, pedir muito rende pouco —
-  // a solicitação nasce alta, na casa dos 60 Mbps.
-  const ceu = taxaSolicitadaDaCalibracao(medicao(5.2, 9.2));
-  assert.ok(ceu.expoenteResposta > 0.45 && ceu.expoenteResposta < 0.6,
-    `expoente=${ceu.expoenteResposta}`);
-  assert.ok(ceu.taxaSolicitadaBps >= 58000000 &&
-    ceu.taxaSolicitadaBps <= 68000000, `ceu=${ceu.taxaSolicitadaBps}`);
-  // Peça movimentada, como a da chuva: a mesma regra pede a casa
-  // dos 27 Mbps, sem nenhum ajuste por tipo de conteúdo.
-  const chuva = taxaSolicitadaDaCalibracao(medicao(8.6, 13.8));
-  assert.ok(chuva.taxaSolicitadaBps >= 24000000 &&
-    chuva.taxaSolicitadaBps <= 30000000,
-    `chuva=${chuva.taxaSolicitadaBps}`);
-  // Conteúdo que já entrega acima do alvo no ponto baixo pede
-  // pouco, protegendo o teto de 12.
-  const movimento = taxaSolicitadaDaCalibracao(medicao(11, 17));
-  assert.ok(movimento.taxaSolicitadaBps >= 12000000 &&
-    movimento.taxaSolicitadaBps <= 18000000,
-    `movimento=${movimento.taxaSolicitadaBps}`);
-  assert.equal(taxaSolicitadaDaCalibracao({ medicoes: [] }), null);
-  assert.equal(taxaSolicitadaDaCalibracao(null), null);
+test('orçamento exato por preset e duração, com compensação declarada', () => {
+  const fullHd = orcamentoVideo('full-hd', 1800);
+  assert.equal(fullHd.contratoBps, 11000000);
+  assert.equal(fullHd.bytesContrato, 82500000);
+  assert.equal(fullHd.taxaSolicitadaBps,
+    Math.round(11000000 / 0.984));
+  assert.equal(fullHd.bytesSolicitados,
+    Math.round(fullHd.taxaSolicitadaBps * 60 / 8));
+  const quatroK = orcamentoVideo('4k', 1800);
+  assert.equal(quatroK.contratoBps, 40000000);
+  assert.equal(quatroK.bytesContrato, 300000000);
+  assert.equal(quatroK.taxaSolicitadaBps,
+    Math.round(40000000 / 0.983));
+  assert.equal(orcamentoVideo('full-hd', 30).bytesContrato, 1375000);
 });
 
-test('controle de orçamento corrige cedo pelo byte real entregue', () => {
-  const bytesDe = (mbps, quadros) =>
-    Math.round(mbps * 1000000 / 8 * (quadros / 30));
-  // Céu parado do relatório real: 30,9 Mbps pedidos entregando
-  // 6,18 Mbps. No primeiro controle, aos 120 quadros, a
-  // solicitação já sobe forte pela curva medida — não espera
-  // 66% da peça nem janela nenhuma prever o restante.
-  const subida = taxaVideoSolicitadaAjustada({
-    quadrosFeitos: 120, totalQuadros: 2647,
-    bytesVideoFeitos: bytesDe(6.178, 120), quadrosTrecho: 120,
-    bytesTrecho: bytesDe(6.178, 120),
-    taxaSolicitadaTrechoBps: 30900000,
-    taxaSolicitadaMediaBps: 30900000, expoenteResposta: 0.52 });
-  assert.ok(subida >= 48000000 && subida <= 54000000,
-    `subida=${subida}`);
-  // Entrega acima do necessário baixa a solicitação, protegendo
-  // o teto: 15,95 Mbps entregues com 29 pedidos.
-  const descida = taxaVideoSolicitadaAjustada({
-    quadrosFeitos: 120, totalQuadros: 2705,
-    bytesVideoFeitos: bytesDe(15.95, 120), quadrosTrecho: 120,
-    bytesTrecho: bytesDe(15.95, 120),
-    taxaSolicitadaTrechoBps: 29000000,
-    taxaSolicitadaMediaBps: 29000000, expoenteResposta: 0.45 });
-  assert.ok(descida >= 16000000 && descida <= 22000000,
-    `descida=${descida}`);
-  // Entrega no alvo não mexe na solicitação.
-  const quieta = taxaVideoSolicitadaAjustada({
-    quadrosFeitos: 1200, totalQuadros: 2705,
-    bytesVideoFeitos: bytesDe(10.9, 1200), quadrosTrecho: 120,
-    bytesTrecho: bytesDe(10.9, 120),
-    taxaSolicitadaTrechoBps: 27000000,
-    taxaSolicitadaMediaBps: 27000000, expoenteResposta: 0.45 });
-  assert.equal(quieta, 27000000);
+test('liberação dentro de ±5% do contrato e da faixa, recusa fora', () => {
+  assert.equal(liberacaoTaxaVideo('full-hd', 11000000).dentro, true);
+  assert.equal(liberacaoTaxaVideo('full-hd', 10450000).dentro, true);
+  assert.equal(liberacaoTaxaVideo('full-hd', 11550000).dentro, true);
+  const abaixo = liberacaoTaxaVideo('full-hd', 10400000);
+  assert.equal(abaixo.dentro, false);
+  assert.equal(abaixo.dentroFaixa, true);
+  assert.ok(abaixo.desvioPercentual < -5);
+  assert.equal(liberacaoTaxaVideo('full-hd', 11600000).dentro, false);
+  assert.equal(liberacaoTaxaVideo('4k', 38000000).dentro, true);
+  assert.equal(liberacaoTaxaVideo('4k', 37900000).dentro, false);
+  assert.equal(liberacaoTaxaVideo('4k', 42000000).dentro, true);
 });
 
-test('projeção amortecida pelo acumulado, sem perseguir o trecho', () => {
-  const bytesDe = (mbps, quadros) =>
-    Math.round(mbps * 1000000 / 8 * (quadros / 30));
-  // Céu parado entregando 6,18: projeção abaixo do piso já no
-  // primeiro controle, disparando a correção cedo e forte.
-  const ceu = projecaoFechamentoTaxaVideo({
-    quadrosFeitos: 120, totalQuadros: 2647,
-    bytesFeitos: bytesDe(6.178, 120),
-    taxaEntregueTrechoMbps: 6.178,
-    taxaSolicitadaBps: 30900000, taxaSolicitadaMediaBps: 30900000,
-    expoenteResposta: 0.52 });
-  assert.ok(ceu.projecaoMbps < 10.12, `ceu=${ceu.projecaoMbps}`);
-  // Chuva entregando 10,31 até o quadro 2.080: projeção dentro
-  // da faixa, sem correção — foi perseguir o centro a partir de
-  // projeção dentro da faixa que passou do teto em 12,06.
-  const chuva = projecaoFechamentoTaxaVideo({
-    quadrosFeitos: 2080, totalQuadros: 3060,
-    bytesFeitos: bytesDe(10.305, 2080),
-    taxaEntregueTrechoMbps: 10.305,
-    taxaSolicitadaBps: 23400000, taxaSolicitadaMediaBps: 23400000,
-    expoenteResposta: 0.44 });
-  assert.ok(chuva.projecaoMbps >= 10.12 && chuva.projecaoMbps <= 11.58,
-    `chuva=${chuva.projecaoMbps}`);
-  assert.equal(projecaoFechamentoTaxaVideo({
-    quadrosFeitos: 3060, totalQuadros: 3060, bytesFeitos: 1 }), null);
-});
-
-test('distribuição da calibragem projeta o restante sem oscilar', () => {
-  const bytesDe = (mbps, quadros) =>
-    Math.round(mbps * 1000000 / 8 * (quadros / 30));
-  // Calibragem como a do relatório da chuva: curva global
-  // entregando 5,231 Mbps a 16 pedidos e 14,658 a 48, solicitação
-  // nascida em 34,7 Mbps mirando 10,8 entregues.
-  const janelaUniforme = (inicio) => ({ inicio, quadros: 24,
-    bytes: [bytesDe(5.231, 24), bytesDe(14.658, 24)],
-    bytesChave: [bytesDe(1.2, 24), bytesDe(2.4, 24)] });
-  const calibracao = { expoenteResposta: 0.9378,
-    medicoes: [
-      { taxaSolicitadaBps: 16000000, taxaEntregueMbps: 5.231 },
-      { taxaSolicitadaBps: 48000000, taxaEntregueMbps: 14.658 }],
-    janelasDetalhe: Array.from({ length: 8 },
-      (_, i) => janelaUniforme(i * 382)) };
-  const distribuicao = distribuicaoCalibracaoTaxaVideo(
-    calibracao, 1200, 3060, 34700000);
-  assert.ok(Math.abs(distribuicao.restanteMbps - 10.8) < 0.35,
-    `restante=${distribuicao.restanteMbps}`);
-  // Trecho recente oscilando entre cena fácil e movimentada —
-  // 7 e 15 Mbps, como nos relatórios reais — não arrasta a
-  // projeção para fora da faixa: quem projeta é o acumulado real
-  // e a distribuição da calibragem, o trecho é só sinal.
-  const projetar = (trecho) => projecaoFechamentoTaxaVideo({
-    quadrosFeitos: 1200, totalQuadros: 3060,
-    bytesFeitos: bytesDe(10.9, 1200),
-    taxaEntregueTrechoMbps: trecho,
-    taxaSolicitadaBps: 34700000, taxaSolicitadaMediaBps: 34700000,
-    calibracao, expoenteResposta: 0.9378 });
-  const facil = projetar(7);
-  const movimentado = projetar(15);
-  for (const projecao of [facil, movimentado]) {
-    assert.ok(projecao.projecaoMbps >= 10.12 &&
-      projecao.projecaoMbps <= 11.58,
-      `projecao=${projecao.projecaoMbps}`);
+test('argumentos do x264 declaram duas passagens e preenchimento válido', () => {
+  const orcamento = orcamentoVideo('full-hd', 1800);
+  const primeira = argumentosPassagemX264({ preset: 'full-hd',
+    taxaSolicitadaBps: orcamento.taxaSolicitadaBps, passagem: 1,
+    quadrosSegmento: 60 });
+  const segunda = argumentosPassagemX264({ preset: 'full-hd',
+    taxaSolicitadaBps: orcamento.taxaSolicitadaBps, passagem: 2,
+    quadrosSegmento: 60 });
+  for (const args of [primeira, segunda]) {
+    assert.ok(args.includes('libx264'));
+    assert.ok(args.includes('veryfast'));
+    assert.ok(args.includes('high'));
+    assert.ok(args.includes('5.0'));
+    const taxa = String(orcamento.taxaSolicitadaBps);
+    for (const chave of ['-b:v', '-minrate', '-maxrate', '-bufsize']) {
+      assert.equal(args[args.indexOf(chave) + 1], taxa);
+    }
+    assert.match(args[args.indexOf('-x264-params') + 1],
+      /nal-hrd=cbr:filler=1/);
+    assert.match(args[args.indexOf('-x264-params') + 1],
+      /colormatrix=bt709/);
   }
-  assert.ok(movimentado.taxaEsperadaRestanteMbps -
-    facil.taxaEsperadaRestanteMbps < 1.3,
-    `esperadas=${facil.taxaEsperadaRestanteMbps}/` +
-    `${movimentado.taxaEsperadaRestanteMbps}`);
-  // Fatia movimentada ainda por vir entra na distribuição do
-  // restante, sem esperar o byte dela chegar para enxergar.
-  const comPico = { ...calibracao,
-    janelasDetalhe: calibracao.janelasDetalhe.map((janela, i) => i < 7
-      ? janela
-      : { ...janela, bytes: [bytesDe(12, 24), bytesDe(30, 24)] }) };
-  const distribuicaoPico = distribuicaoCalibracaoTaxaVideo(
-    comPico, 1200, 3060, 34700000);
-  assert.ok(distribuicaoPico.restanteMbps >
-    distribuicaoPico.decorridaMbps + 0.8,
-    `pico=${distribuicaoPico.decorridaMbps}/` +
-    `${distribuicaoPico.restanteMbps}`);
-  assert.equal(distribuicaoCalibracaoTaxaVideo(null, 120, 3060, 1), null);
+  assert.deepEqual(primeira.slice(-3), ['null', '/dev/null'].length
+    ? primeira.slice(-3) : []);
+  assert.ok(primeira.includes('/dev/null'));
+  assert.ok(segunda.includes('saida.h264'));
+  const quatroK = argumentosPassagemX264({ preset: '4k',
+    taxaSolicitadaBps: 40691700, passagem: 2, quadrosSegmento: 30 });
+  assert.ok(quatroK.includes('2160x3840'));
+  assert.ok(quatroK.includes('5.1'));
 });
 
-test('histerese, espera e reversão seguram a oscilação do controle', () => {
-  const base = { quadrosFeitos: 1200, totalQuadros: 3060,
-    ajustesFeitos: 2, quadrosDesdeUltimoAjuste: 600,
-    direcaoUltimoAjuste: 1 };
-  // Projeção dentro da faixa não mexe em nada.
-  assert.equal(decisaoAjusteTaxaVideo(
-    { ...base, projecaoMbps: 11.2 }).ajustar, false);
-  // Fora da faixa, mas logo depois do ajuste anterior: espera
-  // assentar em vez de perseguir o trecho seguinte.
-  assert.equal(decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 9.9,
-    quadrosDesdeUltimoAjuste: 120 }).ajustar, false);
-  // Reversão de direção sem evidência forte espera; com projeção
-  // abaixo do piso, corrige.
-  assert.equal(decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 11.6,
-    quadrosDesdeUltimoAjuste: 360 }).ajustar, false);
-  assert.equal(decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 11.8,
-    quadrosDesdeUltimoAjuste: 360 }).ajustar, true);
-  // Desvio acumulado grande fura espera e reversão, cedo ou tarde.
-  const severo = decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 9.4,
-    quadrosDesdeUltimoAjuste: 120, direcaoUltimoAjuste: -1 });
-  assert.equal(severo.ajustar, true);
-  assert.equal(severo.severo, true);
-  assert.equal(decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 12.1,
-    quadrosDesdeUltimoAjuste: 120 }).severo, true);
-  // Teto de ajustes por peça, salvo desvio grande.
-  assert.equal(decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 9.9,
-    ajustesFeitos: 10 }).ajustar, false);
-  assert.equal(decisaoAjusteTaxaVideo({ ...base, projecaoMbps: 9.4,
-    ajustesFeitos: 10 }).ajustar, true);
-  // Passo encolhe depois dos primeiros controles: mesma razão,
-  // ajuste tardio mexe menos que o cedo.
-  const bytesDe = (mbps, quadros) =>
-    Math.round(mbps * 1000000 / 8 * (quadros / 30));
-  const estado = { quadrosFeitos: 1440, totalQuadros: 3060,
-    bytesVideoFeitos: bytesDe(10.2, 1440), quadrosTrecho: 240,
-    bytesTrecho: bytesDe(9, 240), taxaSolicitadaTrechoBps: 34000000,
-    taxaSolicitadaMediaBps: 34000000, taxaEsperadaRestanteMbps: 9,
-    projecaoMbps: 9.9, expoenteResposta: 0.8 };
-  const cedo = taxaVideoSolicitadaAjustada(
-    { ...estado, ajustesFeitos: 0 });
-  const tarde = taxaVideoSolicitadaAjustada(
-    { ...estado, ajustesFeitos: 5 });
-  assert.ok(cedo > tarde && tarde > 34000000,
-    `cedo=${cedo} tarde=${tarde}`);
-  assert.ok(tarde / 34000000 < 1.15, `tarde=${tarde}`);
+test('quadro composto converte para YUV 4:2:0 BT.709 limitado', () => {
+  const rgba = new Uint8ClampedArray([
+    255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255]);
+  const yuv = converterRgbaParaYuv420(rgba, 2, 2);
+  assert.equal(yuv.length, 6);
+  assert.deepEqual([...yuv], [235, 235, 235, 235, 128, 128]);
+  const preto = converterRgbaParaYuv420(new Uint8ClampedArray(16), 2, 2);
+  assert.deepEqual([...preto], [16, 16, 16, 16, 128, 128]);
 });
 
-test('calibragem pela curva deste conteúdo antes, renderização completa uma única vez', async () => {
-  // Codificador simulado com a saturação medida no aparelho:
-  // entrega = 1,25 × pedido^0,52 Mbps. A pré-renderização desenha
-  // janelas reais em resolução cheia uma única vez e codifica os
-  // mesmos quadros em duas taxas; da curva medida nasce a
-  // solicitação, e a peça inteira é codificada uma única vez, com
-  // o progresso da calibragem precedendo o da renderização.
-  const quadrosPorCodificador = [];
-  class VideoEncoderSimulado {
-    static async isConfigSupported(config) { return { supported: true, config }; }
-    constructor({ output }) {
-      this.output = output; this.encodeQueueSize = 0; this.quadros = [];
-      this.totalQuadros = 0; quadrosPorCodificador.push(this);
-    }
-    configure(config) { this.config = config; }
-    encode(quadro, { keyFrame }) {
-      this.totalQuadros++; this.quadros.push({ timestamp: quadro.timestamp, keyFrame });
-    }
-    async flush() {
-      const entregueMbps = 1.25 *
-        Math.pow(this.config.bitrate / 1000000, 0.52);
-      const bytes = Math.round(entregueMbps * 1000000 / 30 / 8);
-      // Flush entrega só o pendente, como o codificador do aparelho:
-      // pontos de retomada drenam sem duplicar amostra.
-      const pendentes = this.quadros.splice(0);
-      for (const quadro of pendentes) {
-        const dados = new Uint8Array(bytes);
-        this.output({ byteLength: bytes, timestamp: quadro.timestamp,
-          type: quadro.keyFrame ? 'key' : 'delta',
-          copyTo: (destino) => destino.set(dados) },
-        { decoderConfig: { description: new Uint8Array(
-          [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
-      }
-    }
-    close() {}
-  }
+test('fluxo H.264 vira amostras com avcC e quadro-chave nomeado', () => {
+  const nal = (tipo, ...corpo) =>
+    new Uint8Array([0, 0, 0, 1, tipo, ...corpo]);
+  const fluxo = new Uint8Array([
+    ...nal(9, 0x10), ...nal(7, 0x64, 0, 0x32, 0xaa),
+    ...nal(8, 0xbb), ...nal(5, 1, 2, 3), ...nal(12, 0xff, 0xff),
+    ...nal(9, 0x10), ...nal(1, 4, 5),
+  ]);
+  const { amostras, avcC } = analisarFluxoH264(fluxo);
+  assert.equal(amostras.length, 2);
+  assert.equal(amostras[0].chave, true);
+  assert.equal(amostras[1].chave, false);
+  assert.equal(avcC[0], 1);
+  assert.deepEqual([...avcC.subarray(1, 4)], [0x64, 0, 0x32]);
+  // Comprimento prefixado: fatia IDR de 4 bytes e preenchimento
+  // de 3 bytes dentro da mesma amostra.
+  assert.equal(amostras[0].dados.length, 4 + 4 + 4 + 3);
+});
+
+
+test('renderização pelo orçamento fecha no contrato, uma composição por quadro', async () => {
   class AudioEncoderSimulado {
     static async isConfigSupported(config) { return { supported: true, config }; }
     constructor({ output }) {
@@ -583,18 +455,14 @@ test('calibragem pela curva deste conteúdo antes, renderização completa uma �
     close() {}
   }
   const anteriores = {};
-  for (const nome of ['VideoEncoder', 'AudioEncoder', 'AudioData',
-    'VideoFrame', 'OffscreenCanvas']) anteriores[nome] = globalThis[nome];
-  globalThis.VideoEncoder = VideoEncoderSimulado;
+  for (const nome of ['AudioEncoder', 'AudioData', 'OffscreenCanvas']) {
+    anteriores[nome] = globalThis[nome];
+  }
   globalThis.AudioEncoder = AudioEncoderSimulado;
   globalThis.AudioData = class { constructor(opcoes) { Object.assign(this, opcoes); } close() {} };
-  globalThis.VideoFrame = class { constructor(_canvas, opcoes) { Object.assign(this, opcoes); } close() {} };
-  globalThis.OffscreenCanvas = class {
-    constructor(largura, altura) { this.width = largura; this.height = altura; }
-    getContext() { return {}; }
-  };
+  globalThis.OffscreenCanvas = canvasSimulado();
   try {
-    const totalQuadros = 1800;
+    const totalQuadros = 360;
     const amostras = totalQuadros * 1600;
     const wav = new Uint8Array(44 + amostras * 4);
     const vista = new DataView(wav.buffer);
@@ -604,211 +472,65 @@ test('calibragem pela curva deste conteúdo antes, renderização completa uma �
     vista.setUint16(22, 2, true); vista.setUint32(24, 48000, true);
     vista.setUint16(34, 16, true); vista.setUint32(40, amostras * 4, true);
     const pacote = {
-      manifesto: { pacote_id: 'teste-unica', hash_pacote: 'a'.repeat(64),
+      manifesto: { pacote_id: 'teste-orcamento', hash_pacote: 'a'.repeat(64),
         producao: { portal: 'municipios-bahia', manchete: 'Teste',
-          slug: 'teste-renderizacao-unica', hash_montagem: 'b'.repeat(64) } },
+          slug: 'teste-orcamento', hash_montagem: 'b'.repeat(64) } },
       linha: { duracao_quadros: totalQuadros, audio: { arquivo: 'audio/audio-master.wav' } },
       arquivo: async () => new Blob([wav]),
     };
+    const registro = [];
     const progressos = [];
-    const resultado = await renderizarPacote(pacote, { desenhar: async () => {} },
-      { aoProgresso: (p) => progressos.push(p) });
-    // Amostra enxuta de 192 quadros desenhados uma vez e codificados nas
-    // duas taxas da curva; os 1.800 quadros da peça inteira uma
-    // única vez, em 1080 × 1920.
-    const calibragem = quadrosPorCodificador
-      .filter((q) => q.config &&
-        [16000000, 48000000].includes(q.config.bitrate));
-    const completos = quadrosPorCodificador
-      .filter((q) => q.config &&
-        ![16000000, 48000000].includes(q.config.bitrate));
-    assert.equal(calibragem.length, 2);
-    assert.equal(calibragem.reduce((t, q) => t + q.totalQuadros, 0), 384);
-    assert.equal(completos.reduce((t, q) => t + q.totalQuadros, 0),
-      totalQuadros);
-    assert.ok(progressos.every((p) => !('passada' in p)));
-    assert.equal(resultado.relatorio.renderizacao.taxaVideo.calibracao.largura,
-      1080);
-    assert.equal(resultado.relatorio.renderizacao.taxaVideo.calibracao
-      .medicoes.length, 2);
-    assert.equal(resultado.relatorio.renderizacao.taxaVideo.calibracao
-      .quadrosAmostra, 192);
-    assert.ok(resultado.relatorio.renderizacao.desempenho.calibracaoMs >= 0);
-    assert.ok(resultado.relatorio.renderizacao.desempenho.codificacaoMs >= 0);
-    assert.ok(resultado.relatorio.renderizacao.desempenho.retomadaMs >= 0);
-    assert.ok(resultado.relatorio.renderizacao.desempenho.ajusteTaxaMs >= 0);
-    // Relatório enriquecido: trechos de 120 quadros com taxa
-    // entregue, cena correspondente e tempo de cada fase, cenas
-    // agregadas e amostras do aparelho nomeando o que o navegador
-    // expõe ou não expõe.
+    let desenhados = 0;
+    const resultado = await renderizarPacote(pacote,
+      { desenhar: async () => { desenhados++; } },
+      { codificarSegmento: codificadorSegmentoSimulado({ registro }),
+        aoProgresso: (p) => progressos.push(p) });
+    // Cada quadro composto uma única vez; segmentos de 60 quadros
+    // brutos entregues ao codificador com a taxa solicitada
+    // compensada declarada.
+    assert.equal(desenhados, totalQuadros);
+    assert.equal(registro.length, totalQuadros / 60);
+    assert.ok(registro.every((r) => r.totalQuadros === 60 &&
+      r.taxaSolicitadaBps === Math.round(11000000 / 0.984) &&
+      r.bytesBrutos === 1080 * 1920 * 3 / 2 * 60));
+    const taxaVideo = resultado.relatorio.renderizacao.taxaVideo;
+    assert.equal(taxaVideo.contratoBps, 11000000);
+    assert.equal(taxaVideo.bytesContrato, 16500000);
+    assert.ok(Math.abs(taxaVideo.entregueMbps - 11) < 0.1);
+    assert.equal(taxaVideo.liberacao.dentro, true);
+    assert.equal(resultado.relatorio.conferenciaAprovada, true);
+    // Progresso nomeado por etapa, sem cem por cento antes da
+    // conferência aprovada.
+    const etapas = progressos.map((p) => p.etapa);
+    for (const etapa of ['preparando', 'compondo', 'primeira-passagem',
+        'segunda-passagem', 'finalizando', 'conferindo', 'concluido']) {
+      assert.ok(etapas.includes(etapa), etapa);
+    }
+    assert.ok(progressos.slice(0, -1).every((p) => p.fracao < 1));
+    assert.equal(progressos[progressos.length - 1].fracao, 1);
+    // Relatório por trecho com taxa entregue e fases do orçamento.
     const trechos = resultado.relatorio.renderizacao.trechos;
     assert.equal(trechos.length, Math.ceil(totalQuadros / 120));
-    assert.equal(trechos.reduce((s, trecho) => s + trecho.quadros, 0),
-      totalQuadros);
-    assert.ok(trechos.every((trecho) => trecho.taxaEntregueMbps > 0 &&
-      trecho.cenas.length >= 1 && trecho.temposMs &&
-      trecho.temposMs.desenhoEDecodificacaoMs >= 0 &&
-      trecho.temposMs.codificacaoMs >= 0 &&
-      trecho.quadrosPorSegundo > 0));
-    assert.equal(resultado.relatorio.renderizacao.cenas.length, 1);
-    assert.ok(resultado.relatorio.renderizacao.cenas[0].taxaEntregueMbps >= 10);
-    const aparelho = resultado.relatorio.renderizacao.aparelho;
-    // Aparelho enxuto: amostra só entra quando o navegador expôs
-    // algum dado nela; a ausência é nomeada uma vez no resumo.
-    for (const amostra of aparelho.amostras) {
-      assert.ok(amostra.termico || amostra.memoria || amostra.bateria ||
-        amostra.armazenamento);
-    }
-    if (!aparelho.termicoExposto) {
-      assert.ok(aparelho.naoExpostoPeloNavegador.includes('termico'));
-    }
-    if (!aparelho.memoriaExposta) {
-      assert.ok(aparelho.naoExpostoPeloNavegador.includes('memoria'));
-    }
-    for (const ajuste of resultado.relatorio.renderizacao.taxaVideo.ajustes) {
-      assert.ok(ajuste.decorridoMs >= 0);
-      assert.ok(ajuste.tempoAjusteMs >= 0);
-      assert.ok(ajuste.taxaSolicitadaAnteriorBps > 0);
-    }
-    assert.ok(resultado.relatorio.renderizacao.configuracaoVideo
-      .taxaSolicitadaBps >= 58000000 &&
-      resultado.relatorio.renderizacao.configuracaoVideo
-        .taxaSolicitadaBps <= 70000000,
-      `solicitada=${resultado.relatorio.renderizacao.configuracaoVideo.taxaSolicitadaBps}`);
-    assert.deepEqual(resultado.relatorio.renderizacao.taxaVideo.faixaVigenteMbps,
-      [10, 12]);
-    // Progresso honesto: preparando, calibragem com porcentagem da
-    // amostra até 100% e só depois a renderização completa.
-    assert.deepEqual([progressos[0].etapa, progressos[0].fracao],
-      ['preparando', 0]);
-    const calibrando = progressos.filter((p) => p.etapa === 'calibrando');
-    assert.ok(calibrando.length > 0);
-    assert.equal(calibrando[calibrando.length - 1].calibracaoFracao, 1);
-    assert.ok(progressos.indexOf(calibrando[calibrando.length - 1]) <
-      progressos.findIndex((p) => p.etapa === 'renderizando'));
-    const renderizando = progressos.filter((p) => p.etapa === 'renderizando');
-    assert.ok(renderizando.length > 0);
-    assert.equal(renderizando[0].quadro, 1);
-    assert.ok(Math.abs(renderizando[0].fracao - 0.97 / totalQuadros) < 1e-9);
-    assert.ok(renderizando.every((p, i) => i === 0 ||
-      p.fracao > renderizando[i - 1].fracao));
-    assert.equal(progressos[progressos.length - 1].fracao, 1);
-    assert.equal(resultado.nomeArquivo, 'video-teste-renderizacao-unica.mp4');
-    assert.ok(resultado.relatorio.especificacoes.video.taxaMbps >= 10 &&
-      resultado.relatorio.especificacoes.video.taxaMbps <= 12);
-    assert.equal(resultado.relatorio.conferenciaAprovada, true);
-  } finally {
-    for (const [nome, valor] of Object.entries(anteriores)) {
-      if (valor === undefined) delete globalThis[nome];
-      else globalThis[nome] = valor;
-    }
-  }
-});
-
-test('conteúdo heterogêneo fecha na faixa pela curva e pelo orçamento', async () => {
-  // Codificador simulado com saturação e conteúdo heterogêneo:
-  // primeira metade fácil, segunda movimentada. A curva medida na
-  // amostra faz a solicitação nascer alta e o controle de
-  // orçamento corrige pelo byte real quando o caráter muda,
-  // fechando entre 10 e 12 com cada quadro da peça codificado uma
-  // única vez em resolução máxima.
-  const codificadores = [];
-  let quadroAtualPeca = 0;
-  class VideoEncoderSimulado {
-    static async isConfigSupported(config) { return { supported: true, config }; }
-    constructor({ output }) {
-      this.output = output; this.encodeQueueSize = 0; this.pendentes = [];
-      this.totalQuadros = 0; codificadores.push(this);
-    }
-    configure(config) { this.config = config; }
-    encode(quadro, { keyFrame }) {
-      this.totalQuadros++;
-      this.pendentes.push({ timestamp: quadro.timestamp, keyFrame,
-        quadroPeca: quadroAtualPeca });
-    }
-    async flush() {
-      for (const quadro of this.pendentes.splice(0)) {
-        const coeficiente = quadro.quadroPeca < 900 ? 0.85 : 1.65;
-        const entregueMbps = coeficiente *
-          Math.pow(this.config.bitrate / 1000000, 0.52);
-        const bytes = Math.round(entregueMbps * 1000000 / 30 / 8);
-        const dados = new Uint8Array(bytes);
-        this.output({ byteLength: bytes, timestamp: quadro.timestamp,
-          type: quadro.keyFrame ? 'key' : 'delta',
-          copyTo: (destino) => destino.set(dados) },
-        { decoderConfig: { description: new Uint8Array(
-          [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
-      }
-    }
-    close() {}
-  }
-  class AudioEncoderSimulado {
-    static async isConfigSupported(config) { return { supported: true, config }; }
-    constructor({ output }) {
-      this.output = output; this.encodeQueueSize = 0; this.amostras = 0;
-    }
-    configure(config) { this.config = config; }
-    encode(dados) { this.amostras += dados.numberOfFrames; }
-    async flush() {
-      const bytes = Math.round(this.amostras / 48000 * 16000);
-      const dados = new Uint8Array(bytes);
-      this.output({ byteLength: bytes, timestamp: 0,
-        duration: this.amostras / 48000 * 1000000,
-        copyTo: (destino) => destino.set(dados) },
-      { decoderConfig: { description: new Uint8Array([0x11, 0x90]) } });
-    }
-    close() {}
-  }
-  const anteriores = {};
-  for (const nome of ['VideoEncoder', 'AudioEncoder', 'AudioData',
-    'VideoFrame', 'OffscreenCanvas']) anteriores[nome] = globalThis[nome];
-  globalThis.VideoEncoder = VideoEncoderSimulado;
-  globalThis.AudioEncoder = AudioEncoderSimulado;
-  globalThis.AudioData = class { constructor(opcoes) { Object.assign(this, opcoes); } close() {} };
-  globalThis.VideoFrame = class { constructor(_canvas, opcoes) { Object.assign(this, opcoes); } close() {} };
-  globalThis.OffscreenCanvas = class {
-    constructor(largura, altura) { this.width = largura; this.height = altura; }
-    getContext() { return {}; }
-  };
-  try {
-    const totalQuadros = 1800;
-    const amostras = totalQuadros * 1600;
-    const wav = new Uint8Array(44 + amostras * 4);
-    const vista = new DataView(wav.buffer);
-    const texto = (pos, valor) => wav.set(new TextEncoder().encode(valor), pos);
-    texto(0, 'RIFF'); texto(8, 'WAVE'); texto(12, 'fmt '); texto(36, 'data');
-    vista.setUint32(16, 16, true); vista.setUint16(20, 1, true);
-    vista.setUint16(22, 2, true); vista.setUint32(24, 48000, true);
-    vista.setUint16(34, 16, true); vista.setUint32(40, amostras * 4, true);
-    const pacote = {
-      manifesto: { pacote_id: 'teste-ceu', hash_pacote: 'a'.repeat(64),
-        producao: { portal: 'municipios-bahia', manchete: 'Teste',
-          slug: 'teste-ceu-parado', hash_montagem: 'b'.repeat(64) } },
-      linha: { duracao_quadros: totalQuadros, audio: { arquivo: 'audio/audio-master.wav' } },
-      arquivo: async () => new Blob([wav]),
-    };
-    const resultado = await renderizarPacote(pacote,
-      { desenhar: async (_ctx, quadro) => { quadroAtualPeca = quadro; } },
-      {});
-    // Amostra nas duas taxas à parte — os dois primeiros
-    // codificadores criados —; cada quadro da peça uma única vez
-    // em resolução máxima, mesmo se um ajuste do controle pedir
-    // exatamente uma das taxas da amostra.
-    assert.equal(codificadores.slice(0, 2)
-      .reduce((t, c) => t + c.totalQuadros, 0), 384);
-    assert.equal(codificadores.slice(2)
-      .reduce((t, c) => t + c.totalQuadros, 0), totalQuadros);
-    // O controle de orçamento corrige quando o caráter muda,
-    // nomeado no relatório, sem segunda renderização.
-    assert.ok(resultado.relatorio.renderizacao.taxaVideo.ajustes.length <= 3,
-      `ajustes=${JSON.stringify(resultado.relatorio.renderizacao.taxaVideo.ajustes)}`);
-    assert.ok(resultado.relatorio.renderizacao.taxaVideo
-      .taxaSolicitadaBps > 40000000,
-      `solicitada=${resultado.relatorio.renderizacao.taxaVideo.taxaSolicitadaBps}`);
-    assert.ok(resultado.relatorio.especificacoes.video.taxaMbps >= 10 &&
-      resultado.relatorio.especificacoes.video.taxaMbps <= 12,
-      `taxa=${resultado.relatorio.especificacoes.video.taxaMbps}`);
-    assert.equal(resultado.relatorio.conferenciaAprovada, true);
+    assert.ok(trechos.every((trecho) => trecho.taxaEntregueMbps > 10 &&
+      trecho.temposMs && trecho.temposMs.composicaoMs >= 0 &&
+      trecho.temposMs.primeiraPassagemMs >= 0 &&
+      trecho.temposMs.segundaPassagemMs >= 0));
+    assert.ok(resultado.relatorio.renderizacao.temposEtapaMs
+      .primeiraPassagemMs >= 0);
+    // Fora da tolerância: recusa segura nomeada com medido,
+    // contrato e rota, sem re-renderização automática.
+    const registroFora = [];
+    const fora = await renderizarPacote(pacote,
+      { desenhar: async () => {} },
+      { codificarSegmento: codificadorSegmentoSimulado(
+          { desvio: -0.2, registro: registroFora }) });
+    assert.equal(registroFora.length, totalQuadros / 60);
+    assert.equal(fora.relatorio.conferenciaAprovada, false);
+    assert.ok(fora.defeitos.some((d) =>
+      /taxa de vídeo/i.test(d.item) && /contrato de 11 Mbps/.test(
+        String(d.vigente))));
+    assert.equal(fora.relatorio.renderizacao.taxaVideo.liberacao.dentro,
+      false);
   } finally {
     for (const [nome, valor] of Object.entries(anteriores)) {
       if (valor === undefined) delete globalThis[nome];
@@ -955,7 +677,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.8');
+  assert.equal(VERSAO_APLICATIVO, '0.13.0');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -1233,45 +955,13 @@ test('fim de segmento com quadros B reordenados entrega os quadros finais', asyn
   }
 });
 
-test('fila do codificador drena sem depender do evento de saída', async () => {
-  // Aparelho que declara o evento de saída da fila mas não o
-  // dispara: a espera pela fila não pode ficar presa ao prazo de
-  // reserva de centenas de milissegundos a cada poucos quadros,
-  // senão a renderização anda quantizada e perde a velocidade.
-  class VideoEncoderSimulado {
-    static async isConfigSupported(config) { return { supported: true, config }; }
-    constructor({ output }) {
-      this.output = output; this.encodeQueueSize = 0; this.ondequeue = null;
-    }
-    configure(config) { this.config = config; }
-    encode(quadro, { keyFrame }) {
-      this.encodeQueueSize++;
-      const fracao = this.config.width === 360 ? 0.4205 : 0.219;
-      const bytes = Math.round(this.config.bitrate * fracao / 30 / 8);
-      setTimeout(() => {
-        this.encodeQueueSize--;
-        const dados = new Uint8Array(bytes);
-        this.output({ byteLength: bytes, timestamp: quadro.timestamp,
-          type: keyFrame ? 'key' : 'delta',
-          copyTo: (destino) => destino.set(dados) },
-        { decoderConfig: { description: new Uint8Array(
-          [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
-      }, 5);
-    }
-    async flush() {
-      while (this.encodeQueueSize > 0) {
-        await new Promise((r) => setTimeout(r, 2));
-      }
-    }
-    close() {}
-  }
+test('progresso por etapa avança sem espera quantizada', async () => {
   class AudioEncoderSimulado {
     static async isConfigSupported(config) { return { supported: true, config }; }
     constructor({ output }) {
       this.output = output; this.encodeQueueSize = 0; this.amostras = 0;
-      this.ondequeue = null;
     }
-    configure(config) { this.config = config; }
+    configure() {}
     encode(dados) { this.amostras += dados.numberOfFrames; }
     async flush() {
       const bytes = Math.round(this.amostras / 48000 * 16000);
@@ -1284,16 +974,12 @@ test('fila do codificador drena sem depender do evento de saída', async () => {
     close() {}
   }
   const anteriores = {};
-  for (const nome of ['VideoEncoder', 'AudioEncoder', 'AudioData',
-    'VideoFrame', 'OffscreenCanvas']) anteriores[nome] = globalThis[nome];
-  globalThis.VideoEncoder = VideoEncoderSimulado;
+  for (const nome of ['AudioEncoder', 'AudioData', 'OffscreenCanvas']) {
+    anteriores[nome] = globalThis[nome];
+  }
   globalThis.AudioEncoder = AudioEncoderSimulado;
   globalThis.AudioData = class { constructor(opcoes) { Object.assign(this, opcoes); } close() {} };
-  globalThis.VideoFrame = class { constructor(_canvas, opcoes) { Object.assign(this, opcoes); } close() {} };
-  globalThis.OffscreenCanvas = class {
-    constructor(largura, altura) { this.width = largura; this.height = altura; }
-    getContext() { return {}; }
-  };
+  globalThis.OffscreenCanvas = canvasSimulado();
   try {
     const totalQuadros = 120;
     const amostras = totalQuadros * 1600;
@@ -1305,18 +991,20 @@ test('fila do codificador drena sem depender do evento de saída', async () => {
     vista.setUint16(22, 2, true); vista.setUint32(24, 48000, true);
     vista.setUint16(34, 16, true); vista.setUint32(40, amostras * 4, true);
     const pacote = {
-      manifesto: { pacote_id: 'teste-fila', hash_pacote: 'a'.repeat(64),
+      manifesto: { pacote_id: 'teste-etapas', hash_pacote: 'a'.repeat(64),
         producao: { portal: 'municipios-bahia', manchete: 'Teste',
-          slug: 'teste-fila-codificador', hash_montagem: 'b'.repeat(64) } },
+          slug: 'teste-etapas', hash_montagem: 'b'.repeat(64) } },
       linha: { duracao_quadros: totalQuadros, audio: { arquivo: 'audio/audio-master.wav' } },
       arquivo: async () => new Blob([wav]),
     };
-    const inicio = Date.now();
+    const progressos = [];
     const resultado = await renderizarPacote(pacote,
-      { desenhar: async () => {} });
-    const decorrido = Date.now() - inicio;
+      { desenhar: async () => {} },
+      { codificarSegmento: codificadorSegmentoSimulado(),
+        aoProgresso: (p) => progressos.push(p) });
     assert.equal(resultado.relatorio.conferenciaAprovada, true);
-    assert.ok(decorrido < 2000, `decorrido=${decorrido} ms`);
+    assert.ok(progressos.every((p, i) => i === 0 ||
+      p.fracao >= progressos[i - 1].fracao));
   } finally {
     for (const [nome, valor] of Object.entries(anteriores)) {
       if (valor === undefined) delete globalThis[nome];
@@ -1383,10 +1071,7 @@ test('interrupção retoma do ponto guardado, sem recodificar o feito', async ()
   globalThis.AudioEncoder = AudioEncoderSimulado;
   globalThis.AudioData = class { constructor(opcoes) { Object.assign(this, opcoes); } close() {} };
   globalThis.VideoFrame = class { constructor(_canvas, opcoes) { Object.assign(this, opcoes); } close() {} };
-  globalThis.OffscreenCanvas = class {
-    constructor(largura, altura) { this.width = largura; this.height = altura; }
-    getContext() { return {}; }
-  };
+  globalThis.OffscreenCanvas = canvasSimulado();
   try {
     const totalQuadros = 700;
     const amostras = totalQuadros * 1600;
@@ -1410,23 +1095,30 @@ test('interrupção retoma do ponto guardado, sem recodificar o feito', async ()
     try {
       await renderizarPacote(pacote, { desenhar: async (_ctx, quadro) => {
         if (quadro === 400) throw new Error('interrupção simulada');
-      } });
+      } }, { codificarSegmento: codificadorSegmentoSimulado() });
     } catch (e) { erro = e; }
     assert.ok(erro);
-    assert.equal(erro.retomada.proximoQuadro, QUADROS_POR_PONTO_RETOMADA);
+    // Ponto guardado por segmento fechado: a interrupção no
+    // quadro 400 retoma do segmento fechado em 360, com a etapa
+    // e o orçamento declarados no estado.
+    assert.equal(erro.retomada.proximoQuadro, 360);
     const estado = await lerEstadoRetomada();
-    assert.equal(estado.proximoQuadro, QUADROS_POR_PONTO_RETOMADA);
-    assert.equal(estado.videoAmostras.length, QUADROS_POR_PONTO_RETOMADA);
+    assert.equal(estado.versao, 2);
+    assert.equal(estado.etapa, 'segmentos-codificados');
+    assert.equal(estado.orcamento.contratoBps, 11000000);
+    assert.equal(estado.proximoQuadro, 360);
+    assert.equal(estado.videoAmostras.length, 360);
     // Retomada desenha só do ponto guardado em diante e fecha a
     // peça inteira, com o ponto apagado ao entregar.
     const desenhados = [];
     const resultado = await renderizarPacote(pacote,
       { desenhar: async (_ctx, quadro) => { desenhados.push(quadro); } },
-      { retomada: estado });
-    assert.equal(desenhados[0], QUADROS_POR_PONTO_RETOMADA);
-    assert.equal(desenhados.length, totalQuadros - QUADROS_POR_PONTO_RETOMADA);
+      { retomada: estado,
+        codificarSegmento: codificadorSegmentoSimulado() });
+    assert.equal(desenhados[0], 360);
+    assert.equal(desenhados.length, totalQuadros - 360);
     assert.equal(resultado.relatorio.renderizacao.retomada.retomouDoQuadro,
-      QUADROS_POR_PONTO_RETOMADA);
+      360);
     assert.equal(resultado.relatorio.especificacoes.video.quadros, totalQuadros);
     assert.equal(await lerEstadoRetomada(), null);
   } finally {
@@ -1565,9 +1257,8 @@ test('relatório por trecho e por cena mede taxa, cena e fases', () => {
   const amostrasVideo = Array.from({ length: 360 }, (_, quadro) => ({
     quadro, chave: quadro % 60 === 0,
     tamanho: quadro < 180 ? 45000 : quadro < 300 ? 62500 : 12500 }));
-  const fases = { desenhoEDecodificacaoMs: 400, codificacaoMs: 100,
-    esperaFilaVideoMs: 200, esperaEscritaMs: 10, ajusteTaxaMs: 30,
-    retomadaMs: 0 };
+  const fases = { composicaoMs: 400, primeiraPassagemMs: 100,
+    segundaPassagemMs: 200, esperaEscritaMs: 10, retomadaMs: 30 };
   const { trechos, cenas } = montarTrechosECenasRelatorio({
     linha, totalQuadros: 360, amostrasVideo,
     trechosMedidos: [{ inicioQuadro: 0, fimQuadro: 120,
@@ -1585,13 +1276,13 @@ test('relatório por trecho e por cena mede taxa, cena e fases', () => {
     [['cena-a', 60], ['cena-b', 60]]);
   assert.equal(trechos[1].taxaEntregueMbps, 12.9);
   assert.deepEqual(trechos[2].cenas.map((c) => c.id), ['cena-b', 'vinheta']);
-  assert.equal(trechos[0].temposMs.desenhoEDecodificacaoMs, 400);
-  assert.equal(trechos[0].temposMs.ajusteTaxaMs, 30);
+  assert.equal(trechos[0].temposMs.composicaoMs, 400);
+  assert.equal(trechos[0].temposMs.retomadaMs, 30);
   assert.equal(trechos[0].temposMs.outroMs, 260);
   assert.equal(trechos[0].quadrosPorSegundo, 120);
   assert.equal(trechos[1].temposMs, null);
   assert.deepEqual(cenas.map((c) => c.taxaEntregueMbps), [10.8, 15, 3]);
-  assert.equal(cenas[0].temposMs.codificacaoMs, 100);
+  assert.equal(cenas[0].temposMs.primeiraPassagemMs, 100);
   assert.equal(cenas[1].arquivo, 'midia/b.jpg');
 });
 
@@ -1641,103 +1332,6 @@ test('monitor do aparelho registra térmico e memória quando expostos', async (
   assert.deepEqual(resumoVazio.amostras, []);
 });
 
-import { faixaVinhetaDaLinha, taxaSolicitadaVinhetaDaCalibracao }
-  from '../nucleo.js';
-
-test('vinheta medida na calibragem, limitada pelo alvo, subida tardia contida', () => {
-  const bytesDe = (mbps, quadros) =>
-    Math.round(mbps * 1000000 / 8 * (quadros / 30));
-  // Faixa da vinheta fechando a peça, como nas amostras da 0.7.4:
-  // chuva com vinheta dos quadros 2.910 a 3.060.
-  const linha = { camadas: [
-    { id: 'cena', tipo: 'segmento-video', inicio_quadro: 0,
-      fim_quadro: 2910 },
-    { id: 'vinheta', tipo: 'vinheta', arquivo: 'midia/vinheta.mp4',
-      inicio_quadro: 2910, fim_quadro: 3060 },
-  ] };
-  const vinheta = faixaVinhetaDaLinha(linha, 3060);
-  assert.deepEqual([vinheta.inicioQuadro, vinheta.fimQuadro], [2910, 3060]);
-  assert.equal(faixaVinhetaDaLinha({ camadas: [] }, 3060), null);
-  // Uma janela cai dentro da vinheta e representa exatamente os
-  // 150 quadros dela; as de conteúdo representam a narração.
-  const janelas = janelasCalibracaoTaxaVideo(3060, vinheta);
-  assert.equal(janelas.length, 8);
-  assert.equal(janelas[0].inicio, 0);
-  const janelaVinheta = janelas[7];
-  assert.equal(janelaVinheta.tipo, 'vinheta');
-  assert.ok(janelaVinheta.inicio >= 2910 &&
-    janelaVinheta.inicio + janelaVinheta.quadros <= 3060);
-  assert.deepEqual([janelaVinheta.representaInicio,
-    janelaVinheta.representaFim], [2910, 3060]);
-  assert.equal(janelas.slice(0, 7).reduce((t, j) =>
-    t + j.representaFim - j.representaInicio, 0), 2910);
-  assert.ok(janelas[6].inicio + janelas[6].quadros <= 2910);
-  // Limite da vinheta pela curva dela: entregando 12 Mbps a 16
-  // pedidos e 30 a 48, a solicitação que entrega o alvo fica bem
-  // abaixo da subida tardia das amostras, sem depender de déficit.
-  const limite = taxaSolicitadaVinhetaDaCalibracao({
-    quadros: 24, bytes: [bytesDe(12, 24), bytesDe(30, 24)],
-    bytesChave: [bytesDe(2, 24), bytesDe(4, 24)] });
-  assert.ok(limite.taxaSolicitadaLimiteBps >= 12000000 &&
-    limite.taxaSolicitadaLimiteBps <= 17000000,
-    `limite=${limite.taxaSolicitadaLimiteBps}`);
-  // Vinheta que entrega muito sob pedido baixo pede pouco.
-  const limiteBaixo = taxaSolicitadaVinhetaDaCalibracao({
-    quadros: 24, bytes: [bytesDe(20, 24), bytesDe(49.6, 24)],
-    bytesChave: [0, 0] });
-  assert.equal(limiteBaixo.taxaSolicitadaLimiteBps, 8000000);
-  // Distribuição enxerga a vinheta no restante: antes dela, a
-  // projeção do restante já conta o fecho movimentado, em vez de
-  // perseguir o déficit sem saber o que vem.
-  const janelaConteudo = (i) => ({ inicio: i * 400, quadros: 24,
-    tipo: 'conteudo', representaInicio: Math.round(i * 2910 / 7),
-    representaFim: Math.round((i + 1) * 2910 / 7),
-    bytes: [bytesDe(6.9, 24), bytesDe(19.1, 24)],
-    bytesChave: [bytesDe(1, 24), bytesDe(2, 24)] });
-  const calibracao = { expoenteResposta: 0.93,
-    medicoes: [
-      { taxaSolicitadaBps: 16000000, taxaEntregueMbps: 7.4 },
-      { taxaSolicitadaBps: 48000000, taxaEntregueMbps: 20.4 }],
-    janelasDetalhe: [...Array.from({ length: 7 }, (_, i) =>
-      janelaConteudo(i)),
-    { inicio: 2973, quadros: 24, tipo: 'vinheta',
-      representaInicio: 2910, representaFim: 3060,
-      bytes: [bytesDe(14, 24), bytesDe(38, 24)],
-      bytesChave: [bytesDe(2, 24), bytesDe(5, 24)] }] };
-  const distribuicaoSemLimite = distribuicaoCalibracaoTaxaVideo(
-    calibracao, 2760, 3060, 25900000);
-  assert.ok(distribuicaoSemLimite.restanteMbps >
-    distribuicaoSemLimite.decorridaMbps + 1,
-    `distribuicao=${distribuicaoSemLimite.decorridaMbps}/` +
-    `${distribuicaoSemLimite.restanteMbps}`);
-  // Com o limite medido, a projeção conta a vinheta já limitada
-  // ao alvo: o restante projetado cai, e o controle corrige o
-  // conteúdo antes em vez de contar com a explosão do fecho.
-  const distribuicao = distribuicaoCalibracaoTaxaVideo(
-    { ...calibracao, vinheta: { inicioQuadro: 2910, fimQuadro: 3060,
-        taxaSolicitadaLimiteBps: 21000000 } },
-    2760, 3060, 25900000);
-  assert.ok(distribuicao.restanteMbps <
-    distribuicaoSemLimite.restanteMbps - 1,
-    `limitada=${distribuicao.restanteMbps} ` +
-    `semLimite=${distribuicaoSemLimite.restanteMbps}`);
-  // Subida tardia contida: mesmo déficit, passo pequeno com
-  // menos de um quarto restante e projeção perto do piso; só a
-  // projeção muito abaixo do piso mantém passo largo.
-  const estadoTardio = { quadrosFeitos: 2520, totalQuadros: 3060,
-    bytesVideoFeitos: bytesDe(9.2, 2520), quadrosTrecho: 240,
-    bytesTrecho: bytesDe(8, 240), taxaSolicitadaTrechoBps: 34000000,
-    taxaSolicitadaMediaBps: 34000000, taxaEsperadaRestanteMbps: 8,
-    ajustesFeitos: 5, expoenteResposta: 0.8 };
-  const contida = taxaVideoSolicitadaAjustada(
-    { ...estadoTardio, projecaoMbps: 9.9 });
-  assert.ok(contida > 34000000 && contida / 34000000 <= 1.13,
-    `contida=${contida}`);
-  const larga = taxaVideoSolicitadaAjustada(
-    { ...estadoTardio, projecaoMbps: 9.4 });
-  assert.ok(larga / 34000000 > 1.2, `larga=${larga}`);
-});
-
 test('relatório nomeia o caminho direto por cena, com o motivo do canvas', async () => {
   const quadroFonte = { displayWidth: 1080, displayHeight: 1920,
     codedWidth: 1080, codedHeight: 1920, rotation: 0 };
@@ -1777,16 +1371,14 @@ test('relatório nomeia o caminho direto por cena, com o motivo do canvas', asyn
         taxaSolicitadaPonderada: 30000000 * 90,
         caminhoDiretoQuadros: 0, caminhoCanvasQuadros: 90,
         motivosCanvas: { 'camada-nao-vinheta': 90 },
-        fases: { desenhoEDecodificacaoMs: 300, codificacaoMs: 300,
-          esperaFilaVideoMs: 0, esperaEscritaMs: 0, ajusteTaxaMs: 0,
-          retomadaMs: 0 } },
+        fases: { composicaoMs: 300, primeiraPassagemMs: 300,
+          segundaPassagemMs: 0, esperaEscritaMs: 0, retomadaMs: 0 } },
       { indice: 1, quadrosRenderizados: 150, paredeMs: 1000,
         taxaSolicitadaPonderada: 20000000 * 150,
         caminhoDiretoQuadros: 150, caminhoCanvasQuadros: 0,
         motivosCanvas: {},
-        fases: { desenhoEDecodificacaoMs: 200, codificacaoMs: 100,
-          esperaFilaVideoMs: 500, esperaEscritaMs: 0, ajusteTaxaMs: 0,
-          retomadaMs: 0 } }] });
+        fases: { composicaoMs: 300, primeiraPassagemMs: 300,
+          segundaPassagemMs: 0, esperaEscritaMs: 0, retomadaMs: 0 } }] });
   const vinhetaCena = cenas.find((cena) => cena.tipo === 'vinheta');
   assert.equal(vinhetaCena.caminho.predominante, 'direto');
   assert.equal(vinhetaCena.caminho.diretoQuadros, 150);
@@ -1848,10 +1440,7 @@ test('prévia na tela não desvia a vinheta do caminho direto', async () => {
   globalThis.VideoFrame = class {
     constructor(fonte, opcoes) { this.fonte = fonte; Object.assign(this, opcoes); }
     close() {} };
-  globalThis.OffscreenCanvas = class {
-    constructor(largura, altura) { this.width = largura; this.height = altura; }
-    getContext() { return {}; }
-  };
+  globalThis.OffscreenCanvas = canvasSimulado();
   try {
     const amostras = 48000 * 3;
     const wav = new Uint8Array(44 + amostras * 4);
@@ -1889,27 +1478,23 @@ test('prévia na tela não desvia a vinheta do caminho direto', async () => {
         ? { quadroFonte: quadroFonteVinheta, motivo: 'direto' }
         : { quadroFonte: null, motivo: 'camada-nao-vinheta' },
     };
+    const registroSegmentos = [];
     const resultado = await renderizarPacote(pacote, renderizador, {
+      codificarSegmento: codificadorSegmentoSimulado(
+        { registro: registroSegmentos }),
       aoQuadro: (_canvas, quadro) => { previas.push(quadro); } });
     // Prévia atualizou uma vez por segundo e no último quadro,
     // inclusive dentro da vinheta.
     assert.deepEqual(previas, [0, 30, 60, 89]);
-    // Os quadros de prévia da vinheta foram desenhados para a
-    // tela, sem que isso mudasse o que foi codificado.
-    assert.ok(desenhados.includes(60) && desenhados.includes(89));
-    // Codificadores da calibragem são as duas primeiras
-    // instâncias; da renderização completa em diante, a vinheta
-    // inteira entrou pelo quadro direto e o conteúdo pelo canvas.
-    const daPeca = codificados.filter((c) => c.instancia >= 2);
-    assert.equal(daPeca.length, 90);
-    for (const codificado of daPeca) {
-      if (codificado.quadro >= 60) {
-        assert.equal(codificado.fonte, quadroFonteVinheta,
-          `quadro ${codificado.quadro} da vinheta fora do direto`);
-      } else {
-        assert.notEqual(codificado.fonte, quadroFonteVinheta);
-      }
-    }
+    // A vinheta andou pelo caminho direto também nos quadros de
+    // prévia: desenhar compôs só os quadros da cena, e a prévia
+    // atualizou dentro da vinheta pelo quadro composto.
+    assert.ok(desenhados.every((quadro) => quadro < 60));
+    // Segmentos entregues ao codificador com os quadros brutos da
+    // composição; a vinheta andou pelo caminho direto nos 30
+    // quadros dela, prévia incluída.
+    assert.equal(registroSegmentos.reduce(
+      (t, r) => t + r.totalQuadros, 0), 90);
     const vinhetaCena = resultado.relatorio.renderizacao.cenas
       .find((cena) => cena.tipo === 'vinheta');
     assert.equal(vinhetaCena.caminho.diretoQuadros, 30);
@@ -1938,8 +1523,9 @@ test('tabela única de presets declara Full HD e 4K', () => {
   assert.deepEqual([fullHd.largura, fullHd.altura], [1080, 1920]);
   assert.deepEqual([fullHd.taxaVideoMinimaMbps,
     fullHd.taxaVideoMaximaMbps, fullHd.taxaVideoAlvoMbps], [10, 12, 11]);
-  assert.deepEqual(fullHd.calibracaoTaxasSolicitadasBps,
-    [16000000, 48000000]);
+  assert.equal(fullHd.contratoBps, 11000000);
+  assert.equal(fullHd.taxaSolicitadaBps, Math.round(11000000 / 0.984));
+  assert.equal(fullHd.nivelX264, '5.0');
   const quatroK = presetSaida('4k');
   assert.equal(quatroK.nome, '4K');
   assert.deepEqual([quatroK.largura, quatroK.altura, quatroK.escala],
@@ -1954,54 +1540,15 @@ test('tabela única de presets declara Full HD e 4K', () => {
     (erro) => erro.defeitos[0].item === 'qualidade de saída');
 });
 
-test('codificador por preset: 4K só perfil e nível que comportam o quadro', () => {
-  const candidatas = configuracoesVideoCandidatas(null, '4k');
-  assert.equal(candidatas[0].codec, 'avc1.640034');
-  assert.equal(candidatas[0].width, 2160);
-  assert.equal(candidatas[0].height, 3840);
-  assert.equal(candidatas[0].bitrate, 105000000);
-  const codecs = [...new Set(candidatas.map((c) => c.codec))];
-  assert.deepEqual(codecs, ['avc1.640034', 'avc1.640033', 'avc1.4d0034']);
-  assert.ok(candidatas.every((c) => c.colorSpace.fullRange === false &&
-    c.framerate === 30));
-  const fullHd = configuracoesVideoCandidatas(null, 'full-hd');
-  assert.equal(fullHd[0].width, 1080);
-  assert.equal(fullHd[0].bitrate, 29000000);
-});
-
-test('calibragem e orçamento seguem a faixa do preset', () => {
-  const base = { quadrosFeitos: 600, totalQuadros: 1800, ajustesFeitos: 0,
-    quadrosDesdeUltimoAjuste: Infinity, direcaoUltimoAjuste: 0 };
-  assert.equal(decisaoAjusteTaxaVideo(
-    { ...base, preset: '4k', projecaoMbps: 40 }).ajustar, false);
-  const severo = decisaoAjusteTaxaVideo(
-    { ...base, preset: '4k', projecaoMbps: 34 });
-  assert.deepEqual([severo.ajustar, severo.severo, severo.direcao],
-    [true, true, 1]);
-  assert.equal(decisaoAjusteTaxaVideo(
-    { ...base, preset: 'full-hd', projecaoMbps: 11 }).ajustar, false);
-  const curva = taxaSolicitadaDaCalibracao({ preset: '4k', medicoes: [
-    { bytesCalibracao: 20.3e6 / 8 * 6.4, quadrosCalibracao: 192,
-      janelas: 8, taxaSolicitadaCalibracaoBps: 58000000 },
-    { bytesCalibracao: 49e6 / 8 * 6.4, quadrosCalibracao: 192,
-      janelas: 8, taxaSolicitadaCalibracaoBps: 175000000 },
-  ] });
-  assert.equal(curva.preset, '4k');
-  assert.ok(curva.taxaSolicitadaBps > 58000000 &&
-    curva.taxaSolicitadaBps < 175000000,
-    `solicitada=${curva.taxaSolicitadaBps}`);
-  const limiteVinheta = taxaSolicitadaVinhetaDaCalibracao(
-    { quadros: 24, bytes: [60e6 / 8 * 0.8, 90e6 / 8 * 0.8],
-      bytesChave: [0, 0] },
-    [58000000, 175000000], '4k');
-  assert.ok(limiteVinheta.taxaSolicitadaLimiteBps < 58000000);
-  const ajustada = taxaVideoSolicitadaAjustada({ preset: '4k',
-    quadrosFeitos: 600, totalQuadros: 1800,
-    bytesVideoFeitos: 30e6 / 8 * 20, quadrosTrecho: 120,
-    bytesTrecho: 30e6 / 8 * 4, taxaSolicitadaTrechoBps: 90000000,
-    taxaSolicitadaMediaBps: 90000000, taxaEsperadaRestanteMbps: 30,
-    projecaoMbps: 32, ajustesFeitos: 0, expoenteResposta: 0.55 });
-  assert.ok(ajustada > 90000000, `ajustada=${ajustada}`);
+test('codificador por preset: contrato, nível e segmento declarados', () => {
+  const quatroK = presetSaida('4k');
+  assert.equal(quatroK.contratoBps, 40000000);
+  assert.equal(quatroK.taxaSolicitadaBps, Math.round(40000000 / 0.983));
+  assert.equal(quatroK.nivelX264, '5.1');
+  assert.equal(quatroK.quadrosPorSegmento, 30);
+  const fullHd = presetSaida('full-hd');
+  assert.equal(fullHd.quadrosPorSegmento, 60);
+  assert.equal(fullHd.toleranciaFracao, 0.05);
 });
 
 test('metadados descritivos nascem do pacote, com autor do portal', () => {
@@ -2159,24 +1706,33 @@ test('vinheta direta só no tamanho exato do preset', async () => {
   assert.equal(await renderizador.quadroDireto(10, '4k'), fonte4k);
 });
 
-test('aparelho que recusa o 4K nomeia a recusa e a rota, sem trocar a qualidade', async () => {
+test('codificador que recusa o 4K nomeia a recusa e a rota, sem trocar a qualidade', async () => {
   const anteriores = {};
-  for (const nome of ['VideoEncoder', 'AudioEncoder', 'AudioData',
-    'VideoFrame', 'OffscreenCanvas']) anteriores[nome] = globalThis[nome];
-  let instancias = 0;
-  globalThis.VideoEncoder = class {
-    static async isConfigSupported(config) {
-      return { supported: config.width === 1080, config };
-    }
-    constructor() { instancias++; }
-  };
+  for (const nome of ['AudioEncoder', 'AudioData', 'OffscreenCanvas']) {
+    anteriores[nome] = globalThis[nome];
+  }
   globalThis.AudioEncoder = class {
     static async isConfigSupported(config) {
       return { supported: true, config };
     }
     constructor() {}
+    configure() {}
+    encode() {}
+    async flush() {}
+    close() {}
   };
+  globalThis.AudioData = class {
+    constructor(opcoes) { Object.assign(this, opcoes); } close() {} };
+  globalThis.OffscreenCanvas = canvasSimulado();
   try {
+    const amostras = 90 * 1600;
+    const wav = new Uint8Array(44 + amostras * 4);
+    const vista = new DataView(wav.buffer);
+    const texto = (pos, valor) => wav.set(new TextEncoder().encode(valor), pos);
+    texto(0, 'RIFF'); texto(8, 'WAVE'); texto(12, 'fmt '); texto(36, 'data');
+    vista.setUint32(16, 16, true); vista.setUint16(20, 1, true);
+    vista.setUint16(22, 2, true); vista.setUint32(24, 48000, true);
+    vista.setUint16(34, 16, true); vista.setUint32(40, amostras * 4, true);
     const pacote = {
       manifesto: { pacote_id: 'teste-4k', hash_pacote: 'a'.repeat(64),
         versao_formato: '1.2',
@@ -2185,15 +1741,22 @@ test('aparelho que recusa o 4K nomeia a recusa e a rota, sem trocar a qualidade'
       linha: { duracao_quadros: 90,
         audio: { arquivo: 'audio/audio-master.wav' } },
       textos: { materia: 'Teste\nAbertura.', legenda: 'Legenda.' },
-      arquivo: async () => new Blob([new Uint8Array(44)]),
+      arquivo: async () => new Blob([wav]),
+    };
+    const recusa = async () => {
+      const erro = new Error('recusa nomeada');
+      erro.defeitos = [{ item: 'passagem 1 do x264 em 4K',
+        medido: 'codificador respondeu 1',
+        vigente: 'passagem concluída com o orçamento solicitado',
+        rota: 'renderizar em Full HD' }];
+      throw erro;
     };
     await assert.rejects(
       () => renderizarPacote(pacote, { desenhar: async () => {} },
-        { preset: '4k' }),
+        { preset: '4k', codificarSegmento: recusa }),
       (erro) => erro.defeitos &&
-        erro.defeitos[0].item === 'codificação de vídeo em 4K' &&
+        erro.defeitos[0].item === 'passagem 1 do x264 em 4K' &&
         erro.defeitos[0].rota === 'renderizar em Full HD');
-    assert.equal(instancias, 0);
     await assert.rejects(
       () => renderizarPacote(pacote, { desenhar: async () => {} },
         { preset: '4k', retomada: { preset: 'full-hd',
@@ -2259,10 +1822,7 @@ test('renderização em 4K fecha na faixa e o histórico guarda a qualidade', as
   globalThis.VideoFrame = class {
     constructor(_canvas, opcoes) { Object.assign(this, opcoes); } close() {}
   };
-  globalThis.OffscreenCanvas = class {
-    constructor(largura, altura) { this.width = largura; this.height = altura; }
-    getContext() { return { setTransform() {} }; }
-  };
+  globalThis.OffscreenCanvas = canvasSimulado();
   try {
     const totalQuadros = 180;
     const amostras = totalQuadros * 1600;
@@ -2286,13 +1846,21 @@ test('renderização em 4K fecha na faixa e o histórico guarda a qualidade', as
       arquivo: async () => new Blob([wav]),
     };
     const desenhados = [];
+    const registroSegmentos = [];
     const resultado = await renderizarPacote(pacote, {
       desenhar: async (_ctx, _quadro, preset) => {
         desenhados.push(preset && preset.id);
       },
-    }, { preset: '4k' });
-    assert.ok(configs.length >= 3);
-    assert.ok(configs.every((c) => c.width === 2160 && c.height === 3840));
+    }, { preset: '4k',
+      codificarSegmento: codificadorSegmentoSimulado(
+        { registro: registroSegmentos }) });
+    assert.equal(registroSegmentos.length, totalQuadros / 30);
+    assert.ok(registroSegmentos.every((r) => r.preset === '4k' &&
+      r.taxaSolicitadaBps === Math.round(40000000 / 0.983)));
+    assert.equal(resultado.relatorio.renderizacao.taxaVideo.contratoBps,
+      40000000);
+    assert.ok(Math.abs(
+      resultado.relatorio.renderizacao.taxaVideo.entregueMbps - 40) < 0.5);
     assert.ok(desenhados.length && desenhados.every((id) => id === '4k'));
     assert.equal(resultado.relatorio.preset.nome, '4K');
     assert.equal(resultado.relatorio.pacote.origemMaterial,
@@ -2428,7 +1996,7 @@ async function montarMp4MetadadosCompletos(preset) {
   await montador.iniciar();
   montador.video.avcC = new Uint8Array([1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]);
   montador.audio.primingAmostras = 1024;
-  const bytesPorQuadro = preset === '4k' ? 160000 : 50000;
+  const bytesPorQuadro = preset === '4k' ? 160000 : 45833;
   for (let quadro = 0; quadro < 90; quadro++) {
     montador.adicionarVideo(new Uint8Array(bytesPorQuadro), quadro,
       quadro % 60 === 0);
@@ -2620,15 +2188,15 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.8');
+  assert.equal(VERSAO_APLICATIVO, '0.13.0');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.8' });
+    { versao: '0.13.0' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.8/, nome);
-    assert.doesNotMatch(conteudo, /0\.11\.0/, nome);
+    assert.match(conteudo, /0\.13\.0/, nome);
+    assert.doesNotMatch(conteudo, /0\.11\.8/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.8/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.8/);
+    /renderizador-editorial-v0\.13\.0/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.13\.0/);
 });
