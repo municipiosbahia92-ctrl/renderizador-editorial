@@ -311,8 +311,6 @@ document.getElementById('bateria').addEventListener('click', async () => {
   botaoBateria.disabled = false;
 });
 
-});
-
 document.getElementById('exportar').addEventListener('click', async () => {
   const linhas = [...document.querySelectorAll('#resultado tr')].map(
     (tr) => [...tr.children].map((td) => td.textContent).join(' | '));
