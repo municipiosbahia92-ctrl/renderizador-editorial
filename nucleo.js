@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.11.2';
+export const VERSAO_APLICATIVO = '0.11.3';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -3343,9 +3343,9 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
     for (const medidor of medidores) {
       try { medidor.codificador.close(); } catch (_) { /* já fechado */ }
     }
-    if (renderizador && renderizador.gradientes) {
-      renderizador.gradientes.clear();
-    }
+    // O cache de gradientes é preservado ao fim da calibragem:
+    // os degradês preparados na amostra servem à renderização
+    // completa, sem reconstrução.
     temposCalibracao.fechoMs +=
       performance.now() - inicioFechoCalibracao;
     concluirInstrumentacaoCalibracao();
@@ -3430,29 +3430,60 @@ export function configuracoesAudioCandidatas(taxaSolicitadaBps = TAXA_AUDIO_BPS)
   ];
 }
 
-async function sondarConfiguracao(Classe, candidatas, item, vigente,
+// Reutilização de sondagem dentro da sessão, somente por
+// assinatura da configuração efetiva exata: tipo de codificador,
+// codec, resolução, taxa solicitada, taxa de quadros, modo de
+// bitrate e atributos opcionais que alterem a configuração, com
+// separação entre vídeo e áudio. Pertencer ao mesmo preset não
+// basta: qualquer campo diferente é assinatura diferente e sonda
+// de novo, na mesma ordem de candidatas e com a mesma escolha.
+const sondagensReutilizaveis = new Map();
+export function assinaturaSondagem(Classe, candidatas) {
+  const tipo = Classe && Classe.name ? Classe.name : 'desconhecido';
+  const estavel = (valor) => {
+    if (Array.isArray(valor)) return valor.map(estavel);
+    if (valor && typeof valor === 'object') {
+      return Object.fromEntries(Object.keys(valor).sort()
+        .map((chave) => [chave, estavel(valor[chave])]));
+    }
+    return valor;
+  };
+  return JSON.stringify([tipo, estavel(candidatas || [])]);
+}
+export function limparSondagensReutilizaveis() {
+  sondagensReutilizaveis.clear();
+}
+export async function sondarConfiguracao(Classe, candidatas, item, vigente,
     rota = ROTA_SERVIDOR, observador = null) {
   const inicioSondagem = performance.now();
-  let tentativas = 0;
-  const registrarSondagem = (aceita) => {
+  const registrarSondagem = (aceita, tentativas, reutilizada) => {
     if (!observador) return;
     try {
       observador({ rotulo: item,
         duracaoMs: Math.round(performance.now() - inicioSondagem),
-        candidatasTentadas: tentativas, aceita });
+        candidatasTentadas: tentativas, aceita, reutilizada });
     } catch (_) { /* instrumentação nunca interrompe a sondagem */ }
   };
   if (typeof Classe === 'undefined') {
     throw new ErroPacote([defeito(item, 'WebCodecs indisponível', vigente,
       'abrir o aplicativo no Safari atualizado ou renderizar no servidor')]);
   }
+  const assinatura = assinaturaSondagem(Classe, candidatas);
+  const guardada = sondagensReutilizaveis.get(assinatura);
+  if (guardada) {
+    registrarSondagem(true, 0, true);
+    return { ...guardada };
+  }
+  let tentativas = 0;
   for (const candidata of candidatas) {
     tentativas++;
     try {
       const resultado = await Classe.isConfigSupported(candidata);
       if (resultado.supported) {
-        registrarSondagem(true);
-        return { ...candidata, ...(resultado.config || {}) };
+        const escolhida = { ...candidata, ...(resultado.config || {}) };
+        sondagensReutilizaveis.set(assinatura, { ...escolhida });
+        registrarSondagem(true, tentativas, false);
+        return escolhida;
       }
     } catch (_) { /* configuração recusada na sondagem; tenta a seguinte */ }
   }
@@ -3466,12 +3497,14 @@ async function sondarConfiguracao(Classe, candidatas, item, vigente,
     try {
       const resultado = await Classe.isConfigSupported(essencial);
       if (resultado.supported) {
-        registrarSondagem(true);
-        return { ...essencial, ...(resultado.config || {}) };
+        const escolhida = { ...essencial, ...(resultado.config || {}) };
+        sondagensReutilizaveis.set(assinatura, { ...escolhida });
+        registrarSondagem(true, tentativas, false);
+        return escolhida;
       }
     } catch (_) { /* segue para a seguinte */ }
   }
-  registrarSondagem(false);
+  registrarSondagem(false, tentativas, false);
   throw new ErroPacote([defeito(item,
     'nenhuma configuração aceita pelo aparelho', vigente, rota)]);
 }
@@ -3672,12 +3705,13 @@ export async function prepararCapasArquivo(pacote, descritivos) {
   const declaradas = (descritivos && descritivos.capasDeclaradas) || [];
   const porCaminho = new Map(Object.entries(CARTAZES_PACOTE)
     .map(([campo, caminho]) => [caminho, campo]));
-  const capas = [];
-  for (const caminho of declaradas) {
+  // Capas preparadas em paralelo, na ordem declarada: cada capa é
+  // independente e o resultado guarda a posição dela na lista.
+  const prepararUma = async (caminho) => {
     const campo = porCaminho.get(caminho);
     const cartaz = campo && pacote && pacote.cartazes
       ? pacote.cartazes[campo] : null;
-    if (!cartaz || !cartaz.arquivo) continue;
+    if (!cartaz || !cartaz.arquivo) return null;
     let preparada = null;
     try {
       if (typeof createImageBitmap !== 'undefined' &&
@@ -3701,9 +3735,10 @@ export async function prepararCapasArquivo(pacote, descritivos) {
         largura: cartaz.largura, altura: cartaz.altura,
         bytes: new Uint8Array(await cartaz.arquivo.arrayBuffer()) };
     }
-    capas.push(preparada);
-  }
-  return capas;
+    return preparada;
+  };
+  const preparadas = await Promise.all(declaradas.map(prepararUma));
+  return preparadas.filter(Boolean);
 }
 
 // Metadados descritivos gravados dentro do MP4, nas duas qualidades
@@ -5231,6 +5266,8 @@ function fasesRelatorioArredondadas(fases, paredeMs) {
 // como tal, nunca como medição de núcleo do aparelho.
 export const IDENTIFICACAO_INSTRUMENTACAO_ETAPA1 =
   'otimizacao-desempenho-etapa1-instrumentacao';
+export const IDENTIFICACAO_ETAPA2_INICIALIZACAO =
+  'otimizacao-desempenho-etapa2-inicializacao';
 export function criarInstrumentacaoDesempenho(opcoes = {}) {
   const agora = opcoes.agora || (() => performance.now());
   const origemMs = Number.isFinite(opcoes.origemMs) ? opcoes.origemMs : agora();
@@ -5297,6 +5334,7 @@ export function criarInstrumentacaoDesempenho(opcoes = {}) {
     const ociosidadeOuOutroMs = Math.max(0, tempoParedeMs - tempoExclusivoMs);
     return {
       identificacao: IDENTIFICACAO_INSTRUMENTACAO_ETAPA1,
+      identificacaoEtapa2: IDENTIFICACAO_ETAPA2_INICIALIZACAO,
       versaoOrigem: '0.11.1',
       tempoParedeMs,
       tempoExclusivoMs,

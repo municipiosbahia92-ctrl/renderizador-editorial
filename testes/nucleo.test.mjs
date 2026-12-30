@@ -956,7 +956,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.2');
+  assert.equal(VERSAO_APLICATIVO, '0.11.3');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2621,17 +2621,17 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.2');
+  assert.equal(VERSAO_APLICATIVO, '0.11.3');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.2' });
+    { versao: '0.11.3' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.2/, nome);
-    assert.doesNotMatch(conteudo, /0\.11\.1/, nome);
+    assert.match(conteudo, /0\.11\.3/, nome);
+    assert.doesNotMatch(conteudo, /0\.11\.2/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.2/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.2/);
+    /renderizador-editorial-v0\.11\.3/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.3/);
 });
 
 
@@ -2653,7 +2653,7 @@ test('instrumentação da etapa 1 separa parede, exclusivo, acumulado e espera',
   assert.equal(resumo.identificacao,
     IDENTIFICACAO_INSTRUMENTACAO_ETAPA1);
   assert.equal(resumo.versaoOrigem, '0.11.1');
-  assert.equal(VERSAO_APLICATIVO, '0.11.2');
+  assert.equal(VERSAO_APLICATIVO, '0.11.3');
   assert.equal(resumo.tempoParedeMs, 700);
   assert.equal(resumo.tempoExclusivoMs, 600);
   assert.equal(resumo.ociosidadeOuOutroMs, 100);
@@ -2666,4 +2666,74 @@ test('instrumentação da etapa 1 separa parede, exclusivo, acumulado e espera',
     ['preparacaoCapas', 'sondagemParalela', 'renderizacaoVideo']);
   assert.equal(resumo.mapaTemporalFases[2].inicioMs, 100);
   assert.equal(resumo.mapaTemporalFases[2].fimMs, 600);
+});
+
+import { assinaturaSondagem, limparSondagensReutilizaveis,
+  sondarConfiguracao, prepararCapasArquivo,
+  IDENTIFICACAO_ETAPA2_INICIALIZACAO } from '../nucleo.js';
+test('etapa 2 preserva gradientes e declara identificação própria', () => {
+  const nucleo = lerArquivoAplicativo('nucleo.js');
+  assert.doesNotMatch(nucleo, /gradientes\.clear\(\)/);
+  assert.equal(IDENTIFICACAO_ETAPA2_INICIALIZACAO,
+    'otimizacao-desempenho-etapa2-inicializacao');
+});
+
+test('sondagem reutiliza somente assinatura exata, vídeo e áudio separados', async () => {
+  limparSondagensReutilizaveis();
+  let chamadasVideo = 0; let chamadasAudio = 0;
+  class VideoEncoder {
+    static async isConfigSupported(config) {
+      chamadasVideo++;
+      return { supported: true, config };
+    }
+  }
+  class AudioEncoder {
+    static async isConfigSupported(config) {
+      chamadasAudio++;
+      return { supported: true, config };
+    }
+  }
+  const candidatas = [{ codec: 'avc1.640032', width: 1080, height: 1920,
+    bitrate: 11000000, framerate: 30, bitrateMode: 'constant',
+    hardwareAcceleration: 'prefer-hardware' }];
+  const primeira = await sondarConfiguracao(VideoEncoder, candidatas,
+    'vídeo', 'H.264');
+  const reutilizada = await sondarConfiguracao(VideoEncoder,
+    candidatas.map((c) => ({ ...c })), 'vídeo', 'H.264');
+  assert.deepEqual(reutilizada, primeira);
+  assert.equal(chamadasVideo, 1);
+  // Taxa diferente é assinatura diferente: sonda de novo.
+  await sondarConfiguracao(VideoEncoder,
+    candidatas.map((c) => ({ ...c, bitrate: 12000000 })), 'vídeo', 'H.264');
+  assert.equal(chamadasVideo, 2);
+  // Áudio nunca reutiliza a sondagem de vídeo.
+  await sondarConfiguracao(AudioEncoder,
+    [{ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2,
+      bitrate: 128000, bitrateMode: 'constant' }], 'áudio', 'AAC');
+  assert.equal(chamadasAudio, 1);
+  assert.notEqual(assinaturaSondagem(VideoEncoder, candidatas),
+    assinaturaSondagem(AudioEncoder, candidatas));
+  limparSondagensReutilizaveis();
+});
+
+test('capas preparadas em paralelo guardam a ordem declarada', async () => {
+  const ordem = [];
+  const arquivo = (nome, atraso) => ({
+    arrayBuffer: async () => {
+      ordem.push(`inicio:${nome}`);
+      await new Promise((r) => setTimeout(r, atraso));
+      ordem.push(`fim:${nome}`);
+      return new Uint8Array([nome.length]).buffer;
+    },
+  });
+  const pacote = { cartazes: {
+    feed: { arquivo: arquivo('feed', 30), largura: 1080, altura: 1350 },
+    stories: { arquivo: arquivo('stories', 5), largura: 1080, altura: 1920 },
+  } };
+  const capas = await prepararCapasArquivo(pacote,
+    { capasDeclaradas: ['cartazes/cartaz-feed.png',
+      'cartazes/cartaz-stories.png'] });
+  assert.deepEqual(capas.map((c) => c.campo), ['feed', 'stories']);
+  // As duas começaram antes de qualquer uma terminar: paralelo.
+  assert.deepEqual(ordem.slice(0, 2), ['inicio:feed', 'inicio:stories']);
 });
