@@ -189,8 +189,8 @@ let ffmpeg = null;
 async function carregarFfmpeg() {
   if (ffmpeg) return ffmpeg;
   registrar('B — carregando x264 (WebAssembly)…');
-  ffmpeg = new FFmpeg();
-  ffmpeg.on('log', ({ message }) => {
+  const instancia = new FFmpeg();
+  instancia.on('log', ({ message }) => {
     if (/error|Error/.test(message)) registrar('B — ' + message);
   });
   const base = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm';
@@ -201,11 +201,12 @@ async function carregarFfmpeg() {
     'application/wasm');
   registrar('B — WebAssembly baixado; iniciando…');
   await Promise.race([
-    ffmpeg.load({ coreURL, wasmURL }),
+    instancia.load({ coreURL, wasmURL }),
     new Promise((_, rejeitar) => setTimeout(
       () => rejeitar(new Error('tempo esgotado ao iniciar o x264 (60 s)')), 60000)),
   ]);
   registrar('B — x264 iniciado.');
+  ffmpeg = instancia;
   return ffmpeg;
 }
 
