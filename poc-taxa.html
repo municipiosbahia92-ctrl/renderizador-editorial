@@ -45,7 +45,7 @@ informações diferentes e aparecem separadas.</p>
     </select>
   </label>
 </p>
-<p><button id="executar">Executar comparação</button> <button id="bateria">Executar bateria completa (10 testes)</button> <button id="exportar">Exportar achados</button> <button id="novo-teste">Novo teste</button> <a href="./"><button type="button">Voltar ao Renderizador</button></a></p>
+<p style="display:grid;gap:12px;max-width:480px"><button id="executar" style="padding:16px;font-size:18px">Executar comparação</button> <button id="bateria" style="padding:16px;font-size:18px">Executar bateria completa (10 testes)</button> <button id="exportar" style="padding:16px;font-size:18px">Exportar achados</button> <a href="./"><button type="button" style="padding:16px;font-size:18px;width:100%">Voltar ao Renderizador</button></a></p>
 <canvas id="quadro" width="540" height="960"></canvas>
 <h2>Resultado</h2>
 <table>
@@ -311,16 +311,6 @@ document.getElementById('bateria').addEventListener('click', async () => {
   botaoBateria.disabled = false;
 });
 
-document.getElementById('novo-teste').addEventListener('click', () => {
-  if (document.getElementById('executar').disabled) {
-    registrar('Execução em curso: aguarde a conclusão para novo teste.');
-    return;
-  }
-  document.getElementById('resultado').innerHTML = '';
-  registroEl.textContent = '';
-  document.getElementById('executar').disabled = false;
-  registrar('Novo teste pronto: escolha conteúdo e preset e execute.');
-  window.scrollTo({ top: 0, behavior: 'smooth' });
 });
 
 document.getElementById('exportar').addEventListener('click', async () => {
@@ -331,7 +321,7 @@ document.getElementById('exportar').addEventListener('click', async () => {
     preset: document.getElementById('preset').selectedOptions[0].textContent,
     linhas, registro: registroEl.textContent,
   }];
-  const texto = 'Prova de conceito — taxa por orçamento (versão da prova: 5)\n' +
+  const texto = 'Prova de conceito — taxa por orçamento (versão da prova: 6)\n' +
     `Execuções nesta sessão: ${blocos.length}\n\n` +
     blocos.map((b, i) => `=== Execução ${i + 1} de ${blocos.length} ===\n` +
       'Conteúdo: ' + b.conteudo + '\nPreset: ' + b.preset + '\n\n' +
