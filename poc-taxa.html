@@ -45,7 +45,7 @@ informações diferentes e aparecem separadas.</p>
     </select>
   </label>
 </p>
-<p><button id="executar">Executar comparação</button></p>
+<p><button id="executar">Executar comparação</button> <button id="exportar">Exportar achados</button></p>
 <canvas id="quadro" width="540" height="960"></canvas>
 <h2>Resultado</h2>
 <table>
@@ -256,7 +256,31 @@ document.getElementById('executar').addEventListener('click', async () => {
     registrar('B — falhou: ' + erro.message);
   }
   registrar('Comparação concluída.');
+  window.__achadosProntos = true;
   botao.disabled = false;
+});
+
+document.getElementById('exportar').addEventListener('click', async () => {
+  const linhas = [...document.querySelectorAll('#resultado tr')].map(
+    (tr) => [...tr.children].map((td) => td.textContent).join(' | '));
+  const texto = 'Prova de conceito — taxa por orçamento\n' +
+    'Conteúdo: ' + document.getElementById('conteudo').selectedOptions[0].textContent + '\n' +
+    'Preset: ' + document.getElementById('preset').selectedOptions[0].textContent + '\n\n' +
+    'Estratégia | Contrato | Entregue | Desvio | Tempo | Bytes de vídeo\n' +
+    linhas.join('\n') + '\n\nRegistro:\n' + registroEl.textContent;
+  const arquivo = new File([texto], 'achados-prova-taxa.txt',
+    { type: 'text/plain' });
+  if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+    await navigator.share({ files: [arquivo],
+      title: 'Achados da prova de taxa' });
+  } else if (navigator.share) {
+    await navigator.share({ title: 'Achados da prova de taxa', text: texto });
+  } else {
+    const url = URL.createObjectURL(arquivo);
+    const a = document.createElement('a');
+    a.href = url; a.download = arquivo.name; a.click();
+    URL.revokeObjectURL(url);
+  }
 });
 </script>
 </body>
