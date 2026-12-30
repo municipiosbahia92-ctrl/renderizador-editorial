@@ -955,7 +955,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.3');
+  assert.equal(VERSAO_APLICATIVO, '0.11.4');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2559,12 +2559,12 @@ test('ZIP64 é recusado com o limite declarado e a rota do formato vigente', () 
 
 test('limpeza de cópia restrita ao escopo e ao prefixo do aplicativo', () => {
   assert.equal(PREFIXO_CACHE_APLICATIVO, 'renderizador-editorial-');
-  assert.equal(ehCacheDoAplicativo('renderizador-editorial-v0.11.3'), true);
+  assert.equal(ehCacheDoAplicativo('renderizador-editorial-v0.11.4'), true);
   assert.equal(ehCacheDoAplicativo('outro-projeto-v1'), false);
   assert.deepEqual(cachesAntigosDoAplicativo([
-    'renderizador-editorial-v0.11.0', 'renderizador-editorial-v0.11.3',
+    'renderizador-editorial-v0.11.0', 'renderizador-editorial-v0.11.4',
     'outro-projeto-v1', 'renderizador-editorial'],
-    'renderizador-editorial-v0.11.3'),
+    'renderizador-editorial-v0.11.4'),
     ['renderizador-editorial-v0.11.0']);
   const pagina = 'https://exemplo.github.io/renderizador-editorial/index.html';
   assert.equal(ehEscopoDoAplicativo(
@@ -2620,15 +2620,15 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.3');
+  assert.equal(VERSAO_APLICATIVO, '0.11.4');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.3' });
+    { versao: '0.11.4' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.3/, nome);
+    assert.match(conteudo, /0\.11\.4/, nome);
     assert.doesNotMatch(conteudo, /0\.11\.0/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.3/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.3/);
+    /renderizador-editorial-v0\.11\.4/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.4/);
 });

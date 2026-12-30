@@ -21,7 +21,7 @@
 </head>
 <body>
 <h1>Prova de conceito — taxa por orçamento</h1>
-<p id="versao-prova" style="font-size:22px;font-weight:700">Versão da prova: 7</p>
+<p id="versao-prova" style="font-size:22px;font-weight:700">Versão da prova: 8</p>
 <p>Compara, no mesmo conteúdo sintético e no mesmo contrato de taxa
 média, duas estratégias: <strong>A</strong> WebCodecs do aparelho
 solicitando a taxa do contrato, e <strong>B</strong> H.264 (x264)
@@ -47,6 +47,7 @@ informações diferentes e aparecem separadas.</p>
   </label>
 </p>
 <p style="display:grid;gap:12px;max-width:480px"><button id="executar" style="padding:16px;font-size:18px">Executar comparação</button> <button id="bateria" style="padding:16px;font-size:18px">Executar bateria completa (10 testes)</button> <button id="exportar" style="padding:16px;font-size:18px">Exportar achados</button> <a href="./"><button type="button" style="padding:16px;font-size:18px;width:100%">Voltar ao Renderizador</button></a></p>
+<div id="progresso-caixa" style="max-width:480px;margin:16px 0"><div id="progresso-texto" style="font-size:18px;font-weight:700">Pronto para executar.</div><div style="height:22px;background:#ddd;border-radius:11px;overflow:hidden;margin-top:8px"><div id="progresso" style="height:100%;width:0%;background:#0a7d2c;transition:width .4s"></div></div></div>
 <canvas id="quadro" width="540" height="960"></canvas>
 <h2>Resultado</h2>
 <table>
@@ -70,6 +71,12 @@ const PRESETS = {
   '4k': { largura: 2160, altura: 3840, contratoBps: 40000000 },
 };
 const registroEl = document.getElementById('registro');
+function progresso(percentual, texto) {
+  document.getElementById('progresso').style.width =
+    Math.max(0, Math.min(100, percentual)) + '%';
+  document.getElementById('progresso-texto').textContent =
+    texto + ' (' + Math.round(percentual) + '%)';
+}
 const achadosAcumulados = [];
 function registrar(texto) {
   registroEl.textContent += texto + '\n';
@@ -255,6 +262,7 @@ async function executarComparacao() {
   canvas.width = preset.largura;
   canvas.height = preset.altura;
   const ctx = canvas.getContext('2d');
+  progresso(5, 'Executando estratégia A — WebCodecs');
   registrar(`Conteúdo ${conteudo}, ${preset.largura}×${preset.altura}, ` +
     `${DURACAO_SEGUNDOS} s, contrato ` +
     `${preset.contratoBps / 1000000} Mbps`);
@@ -263,11 +271,13 @@ async function executarComparacao() {
   } catch (erro) {
     registrar('A — falhou: ' + erro.message);
   }
+  progresso(35, 'Executando estratégia B — x264 em duas passagens');
   try {
     await estrategiaDuasPassagens(canvas, ctx, preset, conteudo);
   } catch (erro) {
     registrar('B — falhou: ' + erro.message);
   }
+  progresso(100, 'Comparação concluída');
   registrar('Comparação concluída.');
   achadosAcumulados.push({
     conteudo: document.getElementById('conteudo').selectedOptions[0].textContent,
@@ -304,9 +314,12 @@ document.getElementById('bateria').addEventListener('click', async () => {
       document.getElementById('resultado').innerHTML = '';
       registroEl.textContent = '';
       registrar(`Bateria completa: teste ${numero} de ${total}.`);
+      progresso((numero - 1) / total * 100,
+        `Bateria completa: teste ${numero} de ${total}`);
       await executarComparacao();
     }
   }
+  progresso(100, 'Bateria completa concluída');
   registrar(`Bateria completa concluída: ${total} testes. ` +
     'Toque em Exportar achados para enviar todos de uma vez.');
   botaoBateria.disabled = false;
@@ -320,7 +333,7 @@ document.getElementById('exportar').addEventListener('click', async () => {
     preset: document.getElementById('preset').selectedOptions[0].textContent,
     linhas, registro: registroEl.textContent,
   }];
-  const texto = 'Prova de conceito — taxa por orçamento (versão da prova: 7)\n' +
+  const texto = 'Prova de conceito — taxa por orçamento (versão da prova: 8)\n' +
     `Execuções nesta sessão: ${blocos.length}\n\n` +
     blocos.map((b, i) => `=== Execução ${i + 1} de ${blocos.length} ===\n` +
       'Conteúdo: ' + b.conteudo + '\nPreset: ' + b.preset + '\n\n' +
