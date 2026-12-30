@@ -21,7 +21,7 @@
 // nível de fluxo: divergir cria um fluxo novo, nunca uma segunda
 // sequência dentro do mesmo fluxo.
 
-import { Sha256, sha256Texto } from './nucleo.js?v=0.12.0';
+import { Sha256, sha256Texto } from './nucleo.js?v=0.12.1';
 
 export const FORMATO_HISTORICO_EVENTOS =
   'historico-acontecimentos-renderizador-editorial';
@@ -89,6 +89,17 @@ export const TAXONOMIA_ACONTECIMENTOS = Object.freeze([
     campos: ['adicionados', 'duplicados', 'conflitos', 'cabecasOrigem'] },
   { tipo: 'historico.migrado', descricao: 'Registro legado migrado, original preservado',
     campos: ['legadoId', 'hashOriginal', 'original'] },
+  { tipo: 'produto.preservado', descricao: 'Produto preservado no catálogo do aparelho',
+    campos: ['produtoId', 'estado', 'bytesVideo', 'sha256', 'passagem'] },
+  { tipo: 'produto.preservacao-falhou', descricao: 'Preservação do produto não concluída',
+    campos: ['produtoId', 'estado', 'bytesVideo', 'erro'] },
+  { tipo: 'salvamento.tentativa', descricao: 'Tentativa de salvamento registrada antes da folha',
+    campos: ['produtoId', 'origem', 'bytesVideo', 'arquivoVideo'] },
+  { tipo: 'salvamento.desfecho', descricao: 'Desfecho da folha de salvamento, distinto da presença em Fotos',
+    campos: ['produtoId', 'origem', 'desfecho', 'bytesVideo', 'arquivoVideo'] },
+  { tipo: 'taxa.segunda-passagem', descricao: 'Decisão da segunda passagem pela taxa entregue',
+    campos: ['estado', 'desfecho', 'taxaEntregueMbps',
+      'taxaSolicitadaBps', 'taxaSolicitadaNovaBps', 'motivos'] },
   { tipo: 'checkpoint.criado', descricao: 'Checkpoint retomável criado',
     campos: ['checkpointId', 'hashPacote', 'proximoPasso', 'totalPassos'] },
 ].map((entrada) => Object.freeze({
@@ -654,6 +665,58 @@ function validarPayload(tipo, payload, item, defeitos) {
         defeitos.push(defeito('hash-original-divergente',
           `${item}.hashOriginal`, p.hashOriginal,
           hashCanonico(p.original)));
+      }
+      break;
+    case 'produto.preservado':
+      campoTextoOuNulo(p.produtoId, `${item}.produtoId`, defeitos);
+      campoTexto(p.estado, `${item}.estado`, defeitos, { naoVazio: true });
+      campoInteiroOuNulo(p.bytesVideo, `${item}.bytesVideo`, defeitos,
+        { minimo: 0 });
+      campoHashOuNulo(p.sha256, `${item}.sha256`, defeitos);
+      campoInteiroOuNulo(p.passagem, `${item}.passagem`, defeitos,
+        { minimo: 1 });
+      break;
+    case 'produto.preservacao-falhou':
+      campoTextoOuNulo(p.produtoId, `${item}.produtoId`, defeitos);
+      campoTexto(p.estado, `${item}.estado`, defeitos, { naoVazio: true });
+      campoInteiroOuNulo(p.bytesVideo, `${item}.bytesVideo`, defeitos,
+        { minimo: 0 });
+      if (p.erro !== null &&
+          chavesExatas(p.erro, ['nome', 'mensagem'], `${item}.erro`, defeitos)) {
+        campoTextoOuNulo(p.erro.nome, `${item}.erro.nome`, defeitos);
+        campoTextoOuNulo(p.erro.mensagem, `${item}.erro.mensagem`, defeitos);
+      }
+      break;
+    case 'salvamento.tentativa':
+      campoTextoOuNulo(p.produtoId, `${item}.produtoId`, defeitos);
+      campoTexto(p.origem, `${item}.origem`, defeitos, { naoVazio: true });
+      campoInteiroOuNulo(p.bytesVideo, `${item}.bytesVideo`, defeitos,
+        { minimo: 0 });
+      campoTextoOuNulo(p.arquivoVideo, `${item}.arquivoVideo`, defeitos);
+      break;
+    case 'salvamento.desfecho':
+      campoTextoOuNulo(p.produtoId, `${item}.produtoId`, defeitos);
+      campoTexto(p.origem, `${item}.origem`, defeitos, { naoVazio: true });
+      campoTexto(p.desfecho, `${item}.desfecho`, defeitos,
+        { naoVazio: true });
+      campoInteiroOuNulo(p.bytesVideo, `${item}.bytesVideo`, defeitos,
+        { minimo: 0 });
+      campoTextoOuNulo(p.arquivoVideo, `${item}.arquivoVideo`, defeitos);
+      break;
+    case 'taxa.segunda-passagem':
+      campoTexto(p.estado, `${item}.estado`, defeitos, { naoVazio: true });
+      campoTexto(p.desfecho, `${item}.desfecho`, defeitos,
+        { naoVazio: true });
+      campoNumeroOuNulo(p.taxaEntregueMbps,
+        `${item}.taxaEntregueMbps`, defeitos);
+      campoInteiroOuNulo(p.taxaSolicitadaBps,
+        `${item}.taxaSolicitadaBps`, defeitos, { minimo: 0 });
+      campoInteiroOuNulo(p.taxaSolicitadaNovaBps,
+        `${item}.taxaSolicitadaNovaBps`, defeitos, { minimo: 0 });
+      if (!Array.isArray(p.motivos) ||
+          p.motivos.some((m) => typeof m !== 'string')) {
+        defeitos.push(defeito('esquema', `${item}.motivos`, p.motivos,
+          'lista de textos'));
       }
       break;
     case 'checkpoint.criado':

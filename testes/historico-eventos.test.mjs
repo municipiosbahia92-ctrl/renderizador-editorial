@@ -544,3 +544,30 @@ test('relatório básico é fechado e nasce do relatório completo', () => {
   assert.ok(validarRelatorioBasico(defeitoComRota)
     .some((d) => d.codigo === 'campo-fora-do-esquema'));
 });
+
+test('preservação, salvamento e segunda passagem entram no histórico', () => {
+  let estado = estadoComPauta();
+  const casos = [
+    ['produto.preservado', { produtoId: 'prod-1', estado: 'preservado',
+      bytesVideo: 798237435, sha256: 'c'.repeat(64), passagem: 1 }],
+    ['salvamento.tentativa', { produtoId: 'prod-1', origem: 'catalogo',
+      bytesVideo: 798237435, arquivoVideo: 'video.mp4' }],
+    ['salvamento.desfecho', { produtoId: 'prod-1', origem: 'catalogo',
+      desfecho: 'compartilhado', bytesVideo: 798237435,
+      arquivoVideo: 'video.mp4' }],
+    ['taxa.segunda-passagem', { estado: 'repetir',
+      desfecho: 'segunda-passagem-com-risco', taxaEntregueMbps: 30.27,
+      taxaSolicitadaBps: 105000000, taxaSolicitadaNovaBps: 150000000,
+      motivos: ['abaixo-do-piso'] }],
+    ['produto.preservacao-falhou', { produtoId: null, estado: 'falhou',
+      bytesVideo: 10, erro: { nome: 'QuotaExceededError',
+        mensagem: 'sem espaço' } }],
+  ];
+  casos.forEach(([tipo, payload], i) => {
+    estado = anexar(estado, 'pauta-1', tipo, payload, 10 + i).estado;
+  });
+  assert.equal(validarHistoricoEventos(estado).valido, true);
+  for (const [tipo] of casos) {
+    assert.ok(TIPOS_ACONTECIMENTO.includes(tipo), tipo);
+  }
+});

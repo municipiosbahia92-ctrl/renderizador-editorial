@@ -7,7 +7,7 @@
 // ficou pela metade, coloca divergência em quarentena lógica sem
 // apagar arquivo e mantém intacto o legado da pasta saida.
 
-import { Sha256, sha256Texto } from './nucleo.js?v=0.12.0';
+import { Sha256, sha256Texto } from './nucleo.js?v=0.12.1';
 
 export const FORMATO_PRESERVACAO = 'preservacao-renderizador-editorial';
 export const VERSAO_PRESERVACAO = '1.0';
@@ -1921,7 +1921,9 @@ export async function preservarProduto(opcoes = {}) {
     opcoes.video);
   const identidades = normalizarIdentidades(opcoes.identidades || {});
   const relatorio = opcoes.relatorio || {};
-  const sha256Arquivo = await impressaoFonte(fonte);
+  const sha256Arquivo = typeof opcoes.sha256Arquivo === 'string' &&
+      /^[0-9a-f]{64}$/.test(opcoes.sha256Arquivo)
+    ? opcoes.sha256Arquivo : await impressaoFonte(fonte);
   const produtoId = exigirIdProduto(opcoes.produtoId || opcoes.id ||
     derivarProdutoId(identidades, sha256Arquivo));
   if (!opcoes.produtoId && !opcoes.id &&
@@ -1998,9 +2000,72 @@ export async function preservarProduto(opcoes = {}) {
 
       // Vídeo: temporário gravado e conferido, promovido e relido.
       // Definitivo idêntico já presente dispensa a gravação inteira.
+      // Fonte já no armazenamento do aparelho move direto para o
+      // definitivo quando o mecanismo oferece, sem duplicar um
+      // arquivo de centenas de megabytes; sem move, copia em trechos.
       let rotaPromocao = null;
       if (inspecao.temVideo) {
         maquina.transitar('video-ja-promovido', agora);
+      } else if (opcoes.moverFonte && opcoes.fonteHandle &&
+          typeof opcoes.fonteHandle.move === 'function' &&
+          !inspecao.temTemporario) {
+        let moveu = false;
+        try {
+          await exigirPosseValida(posse, 'mover o definitivo');
+          await opcoes.fonteHandle.move(pasta, NOME_VIDEO);
+          moveu = true;
+        } catch (_) { moveu = false; }
+        if (moveu) {
+          rotaPromocao = 'mover-fonte';
+          const handleDefinitivo = await pasta.getFileHandle(NOME_VIDEO);
+          const relido = await impressaoArquivoHandle(handleDefinitivo);
+          if (relido.sha256 !== sha256Arquivo ||
+              relido.bytes !== fonte.bytes) {
+            maquina.transitar('divergencia', agora);
+            passagem.transitar('concluir', agora);
+            fecharMaquina();
+            return { ...resultadoBase, estado: 'quarentena',
+              jaPreservado: false, rotaPromocao,
+              motivos: ['definitivo movido diverge da fonte'] };
+          }
+          maquina.transitar('gravar-temporario', agora);
+          maquina.transitar('temporario-gravado', agora);
+          maquina.transitar('temporario-conferido', agora);
+          maquina.transitar('promovido', agora);
+        } else {
+          maquina.transitar('gravar-temporario', agora);
+          const gravado = await gravarFonte(pasta, NOME_VIDEO_TEMPORARIO,
+            fonte, { aoProgresso: opcoes.aoProgresso,
+              etapa: 'gravando-temporario',
+              aoTrecho: () => renovarSePreciso(posse) });
+          if (gravado.sha256 !== sha256Arquivo) {
+            throw new ErroPreservacao('temporario-divergente',
+              'temporário gravado diverge da fonte');
+          }
+          maquina.transitar('temporario-gravado', agora);
+          const handleTemporario = await pasta.getFileHandle(
+            NOME_VIDEO_TEMPORARIO);
+          const relidoTemporario = await impressaoArquivoHandle(
+            handleTemporario);
+          if (relidoTemporario.sha256 !== sha256Arquivo ||
+              relidoTemporario.bytes !== fonte.bytes) {
+            maquina.transitar('divergencia', agora);
+            passagem.transitar('concluir', agora);
+            fecharMaquina();
+            return { ...resultadoBase, estado: 'quarentena',
+              jaPreservado: false,
+              motivos: ['temporário relido diverge da fonte'] };
+          }
+          maquina.transitar('temporario-conferido', agora);
+          await exigirPosseValida(posse, 'promover o definitivo');
+          const promovido = await promoverArquivo(pasta,
+            NOME_VIDEO_TEMPORARIO, NOME_VIDEO,
+            { bytes: fonte.bytes, sha256: sha256Arquivo },
+            { aoProgresso: opcoes.aoProgresso,
+              aoTrecho: () => renovarSePreciso(posse) });
+          rotaPromocao = promovido.rota;
+          maquina.transitar('promovido', agora);
+        }
       } else {
         maquina.transitar('gravar-temporario', agora);
         const temporarioConfere = inspecao.temTemporario &&

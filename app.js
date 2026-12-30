@@ -1,7 +1,7 @@
-import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois, obterRaizArmazenamento } from './nucleo.js?v=0.12.0';
-import { preservarProduto, recuperarProdutos, listarProdutosPreservados } from './preservacao.js?v=0.12.0';
-import { criarEstadoHistorico, anexarAcontecimento, migrarRegistrosLegados, exportarHistoricoEventos, extrairRelatorioBasico } from './historico-eventos.js?v=0.12.0';
-import { decidirSegundaPassagemTaxaQualidade } from './taxa-qualidade.js?v=0.12.0';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois, obterRaizArmazenamento, presetSaida } from './nucleo.js?v=0.12.1';
+import { preservarProduto, recuperarProdutos, listarProdutosPreservados } from './preservacao.js?v=0.12.1';
+import { criarEstadoHistorico, anexarAcontecimento, migrarRegistrosLegados, exportarHistoricoEventos, extrairRelatorioBasico } from './historico-eventos.js?v=0.12.1';
+import { decidirSegundaPassagemDoRelatorio } from './taxa-qualidade.js?v=0.12.1';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -11,6 +11,19 @@ function comportamentoRolagem() {
 // Compartilhar arquivo pela folha do iPhone, com download como rota
 // reserva: uma só implementação para vídeo, relatório, histórico e
 // diagnóstico.
+// Arquivo já gravado vai direto para a folha quando ela o aceita,
+// sem embrulhar numa cópia integral nova: num 4K de centenas de
+// megabytes, a cópia adicional é o que derruba a página. O embrulho
+// com nome e tipo só entra quando a folha recusa o arquivo direto.
+function arquivoParaCompartilhar(arquivo, nome) {
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+      return arquivo;
+    }
+  } catch (_) { /* embrulho abaixo */ }
+  return new File([arquivo], nome || arquivo.name || 'video.mp4',
+    { type: arquivo.type || 'video/mp4' });
+}
 async function compartilharArquivo(arquivo, titulo) {
   try {
     if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
@@ -985,7 +998,15 @@ $('btn-limpar-diagnostico-entrada').addEventListener('click', () => {
 (async () => {
   const estado = await lerEstadoRetomada().catch(() => null);
   atualizarDeclaracaoModoMemoria();
-  await recuperarCatalogoPendentes().catch(() => {});
+  // Catálogo leve primeiro: a lista aparece sem recalcular hash de
+  // vídeo grande. A recuperação completa vem depois, em segundo
+  // plano, e erro dela aparece no cartão em vez de sumir.
+  await atualizarCatalogoPendentes().catch((erro) => {
+    mostrarErroPendentes(erro);
+  });
+  recuperarCatalogoPendentes().catch((erro) => {
+    mostrarErroPendentes(erro);
+  });
   if (!estado) return;
   const pacoteGuardado = await abrirPacoteGuardado().catch(() => null);
   if (pacoteGuardado && !pacoteAtual &&
@@ -1370,7 +1391,27 @@ function atualizarProgressoRender(fracao) {
   if (arco) arco.style.strokeDashoffset = String(201.06 * (1 - limitada));
   $('percentual-render').textContent = `${Math.floor(limitada * 100)}%`;
 }
+// Uma renderização por vez, com a segunda passagem como nova
+// renderização completa depois que a primeira terminou e ficou
+// preservada: a trava da renderização em curso não pode barrar a
+// segunda, e a primeira continua no catálogo como candidata.
 async function renderizar(opcoes = {}) {
+  let atual = opcoes;
+  for (;;) {
+    const resultado = await renderizarUmaVez(atual);
+    const decisao = resultado && resultado.decisaoSegundaPassagem;
+    if (!resultado || !decisao || !decisao.repetir ||
+        atual.passagem === 2 || atual.retomada) {
+      return resultado;
+    }
+    statusRender('Primeira passagem preservada. Segunda passagem ' +
+      'pela previsão da curva…');
+    atual = { ...atual, passagem: 2, segundaPassagem: decisao,
+      calibracaoAnterior:
+        resultado.relatorio.renderizacao?.taxaVideo?.calibracao || null };
+  }
+}
+async function renderizarUmaVez(opcoes = {}) {
   if (!pacoteAtual || !renderizadorAtual || sinalRender) return null;
   if (opcoes.retomada && opcoes.retomada.preset &&
       opcoes.retomada.preset !== qualidadeAtual) {
@@ -1421,6 +1462,11 @@ async function renderizar(opcoes = {}) {
       preset: opcoes.preset || qualidadeAtual,
       retomada: opcoes.retomada || null,
       limiteQuadros: opcoes.limiteQuadros,
+      passagem: opcoes.passagem || 1,
+      taxaSolicitadaForcadaBps:
+        opcoes.segundaPassagem?.taxaSolicitadaNovaBps || null,
+      calibracaoAnterior: opcoes.calibracaoAnterior || null,
+      decisaoSegundaPassagem: opcoes.segundaPassagem || null,
       aoQuadro: (canvas) => {
         // Prévia só da renderização completa, em resolução máxima:
         // na calibragem o vídeo não aparece, só a animação com a
@@ -1503,12 +1549,16 @@ async function renderizar(opcoes = {}) {
     if ($('status-copiar-legenda')) $('status-copiar-legenda').textContent = '';
     estadoRetomadaAtual = null;
     await registrarRenderizacaoHistorico(relatorio, arquivo).catch(() => {});
-    await preservarResultadoAtual().catch((erro) => {
+    await preservarResultadoAtual().catch(() => {});
+    const decisao = await avaliarSegundaPassagem(opcoes);
+    resultadoRender.decisaoSegundaPassagem = decisao;
+    if (decisao && decisao.repetir) return resultadoRender;
+    if (decisao && decisao.desfecho &&
+        decisao.desfecho !== 'manter-primeira-passagem') {
       const el = $('status-preservacao');
-      if (el) el.textContent = 'Preservação não concluída: ' + (erro.message || erro);
-    });
-    const segunda = await talvezSegundaPassagem(opcoes).catch(() => null);
-    if (segunda) return segunda;
+      if (el) el.textContent = (el.textContent ? el.textContent + ' ' : '') +
+        `Segunda passagem: ${decisao.desfecho}.`;
+    }
     selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'), 'video');
     mostrarEtapa(4);
     $('passo4').focus({ preventScroll: true });
@@ -1549,22 +1599,63 @@ async function renderizar(opcoes = {}) {
     $('btn-cancelar-render').hidden = true;
   }
 }
+async function arquivoDoProdutoPreservado(produtoId) {
+  const raiz = await obterRaizArmazenamento();
+  const pasta = await (await raiz.getDirectoryHandle('produtos'))
+    .getDirectoryHandle(produtoId);
+  return (await pasta.getFileHandle('video.mp4')).getFile();
+}
+function liberarReprodutorPronto() {
+  const video = $('video-pronto');
+  if (!video) return;
+  try { video.pause(); } catch (_) { /* sem reprodução */ }
+  video.removeAttribute('src');
+  try { video.load(); } catch (_) { /* página segue */ }
+  if (urlVideoPronto) {
+    revogarUrlTemporariaDepois(urlVideoPronto);
+    urlVideoPronto = null;
+  }
+}
+function restaurarReprodutorPronto(arquivo) {
+  const video = $('video-pronto');
+  if (!video || !arquivo) return;
+  urlVideoPronto = URL.createObjectURL(arquivo);
+  video.src = urlVideoPronto;
+}
 async function salvarEmFotos() {
   if (!resultadoRender) return;
-  const { arquivo, nomeArquivo } = resultadoRender;
-  const paraCompartilhar = new File([arquivo], nomeArquivo, { type: 'video/mp4' });
-  const desfecho = await compartilharArquivo(paraCompartilhar,
-    resultadoRender.relatorio.pacote.manchete);
+  const { nomeArquivo } = resultadoRender;
+  const produto = resultadoRender.produtoPreservado;
+  let arquivo = resultadoRender.arquivo;
+  if (produto && produto.estado !== 'quarentena') {
+    arquivo = await arquivoDoProdutoPreservado(produto.produtoId)
+      .catch(() => arquivo);
+  }
+  // Tentativa registrada antes da folha: se a página for encerrada
+  // durante o salvamento, a reabertura reconhece a interrupção e o
+  // produto preservado continua no catálogo para salvar de novo.
+  await registrarEventoHistorico('salvamento.tentativa', {
+    produtoId: produto ? produto.produtoId : null,
+    origem: 'tela-final', bytesVideo: arquivo.size,
+    arquivoVideo: nomeArquivo,
+  }).catch(() => {});
+  liberarReprodutorPronto();
+  let desfecho;
+  try {
+    desfecho = await compartilharArquivo(
+      arquivoParaCompartilhar(arquivo, nomeArquivo),
+      resultadoRender.relatorio.pacote.manchete);
+  } finally {
+    restaurarReprodutorPronto(arquivo);
+  }
   $('status-salvar').textContent = desfecho === 'compartilhado'
     ? 'Folha concluída. Confira em Fotos; o vídeo preservado continua aqui até você descartar.'
     : desfecho === 'cancelado' ? 'Cancelado. O vídeo preservado continua aqui.'
     : 'Download iniciado. O vídeo preservado continua aqui.';
-  await registrarEventoHistorico('renderizacao.concluida', {
-    estado: 'salvamento-' + desfecho,
-    qualidade: { id: qualidadeAtual, nome: PRESETS_SAIDA[qualidadeAtual].nome },
-    versaoAplicativo: VERSAO, arquivoVideo: nomeArquivo,
-    bytesVideo: arquivo.size,
-    relatorio: extrairRelatorioBasico(resultadoRender.relatorio),
+  await registrarEventoHistorico('salvamento.desfecho', {
+    produtoId: produto ? produto.produtoId : null,
+    origem: 'tela-final', desfecho, bytesVideo: arquivo.size,
+    arquivoVideo: nomeArquivo,
   }).catch(() => {});
 }
 async function compartilharRelatorioRender() {
@@ -1658,11 +1749,13 @@ async function guardarEstadoEventos() {
     ancoras: estadoHistoricoEventos.ancoras || [],
   }));
 }
-async function registrarEventoHistorico(tipo, payload) {
-  if (!pacoteAtual) return null;
+async function registrarEventoHistorico(tipo, payload, pautaId = null) {
+  const pauta = pautaId ||
+    (pacoteAtual && pacoteAtual.manifesto.hash_pacote);
+  if (!pauta) return null;
   const estado = await carregarEstadoEventos();
   const resultado = anexarAcontecimento(estado, {
-    pautaId: pacoteAtual.manifesto.hash_pacote, tipo, payload,
+    pautaId: pauta, tipo, payload,
     ocorridoEm: new Date().toISOString(),
   });
   estadoHistoricoEventos = resultado.estado;
@@ -1671,26 +1764,60 @@ async function registrarEventoHistorico(tipo, payload) {
 }
 async function preservarResultadoAtual() {
   if (!resultadoRender || !pacoteAtual) return null;
-  const raiz = await obterRaizArmazenamento();
-  const produto = await preservarProduto({
-    raiz, arquivo: resultadoRender.arquivo,
-    relatorio: resultadoRender.relatorio,
-    passagem: resultadoRender.relatorio.identidades?.passagem || 1,
-    identidades: {
-      pacoteId: pacoteAtual.manifesto.pacote_id,
-      hashPacote: pacoteAtual.manifesto.hash_pacote,
-      slug: pacoteAtual.manifesto.producao?.slug,
-      manchete: pacoteAtual.manifesto.producao?.manchete,
-      preset: qualidadeAtual,
-    },
-  });
-  resultadoRender.produtoPreservado = produto;
   const el = $('status-preservacao');
-  if (el) el.textContent = produto.estado === 'quarentena'
-    ? 'Vídeo em quarentena lógica: divergência preservada para decisão, sem sobrescrever.'
-    : 'Vídeo preservado neste aparelho, aguardando salvamento. Fechar ou recarregar não apaga.';
-  await atualizarCatalogoPendentes().catch(() => {});
-  return produto;
+  const btnRepetir = $('btn-preservar-novamente');
+  try {
+    const raiz = await obterRaizArmazenamento();
+    const produto = await preservarProduto({
+      raiz, arquivo: resultadoRender.arquivo,
+      fonteHandle: resultadoRender.arquivoHandle || null,
+      moverFonte: true,
+      sha256Arquivo:
+        resultadoRender.relatorio.integridadeArquivo?.sha256 || null,
+      relatorio: resultadoRender.relatorio,
+      passagem: resultadoRender.relatorio.identidades?.passagem || 1,
+      identidades: {
+        pacoteId: pacoteAtual.manifesto.pacote_id,
+        hashPacote: pacoteAtual.manifesto.hash_pacote,
+        slug: pacoteAtual.manifesto.producao?.slug,
+        manchete: pacoteAtual.manifesto.producao?.manchete,
+        preset: qualidadeAtual,
+      },
+    });
+    resultadoRender.produtoPreservado = produto;
+    resultadoRender.preservacaoErro = null;
+    if (el) el.textContent = produto.estado === 'quarentena'
+      ? 'Vídeo em quarentena lógica: divergência preservada para decisão, sem sobrescrever.'
+      : 'Vídeo preservado neste aparelho, aguardando salvamento. Fechar ou recarregar não apaga.';
+    if (btnRepetir) btnRepetir.hidden = produto.estado !== 'quarentena';
+    await registrarEventoHistorico('produto.preservado', {
+      produtoId: produto.produtoId, estado: produto.estado,
+      bytesVideo: resultadoRender.arquivo.size,
+      sha256: produto.sha256 || null,
+      passagem: resultadoRender.relatorio.identidades?.passagem || 1,
+    }).catch(() => {});
+    await atualizarCatalogoPendentes().catch((erro) => {
+      mostrarErroPendentes(erro);
+    });
+    return produto;
+  } catch (erro) {
+    // Preservação que falha aparece nomeada e com rota de repetir:
+    // o produto não se apresenta como pronto protegido sem estar.
+    resultadoRender.produtoPreservado = null;
+    resultadoRender.preservacaoErro = erro;
+    if (el) el.textContent = 'Preservação NÃO concluída: ' +
+      (erro.message || erro) +
+      ' Salve agora ou toque em Preservar de novo; fechar o ' +
+      'aplicativo pode perder este vídeo.';
+    if (btnRepetir) btnRepetir.hidden = false;
+    await registrarEventoHistorico('produto.preservacao-falhou', {
+      produtoId: null, estado: 'falhou',
+      bytesVideo: resultadoRender.arquivo.size,
+      erro: { nome: erro?.name || 'Error',
+        mensagem: String(erro?.message || erro) },
+    }).catch(() => {});
+    return null;
+  }
 }
 async function atualizarCatalogoPendentes() {
   const raiz = await obterRaizArmazenamento();
@@ -1698,6 +1825,15 @@ async function atualizarCatalogoPendentes() {
   produtosPendentes = lista.produtos || [];
   desenharPendentes();
   return lista;
+}
+function mostrarErroPendentes(erro) {
+  const cartao = $('cartao-pendentes');
+  const status = $('status-pendentes');
+  if (cartao) cartao.hidden = false;
+  if (status) status.textContent =
+    'Catálogo de preservados com problema: ' +
+    (erro && erro.message ? erro.message : erro) +
+    ' Os vídeos guardados não foram apagados.';
 }
 async function recuperarCatalogoPendentes() {
   const raiz = await obterRaizArmazenamento();
@@ -1726,45 +1862,77 @@ function desenharPendentes() {
   }
 }
 async function salvarProdutoPreservado(produto) {
-  const raiz = await obterRaizArmazenamento();
-  const pasta = await (await raiz.getDirectoryHandle('produtos'))
-    .getDirectoryHandle(produto.produtoId);
-  const arquivo = await (await pasta.getFileHandle('video.mp4')).getFile();
+  const arquivo = await arquivoDoProdutoPreservado(produto.produtoId);
   const nome = (produto.identidades?.slug || 'video') + '.mp4';
+  const pautaId = produto.identidades?.hashPacote || null;
+  await registrarEventoHistorico('salvamento.tentativa', {
+    produtoId: produto.produtoId, origem: 'catalogo',
+    bytesVideo: arquivo.size, arquivoVideo: nome,
+  }, pautaId).catch(() => {});
+  liberarReprodutorPronto();
   const desfecho = await compartilharArquivo(
-    new File([arquivo], nome, { type: 'video/mp4' }),
+    arquivoParaCompartilhar(arquivo, nome),
     produto.identidades?.manchete || nome);
   const status = $('status-pendentes');
   if (status) status.textContent = desfecho === 'compartilhado'
     ? 'Folha concluída. Confira em Fotos; o preservado continua no catálogo.'
     : desfecho === 'cancelado' ? 'Cancelado. O preservado continua no catálogo.'
     : 'Download iniciado. O preservado continua no catálogo.';
+  await registrarEventoHistorico('salvamento.desfecho', {
+    produtoId: produto.produtoId, origem: 'catalogo', desfecho,
+    bytesVideo: arquivo.size, arquivoVideo: nome,
+  }, pautaId).catch(() => {});
   return desfecho;
 }
-async function talvezSegundaPassagem(opcoes) {
-  if (!resultadoRender || opcoes.passagem === 2 || opcoes.retomada) return null;
+async function avaliarSegundaPassagem(opcoes) {
+  if (!resultadoRender || opcoes.passagem === 2 || opcoes.retomada) {
+    return null;
+  }
   const rel = resultadoRender.relatorio;
   const taxa = rel.especificacoes?.video?.taxaMbps;
-  const preset = PRESETS_SAIDA[qualidadeAtual];
-  if (!taxa || (taxa >= preset.taxaVideoMinimaMbps && taxa <= preset.taxaVideoMaximaMbps)) return null;
-  let decisao = null;
+  const preset = presetSaida(qualidadeAtual);
+  if (!taxa || (taxa >= preset.taxaVideoMinimaMbps &&
+      taxa <= preset.taxaVideoMaximaMbps)) {
+    return null;
+  }
+  let espaco = null;
   try {
-    decisao = decidirSegundaPassagemTaxaQualidade({
-      preset: qualidadeAtual, taxaPrimeiraMbps: taxa,
-      faixaMbps: [preset.taxaVideoMinimaMbps, preset.taxaVideoMaximaMbps],
-      alvoMbps: preset.taxaVideoAlvoMbps,
-      calibracao: rel.renderizacao?.taxaVideo?.calibracao,
-      estatistica: rel.renderizacao?.taxaVideo?.calibracao?.estatistica,
-      duracaoSegundos: rel.especificacoes?.duracaoSegundos,
-      bytesPrimeira: resultadoRender.arquivo.size,
-    });
-  } catch (_) { return null; }
+    if (navigator.storage && navigator.storage.estimate) {
+      const estimativa = await navigator.storage.estimate();
+      if (estimativa && estimativa.quota) {
+        espaco = { bytesLivres:
+          estimativa.quota - (estimativa.usage || 0) };
+      }
+    }
+  } catch (_) { espaco = null; }
+  let decisao = decidirSegundaPassagemDoRelatorio(rel, {
+    faixaMbps: [preset.taxaVideoMinimaMbps, preset.taxaVideoMaximaMbps],
+    alvoMbps: preset.taxaVideoAlvoMbps,
+    limitesSolicitacaoBps: {
+      minima: Math.round(preset.solicitacaoMinimaMbps * 1000000),
+      maxima: Math.round(preset.solicitacaoMaximaMbps * 1000000),
+    },
+    bytesArquivo: resultadoRender.arquivo.size,
+    espaco,
+  });
+  // Sem a primeira preservada, a segunda sobrescreveria a saída:
+  // o desfecho nomeia a trava em vez de repetir por cima.
+  if (decisao.repetir && !resultadoRender.produtoPreservado) {
+    decisao = { ...decisao, acao: 'nao-repetir', repetir: false,
+      desfecho: 'preservacao-nao-confirmada',
+      motivos: [...(decisao.motivos || []),
+        'primeira-passagem-sem-preservacao-confirmada'] };
+  }
   rel.segundaPassagem = decisao;
-  const quer = decisao && (decisao.acao === 'segunda-passagem' ||
-    decisao.desfecho === 'segunda-passagem' || decisao.executar === true);
-  if (!quer) return null;
-  statusRender('Primeira passagem preservada. Segunda passagem pela previsão da curva…');
-  return renderizar({ ...opcoes, passagem: 2, segundaPassagem: decisao });
+  await registrarEventoHistorico('taxa.segunda-passagem', {
+    estado: decisao.repetir ? 'repetir' : 'nao-repetir',
+    desfecho: decisao.desfecho || 'sem-desfecho',
+    taxaEntregueMbps: taxa,
+    taxaSolicitadaBps: decisao.taxaSolicitadaMediaPrimeiraBps || null,
+    taxaSolicitadaNovaBps: decisao.taxaSolicitadaNovaBps || null,
+    motivos: decisao.motivos || [],
+  }).catch(() => {});
+  return decisao;
 }
 
 // Elementos opcionais da tela final: uma página guardada de versão
@@ -1778,6 +1946,9 @@ $('btn-historico-copiar-materia')?.addEventListener('click', () =>
 $('btn-historico-copiar-legenda')?.addEventListener('click', () =>
   copiarTexto('historico-legenda', 'status-historico-legenda', 'legenda'));
 $('btn-salvar-fotos').addEventListener('click', salvarEmFotos);
+$('btn-preservar-novamente')?.addEventListener('click', async () => {
+  await preservarResultadoAtual();
+});
 $('btn-relatorio-render').addEventListener('click', compartilharRelatorioRender);
 
 // Superfície de conferência automatizada do núcleo, sem efeito na

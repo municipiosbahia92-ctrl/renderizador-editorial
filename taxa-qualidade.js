@@ -1422,6 +1422,87 @@ export function decidirSegundaPassagemTaxaQualidade(entrada = {}) {
   };
 }
 
+
+// Adaptador relatório -> decisão: traduz o relatório real da
+// primeira passagem (taxa entregue medida, solicitação média
+// ponderada reconstruída dos ajustes, calibragem com estatística)
+// para a entrada da decisão matemática. Erro de integração vira
+// desfecho nomeado, nunca silêncio: quem chama registra e mostra.
+export function decidirSegundaPassagemDoRelatorio(relatorio, opcoes = {}) {
+  try {
+    const rel = relatorio || {};
+    const taxaVideo = rel.renderizacao?.taxaVideo || {};
+    const calibracao = taxaVideo.calibracao &&
+      !taxaVideo.calibracao.falha ? taxaVideo.calibracao : null;
+    const faixaMbps = opcoes.faixaMbps ||
+      rel.preset?.faixaTaxaVideoMbps || taxaVideo.faixaVigenteMbps;
+    const alvoMbps = opcoes.alvoMbps ?? rel.preset?.taxaVideoAlvoMbps ??
+      taxaVideo.alvoMbps;
+    const totalQuadros = rel.renderizacao?.quadros;
+    // Solicitação média ponderada: inicial até o primeiro ajuste,
+    // cada ajuste até o seguinte, o último até o fecho da peça.
+    let solicitadaMediaBps = taxaVideo.taxaSolicitadaMediaBps;
+    if (!positivo(solicitadaMediaBps) &&
+        positivo(taxaVideo.taxaSolicitadaBps) &&
+        positivo(totalQuadros)) {
+      let soma = 0; let anteriorQuadro = 0;
+      let vigente = taxaVideo.taxaSolicitadaBps;
+      for (const ajuste of taxaVideo.ajustes || []) {
+        const quadro = Math.min(totalQuadros,
+          Math.max(anteriorQuadro, ajuste.quadro || 0));
+        soma += vigente * (quadro - anteriorQuadro);
+        anteriorQuadro = quadro;
+        if (positivo(ajuste.taxaSolicitadaBps)) {
+          vigente = ajuste.taxaSolicitadaBps;
+        }
+      }
+      soma += vigente * (totalQuadros - anteriorQuadro);
+      solicitadaMediaBps = soma / totalQuadros;
+    }
+    if (!positivo(solicitadaMediaBps)) {
+      solicitadaMediaBps = taxaVideo.taxaSolicitadaBps ||
+        rel.renderizacao?.configuracaoVideo?.taxaSolicitadaBps;
+    }
+    const entregueMbps = rel.especificacoes?.video?.taxaMbps;
+    let curva = calibracao?.estatistica || calibracao;
+    const motivosExtra = [];
+    if (!curva && positivo(entregueMbps) &&
+        positivo(solicitadaMediaBps)) {
+      // Sem calibragem guardada, a curva nasce ancorada no ponto
+      // real da primeira passagem com o expoente padrão declarado.
+      const expoente = 0.55;
+      curva = { expoente,
+        coeficienteMbps: entregueMbps /
+          Math.pow(solicitadaMediaBps / 1000000, expoente) };
+      motivosExtra.push('curva-ancorada-na-primeira-passagem');
+    }
+    const decisao = decidirSegundaPassagemTaxaQualidade({
+      faixa: { pisoMbps: faixaMbps?.[0], tetoMbps: faixaMbps?.[1],
+        alvoMbps },
+      limitesSolicitacaoBps: opcoes.limitesSolicitacaoBps,
+      duracaoSegundos: rel.especificacoes?.duracaoSegundos,
+      totalQuadros,
+      curva,
+      espaco: opcoes.espaco,
+      primeiraPassagem: {
+        taxaEntregueMbps: entregueMbps,
+        taxaSolicitadaBps: solicitadaMediaBps,
+        bytesArquivo: opcoes.bytesArquivo ?? rel.arquivo?.bytes,
+      },
+    });
+    return { ...decisao,
+      motivos: [...(decisao.motivos || []), ...motivosExtra],
+      taxaSolicitadaMediaPrimeiraBps: Math.round(solicitadaMediaBps) };
+  } catch (erro) {
+    return { acao: 'nao-repetir', desfecho: 'falha-integracao',
+      repetir: false,
+      motivos: ['falha-ao-decidir-segunda-passagem'],
+      taxaSolicitadaNovaBps: null, previsao: null,
+      erro: { nome: erro?.name || 'Error',
+        mensagem: String(erro?.message || erro) } };
+  }
+}
+
 // ------------------------------------------------------------------
 // Qualidade visual sobre quadros RGBA alinhados
 // ------------------------------------------------------------------

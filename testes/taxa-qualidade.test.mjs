@@ -11,6 +11,7 @@ import {
   conferirAlinhamentoReferenciaComposicao,
   criarReferenciaComposicaoFinal,
   decidirSegundaPassagemTaxaQualidade,
+  decidirSegundaPassagemDoRelatorio,
   estatisticaCalibracaoJanelas,
   identidadeAmbienteCodificacao,
   impressaoIdentidadeAmbienteCodificacao,
@@ -550,4 +551,43 @@ test('APIs puras não alteram as entradas', () => {
   const copiaEntrada = JSON.stringify(entrada);
   decidirSegundaPassagemTaxaQualidade(entrada);
   assert.equal(JSON.stringify(entrada), copiaEntrada);
+});
+
+test('relatório real 4K a 30,27 Mbps decide segunda passagem com solicitação maior', () => {
+  const relatorio = {
+    preset: { faixaTaxaVideoMbps: [35, 45], taxaVideoAlvoMbps: 40 },
+    especificacoes: { duracaoSegundos: 50.867,
+      video: { taxaMbps: 30.27 } },
+    arquivo: { bytes: 193864783 },
+    renderizacao: { quadros: 1526, taxaVideo: {
+      taxaSolicitadaBps: 105000000, taxaSolicitadaFinalBps: 105000000,
+      ajustes: [],
+      calibracao: { expoenteResposta: 0.5, medicoes: [
+        { taxaSolicitadaBps: 58000000, taxaEntregueMbps: 22.5 },
+        { taxaSolicitadaBps: 175000000, taxaEntregueMbps: 39.1 } ] },
+    } },
+  };
+  const decisao = decidirSegundaPassagemDoRelatorio(relatorio, {
+    faixaMbps: [35, 45], alvoMbps: 40,
+    limitesSolicitacaoBps: { minima: 43636364, maxima: 290909091 },
+    bytesArquivo: 193864783,
+    espaco: { bytesLivres: 3000000000 },
+  });
+  assert.equal(decisao.repetir, true, JSON.stringify(decisao));
+  assert.ok(['segunda-passagem', 'segunda-passagem-com-risco']
+    .includes(decisao.desfecho));
+  assert.ok(decisao.taxaSolicitadaNovaBps > 105000000,
+    `nova solicitação ${decisao.taxaSolicitadaNovaBps}`);
+  assert.ok(decisao.previsao.taxaEntregueMbps >= 35);
+  assert.ok(decisao.previsao.taxaEntregueMbps <= 45);
+});
+
+test('relatório incompleto vira falha de integração nomeada, sem silêncio', () => {
+  const decisao = decidirSegundaPassagemDoRelatorio({}, {
+    faixaMbps: [35, 45], alvoMbps: 40,
+    limitesSolicitacaoBps: { minima: 43636364, maxima: 290909091 },
+  });
+  assert.equal(decisao.repetir, false);
+  assert.equal(decisao.desfecho, 'falha-integracao');
+  assert.ok(decisao.erro.mensagem.length > 0);
 });

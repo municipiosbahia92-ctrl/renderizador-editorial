@@ -5,7 +5,7 @@ import { PRESETS_SAIDA, VERSAO_APLICATIVO } from '../nucleo.js';
 import { CONTRATO_CODEC, TABELA_PARAMETROS_CODEC, validarConsistenciaTabelas } from '../conferencia-codec.js';
 
 test('integração: contrato aprovado governa presets e versão única', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.12.0');
+  assert.equal(VERSAO_APLICATIVO, '0.12.1');
   assert.deepEqual(PRESETS_SAIDA['full-hd'].codecsVideo, ['avc1.640028', 'avc1.640029']);
   assert.deepEqual(PRESETS_SAIDA['4k'].codecsVideo, ['avc1.640033']);
   assert.deepEqual(validarConsistenciaTabelas(CONTRATO_CODEC, TABELA_PARAMETROS_CODEC), []);
@@ -17,4 +17,20 @@ test('integração: contrato aprovado governa presets e versão única', () => {
   for (const m of ['preservacao.js', 'historico-eventos.js', 'conferencia-codec.js', 'taxa-qualidade.js']) {
     assert.match(sw, new RegExp(m.replace('.', '\\.')));
   }
+});
+
+test('integração 0.12.1: segunda passagem ligada e salvamento direto', () => {
+  const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.match(app, /decidirSegundaPassagemDoRelatorio/);
+  assert.match(app, /decisao\.repetir/);
+  assert.match(app, /taxaSolicitadaForcadaBps/);
+  assert.match(app, /segunda-passagem-com-risco|decisao\.desfecho/);
+  assert.doesNotMatch(app, /talvezSegundaPassagem/);
+  assert.match(app, /arquivoParaCompartilhar/);
+  assert.match(app, /salvamento\.tentativa/);
+  assert.match(app, /produto\.preservado/);
+  assert.match(app, /atualizarCatalogoPendentes\(\)\.catch/);
+  const nucleo = readFileSync(new URL('../nucleo.js', import.meta.url), 'utf8');
+  assert.match(nucleo, /taxaSolicitadaForcadaBps/);
+  assert.match(nucleo, /calibracaoAnterior/);
 });

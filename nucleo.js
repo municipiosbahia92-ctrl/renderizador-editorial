@@ -6,10 +6,10 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-import { CONTRATO_CODEC, TABELA_PARAMETROS_CODEC, validarConsistenciaTabelas, validarNivelH264, analisarSps, sincronizacaoAudioVideo } from './conferencia-codec.js?v=0.12.0';
-import { identidadeAmbienteCodificacao, estatisticaCalibracaoJanelas, preverTaxaEntregueCurva } from './taxa-qualidade.js?v=0.12.0';
+import { CONTRATO_CODEC, TABELA_PARAMETROS_CODEC, validarConsistenciaTabelas, validarNivelH264, analisarSps, sincronizacaoAudioVideo } from './conferencia-codec.js?v=0.12.1';
+import { identidadeAmbienteCodificacao, estatisticaCalibracaoJanelas, preverTaxaEntregueCurva } from './taxa-qualidade.js?v=0.12.1';
 
-export const VERSAO_APLICATIVO = '0.12.0';
+export const VERSAO_APLICATIVO = '0.12.1';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -455,6 +455,26 @@ async function bytesDeDados(dados) {
 export class ArquivoMemoria {
   constructor(nome) {
     this.kind = 'file'; this.name = nome; this.partes = []; this.tamanho = 0;
+    this.pai = null;
+  }
+  // Mover entre pastas da memória, como o move do armazenamento
+  // privado: o arquivo muda de lugar sem cópia dos bytes.
+  async move(destino, nome) {
+    const pastaDestino = typeof destino === 'string' ? this.pai : destino;
+    const nomeDestino = typeof destino === 'string' ? destino
+      : (nome || this.name);
+    if (!pastaDestino || !this.pai) {
+      throw erroNomeado('InvalidStateError', 'mover sem pasta de origem');
+    }
+    if (pastaDestino.entradas.has(nomeDestino) &&
+        pastaDestino.entradas.get(nomeDestino) !== this) {
+      throw erroNomeado('InvalidModificationError',
+        `destino ocupado: ${nomeDestino}`);
+    }
+    this.pai.entradas.delete(this.name);
+    this.name = nomeDestino;
+    this.pai = pastaDestino;
+    pastaDestino.entradas.set(nomeDestino, this);
   }
   async createWritable(opcoes = {}) {
     const arquivo = this;
@@ -513,7 +533,8 @@ export class DiretorioMemoria {
     let entrada = this.entradas.get(nome);
     if (!entrada) {
       if (!opcoes.create) throw erroNomeado('NotFoundError', `pasta ausente: ${nome}`);
-      entrada = new DiretorioMemoria(nome); this.entradas.set(nome, entrada);
+      entrada = new DiretorioMemoria(nome); entrada.pai = this;
+      this.entradas.set(nome, entrada);
     }
     if (entrada.kind !== 'directory') {
       throw erroNomeado('TypeMismatchError', `${nome} é arquivo`);
@@ -524,7 +545,8 @@ export class DiretorioMemoria {
     let entrada = this.entradas.get(nome);
     if (!entrada) {
       if (!opcoes.create) throw erroNomeado('NotFoundError', `arquivo ausente: ${nome}`);
-      entrada = new ArquivoMemoria(nome); this.entradas.set(nome, entrada);
+      entrada = new ArquivoMemoria(nome); entrada.pai = this;
+      this.entradas.set(nome, entrada);
     }
     if (entrada.kind !== 'file') {
       throw erroNomeado('TypeMismatchError', `${nome} é pasta`);
@@ -5654,9 +5676,14 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   // fixa das medições do aparelho — ela só vale se a calibragem
   // falhar, porque quem decide é a curva medida deste conteúdo,
   // sem herança da peça anterior.
-  let taxaVideoSolicitada = retomada && retomada.taxaSolicitadaBps
-    ? retomada.taxaSolicitadaBps
-    : preset.taxaSolicitadaPadraoBps;
+  const taxaSolicitadaForcadaBps =
+    Number.isFinite(opcoes.taxaSolicitadaForcadaBps) &&
+    opcoes.taxaSolicitadaForcadaBps > 0
+      ? Math.round(opcoes.taxaSolicitadaForcadaBps) : null;
+  let taxaVideoSolicitada = taxaSolicitadaForcadaBps ||
+    (retomada && retomada.taxaSolicitadaBps
+      ? retomada.taxaSolicitadaBps
+      : preset.taxaSolicitadaPadraoBps);
   // Codificador sondado antes de qualquer quadro, com a configuração
   // exata do preset escolhido no alvo dele: recusa aparece nomeada,
   // com a rota de renderizar em Full HD, sem troca silenciosa. A
@@ -5681,11 +5708,17 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   // renderização completa nasce dessa curva. Falha na calibragem
   // não trava a peça: vale a candidata, nomeada no relatório, e o
   // controle de orçamento corrige pelo byte entregue.
-  let calibracaoTaxaVideo = retomada &&
-      retomada.calibracaoTaxaVideo &&
+  let calibracaoTaxaVideo = opcoes.calibracaoAnterior &&
+      !opcoes.calibracaoAnterior.falha
+    ? opcoes.calibracaoAnterior
+    : retomada && retomada.calibracaoTaxaVideo &&
       !retomada.calibracaoTaxaVideo.falha
-    ? retomada.calibracaoTaxaVideo : null;
-  if (!retomada) {
+      ? retomada.calibracaoTaxaVideo : null;
+  // Segunda passagem: a solicitação nova nasce da decisão sobre a
+  // primeira entrega e entra forçada, sem recalibrar para o mesmo
+  // ponto; a calibragem da primeira segue valendo para a
+  // distribuição do controle de orçamento.
+  if (!retomada && !taxaSolicitadaForcadaBps) {
     const inicioCalibracao = performance.now();
     progresso('calibrando', 0, 0,
       { calibracaoFracao: 0, calibracaoFeitos: 0, calibracaoTotal: 0 });
@@ -5751,7 +5784,10 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     taxaAlvoBps: TAXA_AUDIO_BPS,
     taxaSolicitadaBps: configAudio.bitrate || null };
   relatorio.renderizacao.taxaVideo = {
-    metodo: retomada
+    metodo: taxaSolicitadaForcadaBps
+      ? 'segunda passagem com a solicitação decidida pela curva ' +
+        'ancorada na entrega da primeira passagem, sem recalibrar'
+      : retomada
       ? 'solicitação calibrada guardada no ponto de retomada'
       : `pré-renderização em ${preset.largura} × ${preset.altura} ` +
         'medindo a curva de resposta deste conteúdo em duas taxas ' +
@@ -5764,6 +5800,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       ? calibracaoTaxaVideo.vinheta || null : null,
     taxaSolicitadaBps: taxaVideoSolicitadaInicial,
     taxaSolicitadaFinalBps: taxaVideoSolicitadaInicial,
+    decisaoSegundaPassagem: opcoes.decisaoSegundaPassagem || null,
+    passagem: opcoes.passagem || 1,
     ajustes: ajustesTaxaVideo,
     preset: preset.id, presetNome: preset.nome,
     alvoMbps: preset.taxaVideoAlvoMbps,
@@ -6550,7 +6588,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     // as partes, para não pesar no contêiner do aplicativo.
     await descartarRetomada();
     progresso('concluido', totalQuadros, 1);
-    return { arquivo, nomeArquivo, relatorio, defeitos: conferencia.defeitos };
+    return { arquivo, arquivoHandle: handleFinal, nomeArquivo, relatorio,
+      defeitos: conferencia.defeitos };
   } catch (erro) {
     try { codificadorVideo.close(); } catch (_) { /* já fechado */ }
     try { codificadorAudio.close(); } catch (_) { /* já fechado */ }
@@ -6588,7 +6627,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         relatorio.renderizacao.aparelho = monitorAparelho.encerrar();
         await descartarRetomada();
         progresso('concluido', totalQuadros, 1);
-        return { arquivo, nomeArquivo, relatorio, defeitos: erro.defeitos };
+        return { arquivo, arquivoHandle: handleFinal, nomeArquivo,
+          relatorio, defeitos: erro.defeitos };
       } catch (_) { /* sem leitura do arquivo, o erro original segue */ }
     }
     try { await pastaSaida.removeEntry(nomeInterno); } catch (_) { /* arquivo parcial já removido */ }

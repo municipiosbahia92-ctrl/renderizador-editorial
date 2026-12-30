@@ -558,7 +558,7 @@ test('arquivo maior que o trecho atravessa gravação, cópia e conferência', a
     relatorio: {}, identidades: { slug: 'pauta-grande' } });
   assert.equal(resultado.estado, 'preservado');
   assert.equal(resultado.bytes, grande.length);
-  assert.equal(resultado.rotaPromocao, 'copia');
+  assert.equal(resultado.rotaPromocao, 'mover');
   const lista = await listarProdutosPreservados(raiz,
     { metadados, verificarHash: true });
   assert.equal(lista.produtos[0].classe, 'preservado-integro');
@@ -644,4 +644,24 @@ test('âncora atrasada sobre prefixo intacto é atualizada na recuperação', as
   assert.ok(recuperacao.alteracoes.some((a) =>
     a.acao === 'ancora-atualizada'));
   assert.equal(recuperacao.diario.total, 2);
+});
+
+test('fonte já no armazenamento move para o definitivo sem duplicar', async () => {
+  const raiz = new DiretorioMemoria('');
+  const metadados = metadadosMemoria();
+  await gravarTexto(raiz, ['saida', 'video-pauta.mp4'],
+    'conteudo-do-video-exemplo');
+  const pastaSaida = await raiz.getDirectoryHandle('saida');
+  const fonteHandle = await pastaSaida.getFileHandle('video-pauta.mp4');
+  const arquivo = await fonteHandle.getFile();
+  const produto = await preservarProduto({ raiz, metadados, agora: AGORA,
+    arquivo, fonteHandle, moverFonte: true,
+    relatorio: { conferenciaAprovada: true, defeitos: [] },
+    identidades: { slug: 'pauta-exemplo', pacote_id: 'pacote-1',
+      manchete: 'Manchete exemplo', portal: 'municipios-bahia' } });
+  assert.equal(produto.estado, 'preservado');
+  await assert.rejects(() => pastaSaida.getFileHandle('video-pauta.mp4'));
+  const lista = await listarProdutosPreservados(raiz, {});
+  assert.equal(lista.total, 1);
+  assert.equal(lista.produtos[0].estado, 'preservado');
 });
