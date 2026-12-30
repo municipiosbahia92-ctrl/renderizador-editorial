@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.11.3';
+export const VERSAO_APLICATIVO = '0.11.4';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -2520,6 +2520,13 @@ const CALIBRACAO_JANELAS = 8;
 // resolução cheia antes de a peça começar, e o controle de
 // orçamento pelo byte real corrige o resíduo durante a peça.
 const CALIBRACAO_QUADROS_POR_JANELA = 24;
+// Etapa 5, calibragem adaptativa: a amostra começa com dezesseis
+// quadros por janela de conteúdo e a janela da vinheta cheia,
+// mantendo as oito fatias, a abertura ancorada e a proporção da
+// vinheta. Ela só para cedo quando precisão e representatividade
+// passam juntas nos critérios declarados; qualquer dúvida codifica
+// os quadros restantes de cada janela e volta à amostra completa.
+const CALIBRACAO_QUADROS_INICIAIS = 16;
 // As duas solicitações da amostra de cada preset vivem na tabela
 // única, cercando a faixa dele por baixo e por cima: o ponto baixo
 // ancora a curva onde a entrega ainda responde forte ao pedido; o
@@ -2637,12 +2644,10 @@ export function distribuicaoCalibracaoTaxaVideo(calibracao,
     // a janela: na amostra cada janela abre com quadro-chave, e
     // sem a correção a janela de foto detalhada parece muito mais
     // movimentada do que o trecho que ela representa.
-    const equivalentes = bytes.map((total, i) => {
-      const chave = janela.bytesChave && janela.bytesChave[i];
-      return Number.isFinite(chave) && chave > 0 && chave < total
-        ? total - chave * (1 - Math.min(1, quadros / 60))
-        : total;
-    });
+    const equivalentes = bytes.map((total, i) =>
+      entregaJanelaCalibracao(total,
+        janela.bytesChave && janela.bytesChave[i], quadros,
+        janela.nChaves || 1));
     const entregueBaixo = equivalentes[0] * 8 /
       (quadros / QUADROS_POR_SEGUNDO) / 1000000;
     const entregueAlto = equivalentes[equivalentes.length - 1] * 8 /
@@ -3054,6 +3059,178 @@ export function janelasCalibracaoTaxaVideo(totalQuadros, vinheta = null) {
     representaFim: Math.round((i + 1) * totalQuadros / inicios.length) }));
 }
 
+
+// Entrega equivalente de uma janela no ritmo de quadro-chave da
+// peça, generalizada para qualquer número de quadros e de chaves:
+// a chave média conta uma vez a cada sessenta quadros e o quadro
+// comum médio conta o restante. Para vinte e quatro quadros e uma
+// chave, é algebricamente a correção vigente; para dezesseis
+// quadros, ou para a janela estendida com duas chaves, mantém o
+// mesmo alvo de estimativa sem viés de janela curta.
+export function entregaJanelaCalibracao(bytes, bytesChave, quadros,
+    nChaves = 1) {
+  if (![bytes, quadros].every(Number.isFinite) || bytes <= 0 ||
+      quadros <= 0) return 0;
+  const chaves = Number.isFinite(nChaves) && nChaves > 0
+    ? Math.min(nChaves, quadros) : 1;
+  const chave = Number.isFinite(bytesChave) && bytesChave > 0 &&
+      bytesChave < bytes ? bytesChave : 0;
+  if (!chave || quadros <= chaves) return bytes;
+  const chaveMedia = chave / chaves;
+  const comumMedio = (bytes - chave) / (quadros - chaves);
+  return (chaveMedia / 60 + comumMedio * 23 / 24) * quadros;
+}
+
+function estatisticaCalibracao(valores) {
+  const limpos = valores.filter(Number.isFinite);
+  if (!limpos.length) return { media: 0, desvio: 0, cv: Infinity,
+    minimo: 0, maximo: 0 };
+  const media = limpos.reduce((t, v) => t + v, 0) / limpos.length;
+  const desvio = Math.sqrt(limpos.reduce((t, v) =>
+    t + (v - media) ** 2, 0) / limpos.length);
+  return { media, desvio, cv: media > 0 ? desvio / media : Infinity,
+    minimo: Math.min(...limpos), maximo: Math.max(...limpos) };
+}
+
+// Decisão pura da parada antecipada: todos os critérios precisam
+// passar; cada falha entra nomeada em motivos e a calibragem
+// estende até a amostra completa. Estabilidade matemática sozinha
+// não basta: estrutura, representatividade temporal, heterogeneidade
+// entre janelas, volatilidade dentro da janela e fração de chave
+// também governam.
+export function decidirParadaCalibracaoAdaptativa(janelasDetalhe,
+    taxasSolicitadasBps, preset = null) {
+  const escolhido = presetSaida(preset);
+  const motivos = [];
+  const janelas = Array.isArray(janelasDetalhe) ? janelasDetalhe : [];
+  const conteudo = janelas.filter((j) => j.tipo !== 'vinheta');
+  const vinheta = janelas.find((j) => j.tipo === 'vinheta') || null;
+  if (janelas.length !== CALIBRACAO_JANELAS || !conteudo.length ||
+      conteudo[0].inicio !== 0) motivos.push('estrutura-incompleta');
+  if (conteudo.some((j) => j.quadros !== CALIBRACAO_QUADROS_INICIAIS) ||
+      (vinheta && vinheta.quadros !== CALIBRACAO_QUADROS_POR_JANELA)) {
+    motivos.push('amostra-inicial-divergente');
+  }
+  const taxas = Array.isArray(taxasSolicitadasBps)
+    ? taxasSolicitadasBps : escolhido.calibracaoTaxasSolicitadasBps;
+  const razaoPedidos = taxas[taxas.length - 1] / taxas[0];
+  const entrega = (j, i) => entregaJanelaCalibracao(j.bytes[i],
+    j.bytesChave && j.bytesChave[i], j.quadros, j.nChaves || 1) * 8 /
+    (j.quadros / QUADROS_POR_SEGUNDO) / 1000000;
+  const expoenteDe = (lista) => {
+    let baixo = 0; let alto = 0; let peso = 0;
+    for (const j of lista) {
+      const representa = Math.max(0,
+        (j.representaFim || 0) - (j.representaInicio || 0)) || j.quadros;
+      baixo += entrega(j, 0) * representa;
+      alto += entrega(j, j.bytes.length - 1) * representa;
+      peso += representa;
+    }
+    if (!(baixo > 0) || !(alto > 0) || !(razaoPedidos > 1)) return NaN;
+    return Math.log((alto / peso) / (baixo / peso)) /
+      Math.log(razaoPedidos);
+  };
+  const solicitacaoDe = (lista) => {
+    let baixo = 0; let peso = 0;
+    for (const j of lista) {
+      const representa = Math.max(0,
+        (j.representaFim || 0) - (j.representaInicio || 0)) || j.quadros;
+      baixo += entrega(j, 0) * representa; peso += representa;
+    }
+    const expoente = expoenteDe(lista);
+    if (!(baixo > 0) || !(peso > 0) || !(expoente > 0)) return NaN;
+    return taxas[0] / 1000000 * Math.pow(
+      escolhido.taxaVideoAlvoCalibracaoMbps / (baixo / peso),
+      1 / Math.min(1, Math.max(0.25, expoente)));
+  };
+  const expoenteBruto = expoenteDe(janelas);
+  if (!(expoenteBruto >= 0.72 && expoenteBruto <= 1.05)) {
+    motivos.push('expoente-fora-da-faixa');
+  }
+  const solicitacao = solicitacaoDe(janelas);
+  if (!(solicitacao >= escolhido.solicitacaoMinimaMbps * 1.05 &&
+      solicitacao <= escolhido.solicitacaoMaximaMbps * 0.95)) {
+    motivos.push('solicitacao-na-margem');
+  }
+  const entregasBaixas = conteudo.map((j) => entrega(j, 0));
+  const heterogeneidade = estatisticaCalibracao(entregasBaixas);
+  if (!(heterogeneidade.cv <= 0.30) ||
+      !(heterogeneidade.maximo / heterogeneidade.minimo <= 2.2)) {
+    motivos.push('conteudo-heterogeneo');
+  }
+  const expoentesJanela = conteudo.map((j) => expoenteDe([j]));
+  const dispersaoExpoente = estatisticaCalibracao(expoentesJanela);
+  if (!(dispersaoExpoente.desvio <= 0.12) ||
+      !(dispersaoExpoente.maximo - dispersaoExpoente.minimo <= 0.45) ||
+      expoentesJanela.some((e) => !(e >= 0.20 && e <= 1.15))) {
+    motivos.push('expoente-instavel-entre-janelas');
+  }
+  const pares = conteudo.filter((_, i) => i % 2 === 0);
+  const impares = conteudo.filter((_, i) => i % 2 === 1);
+  const metade = Math.ceil(conteudo.length / 2);
+  const diferenca = (a, b) => {
+    const sa = solicitacaoDe(a); const sb = solicitacaoDe(b);
+    return sa > 0 && sb > 0 ? Math.abs(sa - sb) / ((sa + sb) / 2) : Infinity;
+  };
+  const diferencaParImpar = diferenca(pares, impares);
+  const diferencaMetades = diferenca(conteudo.slice(0, metade),
+    conteudo.slice(metade));
+  if (!(diferencaParImpar <= 0.08)) motivos.push('subconjuntos-divergentes');
+  if (!(diferencaMetades <= 0.10)) motivos.push('metades-divergentes');
+  const quadrosP = conteudo.flatMap((j) =>
+    Array.isArray(j.bytesQuadrosComuns) ? j.bytesQuadrosComuns : []);
+  const volatilidade = estatisticaCalibracao(quadrosP);
+  if (quadrosP.length < conteudo.length * 8 ||
+      !(volatilidade.cv <= 0.22)) {
+    motivos.push('volatilidade-dentro-da-janela');
+  }
+  let primeiros = []; let ultimos = [];
+  for (const j of conteudo) {
+    const lista = Array.isArray(j.bytesQuadrosComuns)
+      ? j.bytesQuadrosComuns : [];
+    primeiros.push(...lista.slice(0, 3));
+    ultimos.push(...lista.slice(-4));
+  }
+  const mediaPrimeiros = estatisticaCalibracao(primeiros).media;
+  const mediaUltimos = estatisticaCalibracao(ultimos).media;
+  const tendencia = mediaPrimeiros > 0
+    ? mediaUltimos / mediaPrimeiros : Infinity;
+  if (!(tendencia >= 0.94 && tendencia <= 1.06)) {
+    motivos.push('tendencia-dentro-da-janela');
+  }
+  let fracaoChaveMaxima = 0;
+  for (const j of janelas) {
+    for (let i = 0; i < j.bytes.length; i++) {
+      const fracao = j.bytes[i] > 0
+        ? (j.bytesChave[i] || 0) / j.bytes[i] : 1;
+      fracaoChaveMaxima = Math.max(fracaoChaveMaxima, fracao);
+      if (fracao > 0.65) motivos.push('quadro-chave-dominante');
+    }
+  }
+  if (vinheta) {
+    const expoenteVinheta = expoenteDe([vinheta]);
+    if (!(expoenteVinheta >= 0.72 && expoenteVinheta <= 1.05)) {
+      motivos.push('vinheta-fora-da-faixa');
+    }
+  }
+  const motivosUnicos = [...new Set(motivos)];
+  return { pararCedo: motivosUnicos.length === 0,
+    motivos: motivosUnicos,
+    criterios: {
+      expoenteBruto: Number.isFinite(expoenteBruto)
+        ? Number(expoenteBruto.toFixed(4)) : null,
+      solicitacaoMbps: Number.isFinite(solicitacao)
+        ? Number(solicitacao.toFixed(3)) : null,
+      cvConteudo: Number(heterogeneidade.cv.toFixed(4)),
+      desvioExpoenteJanelas: Number(dispersaoExpoente.desvio.toFixed(4)),
+      diferencaParImpar: Number(diferencaParImpar.toFixed(4)),
+      diferencaMetades: Number(diferencaMetades.toFixed(4)),
+      cvQuadrosComuns: Number(volatilidade.cv.toFixed(4)),
+      tendenciaQuadrosComuns: Number(tendencia.toFixed(4)),
+      fracaoChaveMaxima: Number(fracaoChaveMaxima.toFixed(4)),
+    } };
+}
+
 // Solicitação da vinheta limitada pelo alvo: dos dois pontos
 // medidos dentro dela sai a curva dela, e dela a solicitação que
 // entrega perto do alvo da calibragem — independente do déficit
@@ -3081,10 +3258,8 @@ export function taxaSolicitadaVinhetaDaCalibracao(janelaDetalhe,
   const pontos = bytes.map((total, i) => {
     const chave = janelaDetalhe.bytesChave &&
       janelaDetalhe.bytesChave[i];
-    const equivalentes = Number.isFinite(chave) && chave > 0 &&
-        chave < total
-      ? total - chave * (1 - Math.min(1, quadros / 60))
-      : total;
+    const equivalentes = entregaJanelaCalibracao(total, chave,
+      quadros, janelaDetalhe.nChaves || 1);
     return { solicitadaMbps: taxasSolicitadasBps[i] / 1000000,
       entregueMbps: equivalentes * 8 /
         (quadros / QUADROS_POR_SEGUNDO) / 1000000 };
@@ -3218,7 +3393,23 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
     renderizador && renderizador.pacote && renderizador.pacote.linha,
     totalQuadros);
   const janelas = janelasCalibracaoTaxaVideo(totalQuadros, vinheta);
-  const totalAmostra = janelas.reduce((t, j) => t + j.quadros, 0);
+  const totalCompleto = janelas.reduce((t, j) => t + j.quadros, 0);
+  // Adaptativo somente com as oito janelas completas: peça curta
+  // usa a amostra de sempre, sem economia que pague o risco.
+  const adaptativaAplicavel = janelas.length === CALIBRACAO_JANELAS &&
+    janelas.every((j) => j.quadros === CALIBRACAO_QUADROS_POR_JANELA);
+  const quadrosIniciais = janelas.map((j) => adaptativaAplicavel &&
+      j.tipo !== 'vinheta' ? CALIBRACAO_QUADROS_INICIAIS : j.quadros);
+  const totalInicial = quadrosIniciais.reduce((t, q) => t + q, 0);
+  let totalAmostra = totalInicial;
+  const adaptativa = { identificacao:
+      IDENTIFICACAO_ETAPA5_CALIBRAGEM_ADAPTATIVA,
+    aplicavel: adaptativaAplicavel, quadrosInicial: totalInicial,
+    quadrosFinal: totalInicial, parouCedo: false, estendeu: false,
+    motivos: adaptativaAplicavel ? [] : ['amostra-completa-sem-adaptativo'],
+    criterios: null, decisaoMs: 0, esperaDecisaoMs: 0 };
+  const segmentos = []; // {janela, inicio, quadros} na ordem do fluxo
+  const nChavesPorJanela = janelas.map(() => 0);
   if (!totalAmostra) { concluirInstrumentacaoCalibracao(); return null; }
   const inicioSondagensCalibracao = performance.now();
   const sondagens = await Promise.all(
@@ -3236,7 +3427,9 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
   const medidores = sondagens.map((config) => {
     const medidor = { config, bytes: 0, bytesChave: 0, quadros: 0,
       bytesPorJanela: janelas.map(() => 0),
-      bytesChavePorJanela: janelas.map(() => 0), codificador: null };
+      bytesChavePorJanela: janelas.map(() => 0),
+      bytesQuadrosComunsPorJanela: janelas.map(() => []),
+      codificador: null };
     medidor.codificador = new VideoEncoder({
       output: (chunk) => {
         medidor.bytes += chunk.byteLength;
@@ -3245,12 +3438,16 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
         const indiceAmostra = Math.round(
           chunk.timestamp * QUADROS_POR_SEGUNDO / 1000000);
         let acumulado = 0;
-        for (let j = 0; j < janelas.length; j++) {
-          acumulado += janelas[j].quadros;
+        for (const segmento of segmentos) {
+          acumulado += segmento.quadros;
           if (indiceAmostra < acumulado) {
+            const j = segmento.janela;
             medidor.bytesPorJanela[j] += chunk.byteLength;
             if (chunk.type === 'key') {
               medidor.bytesChavePorJanela[j] += chunk.byteLength;
+            } else if (medidor === medidores[0]) {
+              medidor.bytesQuadrosComunsPorJanela[j]
+                .push(chunk.byteLength);
             }
             break;
           }
@@ -3270,30 +3467,23 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
     for (const medidor of medidores) {
       medidor.codificador.configure(medidor.config);
     }
-    for (const janela of janelas) {
-      for (let i = 0; i < janela.quadros; i++) {
+    const alimentarSegmento = async (indiceJanela, inicio, quadros) => {
+      const janela = janelas[indiceJanela];
+      segmentos.push({ janela: indiceJanela, quadros });
+      nChavesPorJanela[indiceJanela]++;
+      for (let i = 0; i < quadros; i++) {
         if (sinal && sinal.cancelado) throw new ErroCancelamento();
         if (erroCalibracao) throw erroCalibracao;
         if (ctx && ctx.setTransform) ctx.setTransform(1, 0, 0, 1, 0, 0);
-        // Vinheta em quadro cheio vai direta ao codificador, sem
-        // cópia de canvas; o restante da composição desenha como
-        // sempre.
         const inicioDesenhoCalibracao = performance.now();
         const direto = renderizador.quadroDireto
-          ? await renderizador.quadroDireto(janela.inicio + i, preset)
+          ? await renderizador.quadroDireto(inicio + i, preset)
           : null;
         if (!direto) {
-          await renderizador.desenhar(ctx, janela.inicio + i, preset);
+          await renderizador.desenhar(ctx, inicio + i, preset);
         }
         temposCalibracao.desenhoMs +=
           performance.now() - inicioDesenhoCalibracao;
-        // O mesmo quadro desenhado entra nos dois codificadores,
-        // num único VideoFrame: desenhar e fotografar o canvas é
-        // o custo, medir duas respostas do mesmo quadro é quase
-        // de graça. O alfa é descartado porque a composição é
-        // opaca em cada pixel — fundo pintado ou camadas opacas
-        // cobrindo o quadro — e o codificador não precisa
-        // converter um canal que não existe na entrega.
         const inicioCodificacaoCalibracao = performance.now();
         const quadroVideo = direto
           ? new VideoFrame(direto, {
@@ -3307,6 +3497,9 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
             });
         try {
           for (const medidor of medidores) {
+            // Cada segmento abre com quadro-chave: o quadro
+            // anterior no fluxo é de outra janela, e sem chave o
+            // resíduo seria de outra cena.
             medidor.codificador.encode(quadroVideo, { keyFrame: i === 0 });
             temposCalibracao.codificacoes++;
             const fila = medidor.codificador.encodeQueueSize || 0;
@@ -3332,6 +3525,57 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
             performance.now() - inicioEsperaCalibracao;
         }
       }
+    };
+    for (let j = 0; j < janelas.length; j++) {
+      await alimentarSegmento(j, janelas[j].inicio, quadrosIniciais[j]);
+    }
+    if (adaptativaAplicavel) {
+      // Drena as saídas antes de decidir, com teto declarado: se
+      // não drenarem, estende sem decidir — dúvida sempre estende.
+      const inicioDecisao = performance.now();
+      const limiteDreno = inicioDecisao + 2000;
+      while (medidores.some((m) => m.quadros < feitos) &&
+          performance.now() < limiteDreno && !erroCalibracao) {
+        if (sinal && sinal.cancelado) throw new ErroCancelamento();
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+      adaptativa.esperaDecisaoMs =
+        Math.round(performance.now() - inicioDecisao);
+      let decisao = null;
+      if (medidores.every((m) => m.quadros >= feitos) &&
+          !erroCalibracao) {
+        const detalheInicial = janelas.map((janela, j) => ({
+          inicio: janela.inicio, quadros: quadrosIniciais[j],
+          tipo: janela.tipo || 'conteudo',
+          representaInicio: janela.representaInicio,
+          representaFim: janela.representaFim, nChaves: 1,
+          bytes: medidores.map((m) => m.bytesPorJanela[j]),
+          bytesChave: medidores.map((m) => m.bytesChavePorJanela[j]),
+          bytesQuadrosComuns:
+            medidores[0].bytesQuadrosComunsPorJanela[j] }));
+        decisao = decidirParadaCalibracaoAdaptativa(detalheInicial,
+          medidores.map((m) => m.config.bitrate), preset);
+      }
+      adaptativa.decisaoMs =
+        Math.round(performance.now() - inicioDecisao);
+      if (decisao && decisao.pararCedo) {
+        adaptativa.parouCedo = true;
+        adaptativa.criterios = decisao.criterios;
+      } else {
+        adaptativa.estendeu = true;
+        adaptativa.motivos = decisao ? decisao.motivos
+          : ['saidas-nao-drenaram-no-teto'];
+        adaptativa.criterios = decisao ? decisao.criterios : null;
+        totalAmostra = totalCompleto;
+        for (let j = 0; j < janelas.length; j++) {
+          const restantes = janelas[j].quadros - quadrosIniciais[j];
+          if (restantes > 0) {
+            await alimentarSegmento(j,
+              janelas[j].inicio + quadrosIniciais[j], restantes);
+          }
+        }
+      }
+      adaptativa.quadrosFinal = feitos;
     }
     const inicioFechoCalibracao = performance.now();
     for (const medidor of medidores) await medidor.codificador.flush();
@@ -3350,11 +3594,14 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
       performance.now() - inicioFechoCalibracao;
     concluirInstrumentacaoCalibracao();
   }
+  const quadrosFinais = janelas.map((janela, j) =>
+    adaptativa.parouCedo ? quadrosIniciais[j] : janela.quadros);
   const janelasDetalhe = janelas.map((janela, j) => ({
-    inicio: janela.inicio, quadros: janela.quadros,
+    inicio: janela.inicio, quadros: quadrosFinais[j],
     tipo: janela.tipo || 'conteudo',
     representaInicio: janela.representaInicio,
     representaFim: janela.representaFim,
+    nChaves: nChavesPorJanela[j] || 1,
     bytes: medidores.map((m) => m.bytesPorJanela[j]),
     bytesChave: medidores.map((m) => m.bytesChavePorJanela[j]) }));
   // Curva ponderada pelo trecho que cada janela representa, com
@@ -3368,10 +3615,8 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
     (total, janela) => {
       const bytesJanela = janela.bytes[indiceMedidor];
       const chave = janela.bytesChave[indiceMedidor];
-      const equivalentes = Number.isFinite(chave) && chave > 0 &&
-          chave < bytesJanela
-        ? bytesJanela - chave * (1 - Math.min(1, janela.quadros / 60))
-        : bytesJanela;
+      const equivalentes = entregaJanelaCalibracao(bytesJanela,
+        chave, janela.quadros, janela.nChaves || 1);
       const representa = Math.max(0,
         janela.representaFim - janela.representaInicio);
       return total + equivalentes * representa / janela.quadros;
@@ -3398,7 +3643,8 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
     faixaTaxaVideoMbps: [preset.taxaVideoMinimaMbps,
       preset.taxaVideoMaximaMbps],
     taxasSolicitadasCalibracaoBps: medidores.map((m) => m.config.bitrate),
-    janelas: janelas.length, quadrosAmostra: totalAmostra,
+    janelas: janelas.length, quadrosAmostra: feitos,
+    adaptativa,
     quadrosEntregues: medidores.map((m) => m.quadros),
     janelasDetalhe,
     vinheta: vinheta && limiteVinheta ? {
@@ -5268,6 +5514,8 @@ export const IDENTIFICACAO_INSTRUMENTACAO_ETAPA1 =
   'otimizacao-desempenho-etapa1-instrumentacao';
 export const IDENTIFICACAO_ETAPA2_INICIALIZACAO =
   'otimizacao-desempenho-etapa2-inicializacao';
+export const IDENTIFICACAO_ETAPA5_CALIBRAGEM_ADAPTATIVA =
+  'otimizacao-desempenho-etapa5-calibragem-adaptativa';
 export function criarInstrumentacaoDesempenho(opcoes = {}) {
   const agora = opcoes.agora || (() => performance.now());
   const origemMs = Number.isFinite(opcoes.origemMs) ? opcoes.origemMs : agora();
@@ -5335,6 +5583,7 @@ export function criarInstrumentacaoDesempenho(opcoes = {}) {
     return {
       identificacao: IDENTIFICACAO_INSTRUMENTACAO_ETAPA1,
       identificacaoEtapa2: IDENTIFICACAO_ETAPA2_INICIALIZACAO,
+      identificacaoEtapa5: IDENTIFICACAO_ETAPA5_CALIBRAGEM_ADAPTATIVA,
       versaoOrigem: '0.11.1',
       tempoParedeMs,
       tempoExclusivoMs,

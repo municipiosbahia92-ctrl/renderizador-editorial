@@ -956,7 +956,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.3');
+  assert.equal(VERSAO_APLICATIVO, '0.11.4');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2621,17 +2621,17 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.3');
+  assert.equal(VERSAO_APLICATIVO, '0.11.4');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.3' });
+    { versao: '0.11.4' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.3/, nome);
-    assert.doesNotMatch(conteudo, /0\.11\.2/, nome);
+    assert.match(conteudo, /0\.11\.4/, nome);
+    assert.doesNotMatch(conteudo, /0\.11\.3/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.3/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.3/);
+    /renderizador-editorial-v0\.11\.4/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.4/);
 });
 
 
@@ -2653,7 +2653,7 @@ test('instrumentação da etapa 1 separa parede, exclusivo, acumulado e espera',
   assert.equal(resumo.identificacao,
     IDENTIFICACAO_INSTRUMENTACAO_ETAPA1);
   assert.equal(resumo.versaoOrigem, '0.11.1');
-  assert.equal(VERSAO_APLICATIVO, '0.11.3');
+  assert.equal(VERSAO_APLICATIVO, '0.11.4');
   assert.equal(resumo.tempoParedeMs, 700);
   assert.equal(resumo.tempoExclusivoMs, 600);
   assert.equal(resumo.ociosidadeOuOutroMs, 100);
@@ -2736,4 +2736,50 @@ test('capas preparadas em paralelo guardam a ordem declarada', async () => {
   assert.deepEqual(capas.map((c) => c.campo), ['feed', 'stories']);
   // As duas começaram antes de qualquer uma terminar: paralelo.
   assert.deepEqual(ordem.slice(0, 2), ['inicio:feed', 'inicio:stories']);
+});
+
+import { entregaJanelaCalibracao, decidirParadaCalibracaoAdaptativa,
+  IDENTIFICACAO_ETAPA5_CALIBRAGEM_ADAPTATIVA } from '../nucleo.js';
+
+function janelaAdaptativaTeste(indice, fator = 1, expoente = 0.85) {
+  const quadros = 16;
+  const bytesDe = (mbps) => Math.round(mbps * 1000000 *
+    (quadros / 30) / 8);
+  const baixo = bytesDe(8 * fator);
+  const alto = bytesDe(8 * fator * Math.pow(3, expoente));
+  return { inicio: indice === 0 ? 0 : indice * 200, quadros,
+    tipo: 'conteudo', representaInicio: indice * 200,
+    representaFim: (indice + 1) * 200, nChaves: 1,
+    bytes: [baixo, alto],
+    bytesChave: [Math.round(baixo * 0.2), Math.round(alto * 0.2)],
+    bytesQuadrosComuns: Array.from({ length: 15 },
+      () => Math.round(baixo * 0.8 / 15)) };
+}
+
+test('etapa 5 correção de chave generalizada igual à vigente em 24/1', () => {
+  assert.equal(entregaJanelaCalibracao(2400, 600, 24, 1),
+    2400 - 600 * (1 - 24 / 60));
+  assert.ok(entregaJanelaCalibracao(1600, 400, 16, 1) > 0);
+  assert.equal(IDENTIFICACAO_ETAPA5_CALIBRAGEM_ADAPTATIVA,
+    'otimizacao-desempenho-etapa5-calibragem-adaptativa');
+});
+
+test('etapa 5 para cedo só com precisão e representatividade juntas', () => {
+  const homogeneas = Array.from({ length: 8 },
+    (_, i) => janelaAdaptativaTeste(i));
+  const decisao = decidirParadaCalibracaoAdaptativa(homogeneas,
+    [16000000, 48000000], 'full-hd');
+  assert.equal(decisao.pararCedo, true, JSON.stringify(decisao));
+  const heterogeneas = Array.from({ length: 8 },
+    (_, i) => janelaAdaptativaTeste(i, i % 2 ? 2.4 : 0.5));
+  const recusada = decidirParadaCalibracaoAdaptativa(heterogeneas,
+    [16000000, 48000000], 'full-hd');
+  assert.equal(recusada.pararCedo, false);
+  assert.ok(recusada.motivos.length > 0);
+  const expoenteBaixo = Array.from({ length: 8 },
+    (_, i) => janelaAdaptativaTeste(i, 1, 0.52));
+  const estende = decidirParadaCalibracaoAdaptativa(expoenteBaixo,
+    [16000000, 48000000], 'full-hd');
+  assert.equal(estende.pararCedo, false);
+  assert.ok(estende.motivos.includes('expoente-fora-da-faixa'));
 });
