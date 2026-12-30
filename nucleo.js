@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.11.1';
+export const VERSAO_APLICATIVO = '0.11.2';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -3183,13 +3183,44 @@ export function taxaSolicitadaDaCalibracao(medicao) {
 // acontecendo, sem o vídeo aparecer.
 async function calibrarTaxaVideoPreRenderizacao(opcoes) {
   const { renderizador, totalQuadros, sinal, aoProgressoCalibracao } = opcoes;
+  const inicioCalibracaoInstrumentacao = performance.now();
+  const temposCalibracao = { sondagensMs: 0, desenhoMs: 0,
+    codificacaoMs: 0, esperaFilaMs: 0, fechoMs: 0, quadrosAmostra: 0,
+    codificacoes: 0, filaMaxima: 0, filaSomaAmostras: 0,
+    filaAmostras: 0 };
+  const concluirInstrumentacaoCalibracao = () => {
+    if (!opcoes.aoInstrumentacaoCalibracao) return;
+    const paredeMs = performance.now() - inicioCalibracaoInstrumentacao;
+    const soma = temposCalibracao.sondagensMs + temposCalibracao.desenhoMs +
+      temposCalibracao.codificacaoMs + temposCalibracao.esperaFilaMs +
+      temposCalibracao.fechoMs;
+    try {
+      opcoes.aoInstrumentacaoCalibracao({
+        paredeMs: Math.round(paredeMs),
+        sondagensMs: Math.round(temposCalibracao.sondagensMs),
+        desenhoMs: Math.round(temposCalibracao.desenhoMs),
+        codificacaoMs: Math.round(temposCalibracao.codificacaoMs),
+        esperaFilaMs: Math.round(temposCalibracao.esperaFilaMs),
+        fechoMs: Math.round(temposCalibracao.fechoMs),
+        outroMs: Math.max(0, Math.round(paredeMs - soma)),
+        quadrosAmostra: temposCalibracao.quadrosAmostra,
+        codificacoes: temposCalibracao.codificacoes,
+        filaMaxima: temposCalibracao.filaMaxima,
+        filaMedia: temposCalibracao.filaAmostras
+          ? Number((temposCalibracao.filaSomaAmostras /
+            temposCalibracao.filaAmostras).toFixed(2)) : null,
+        filaAmostras: temposCalibracao.filaAmostras,
+      });
+    } catch (_) { /* instrumentação nunca interrompe a calibragem */ }
+  };
   const preset = presetSaida(opcoes.preset);
   const vinheta = faixaVinhetaDaLinha(
     renderizador && renderizador.pacote && renderizador.pacote.linha,
     totalQuadros);
   const janelas = janelasCalibracaoTaxaVideo(totalQuadros, vinheta);
   const totalAmostra = janelas.reduce((t, j) => t + j.quadros, 0);
-  if (!totalAmostra) return null;
+  if (!totalAmostra) { concluirInstrumentacaoCalibracao(); return null; }
+  const inicioSondagensCalibracao = performance.now();
   const sondagens = await Promise.all(
     preset.calibracaoTaxasSolicitadasBps.map((taxa) => sondarConfiguracao(
       typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined,
@@ -3197,7 +3228,10 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
       `calibragem da taxa de vídeo em ${preset.nome}`,
       `H.264 ${preset.largura} × ${preset.altura} para medir a ` +
         'resposta deste conteúdo à taxa solicitada',
-      preset.id === '4k' ? 'renderizar em Full HD' : ROTA_SERVIDOR)));
+      preset.id === '4k' ? 'renderizar em Full HD' : ROTA_SERVIDOR,
+      opcoes.aoSondagem)));
+  temposCalibracao.sondagensMs =
+    performance.now() - inicioSondagensCalibracao;
   let erroCalibracao = null;
   const medidores = sondagens.map((config) => {
     const medidor = { config, bytes: 0, bytesChave: 0, quadros: 0,
@@ -3244,12 +3278,15 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
         // Vinheta em quadro cheio vai direta ao codificador, sem
         // cópia de canvas; o restante da composição desenha como
         // sempre.
+        const inicioDesenhoCalibracao = performance.now();
         const direto = renderizador.quadroDireto
           ? await renderizador.quadroDireto(janela.inicio + i, preset)
           : null;
         if (!direto) {
           await renderizador.desenhar(ctx, janela.inicio + i, preset);
         }
+        temposCalibracao.desenhoMs +=
+          performance.now() - inicioDesenhoCalibracao;
         // O mesmo quadro desenhado entra nos dois codificadores,
         // num único VideoFrame: desenhar e fotografar o canvas é
         // o custo, medir duas respostas do mesmo quadro é quase
@@ -3257,6 +3294,7 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
         // opaca em cada pixel — fundo pintado ou camadas opacas
         // cobrindo o quadro — e o codificador não precisa
         // converter um canal que não existe na entrega.
+        const inicioCodificacaoCalibracao = performance.now();
         const quadroVideo = direto
           ? new VideoFrame(direto, {
               timestamp: Math.round(feitos * 1000000 / QUADROS_POR_SEGUNDO),
@@ -3270,28 +3308,47 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
         try {
           for (const medidor of medidores) {
             medidor.codificador.encode(quadroVideo, { keyFrame: i === 0 });
+            temposCalibracao.codificacoes++;
+            const fila = medidor.codificador.encodeQueueSize || 0;
+            temposCalibracao.filaMaxima =
+              Math.max(temposCalibracao.filaMaxima, fila);
+            temposCalibracao.filaSomaAmostras += fila;
+            temposCalibracao.filaAmostras++;
           }
         } finally {
           quadroVideo.close();
         }
+        temposCalibracao.codificacaoMs +=
+          performance.now() - inicioCodificacaoCalibracao;
         feitos++;
+        temposCalibracao.quadrosAmostra = feitos;
         if (aoProgressoCalibracao) {
           aoProgressoCalibracao(feitos, totalAmostra);
         }
         for (const medidor of medidores) {
+          const inicioEsperaCalibracao = performance.now();
           await aguardarFila(medidor.codificador, 6, sinal);
+          temposCalibracao.esperaFilaMs +=
+            performance.now() - inicioEsperaCalibracao;
         }
       }
     }
+    const inicioFechoCalibracao = performance.now();
     for (const medidor of medidores) await medidor.codificador.flush();
+    temposCalibracao.fechoMs +=
+      performance.now() - inicioFechoCalibracao;
     if (erroCalibracao) throw erroCalibracao;
   } finally {
+    const inicioFechoCalibracao = performance.now();
     for (const medidor of medidores) {
       try { medidor.codificador.close(); } catch (_) { /* já fechado */ }
     }
     if (renderizador && renderizador.gradientes) {
       renderizador.gradientes.clear();
     }
+    temposCalibracao.fechoMs +=
+      performance.now() - inicioFechoCalibracao;
+    concluirInstrumentacaoCalibracao();
   }
   const janelasDetalhe = janelas.map((janela, j) => ({
     inicio: janela.inicio, quadros: janela.quadros,
@@ -3374,15 +3431,29 @@ export function configuracoesAudioCandidatas(taxaSolicitadaBps = TAXA_AUDIO_BPS)
 }
 
 async function sondarConfiguracao(Classe, candidatas, item, vigente,
-    rota = ROTA_SERVIDOR) {
+    rota = ROTA_SERVIDOR, observador = null) {
+  const inicioSondagem = performance.now();
+  let tentativas = 0;
+  const registrarSondagem = (aceita) => {
+    if (!observador) return;
+    try {
+      observador({ rotulo: item,
+        duracaoMs: Math.round(performance.now() - inicioSondagem),
+        candidatasTentadas: tentativas, aceita });
+    } catch (_) { /* instrumentação nunca interrompe a sondagem */ }
+  };
   if (typeof Classe === 'undefined') {
     throw new ErroPacote([defeito(item, 'WebCodecs indisponível', vigente,
       'abrir o aplicativo no Safari atualizado ou renderizar no servidor')]);
   }
   for (const candidata of candidatas) {
+    tentativas++;
     try {
       const resultado = await Classe.isConfigSupported(candidata);
-      if (resultado.supported) return { ...candidata, ...(resultado.config || {}) };
+      if (resultado.supported) {
+        registrarSondagem(true);
+        return { ...candidata, ...(resultado.config || {}) };
+      }
     } catch (_) { /* configuração recusada na sondagem; tenta a seguinte */ }
   }
   // Sem os campos opcionais, para aparelhos que recusam a declaração
@@ -3391,11 +3462,16 @@ async function sondarConfiguracao(Classe, candidatas, item, vigente,
     const essencial = { ...candidata };
     delete essencial.colorSpace;
     delete essencial.latencyMode;
+    tentativas++;
     try {
       const resultado = await Classe.isConfigSupported(essencial);
-      if (resultado.supported) return { ...essencial, ...(resultado.config || {}) };
+      if (resultado.supported) {
+        registrarSondagem(true);
+        return { ...essencial, ...(resultado.config || {}) };
+      }
     } catch (_) { /* segue para a seguinte */ }
   }
+  registrarSondagem(false);
   throw new ErroPacote([defeito(item,
     'nenhuma configuração aceita pelo aparelho', vigente, rota)]);
 }
@@ -5139,6 +5215,115 @@ function fasesRelatorioArredondadas(fases, paredeMs) {
   tempos.outroMs = Math.max(0, Math.round((paredeMs || 0) - soma));
   return tempos;
 }
+
+// Instrumentação complementar da etapa 1 da otimização de
+// desempenho (identificação própria, versão de origem 0.11.1):
+// somente mede e registra no relatório, sem mudar desenho,
+// codificação, escrita, conferência nem retomada. O mapa temporal
+// guarda as fases macroscópicas com início e término relativos ao
+// início da renderização; atividades repetidas por quadro entram
+// agregadas por duração, para o relatório não crescer com a peça.
+// Tempo de parede é o relógio total; tempo exclusivo é a união dos
+// intervalos das fases sequenciais do fluxo principal; tempo
+// acumulado soma durações, inclusive simultâneas; espera soma os
+// intervalos em que o fluxo aguardou fila ou escrita; o restante
+// do relógio é ociosidade ou trabalho não instrumentado, nomeado
+// como tal, nunca como medição de núcleo do aparelho.
+export const IDENTIFICACAO_INSTRUMENTACAO_ETAPA1 =
+  'otimizacao-desempenho-etapa1-instrumentacao';
+export function criarInstrumentacaoDesempenho(opcoes = {}) {
+  const agora = opcoes.agora || (() => performance.now());
+  const origemMs = Number.isFinite(opcoes.origemMs) ? opcoes.origemMs : agora();
+  const fases = [];
+  const duracoesAgregadas = new Map();
+  const registrarIntervalo = (nome, inicioMs, fimMs, tipo = 'exclusiva') => {
+    if (!Number.isFinite(inicioMs) || !Number.isFinite(fimMs)) return null;
+    const inicioRelativo = Math.max(0, inicioMs - origemMs);
+    const fimRelativo = Math.max(inicioRelativo, fimMs - origemMs);
+    const fase = { nome, tipo,
+      inicioMs: Math.round(inicioRelativo),
+      fimMs: Math.round(fimRelativo),
+      duracaoMs: Math.round(fimRelativo - inicioRelativo) };
+    fases.push(fase);
+    return fase;
+  };
+  const iniciarFase = (nome, tipo = 'exclusiva') => {
+    const inicioMs = agora();
+    let encerrada = false;
+    return () => {
+      if (encerrada) return null;
+      encerrada = true;
+      return registrarIntervalo(nome, inicioMs, agora(), tipo);
+    };
+  };
+  const registrarDuracao = (nome, duracaoMs, tipo = 'atividade') => {
+    if (!Number.isFinite(duracaoMs) || duracaoMs < 0) return;
+    const atual = duracoesAgregadas.get(nome) ||
+      { nome, tipo, duracaoMs: 0, ocorrencias: 0 };
+    atual.duracaoMs += duracaoMs;
+    atual.ocorrencias++;
+    duracoesAgregadas.set(nome, atual);
+  };
+  const uniaoMs = (intervalos) => {
+    const ordenados = intervalos
+      .filter((i) => i.fimMs > i.inicioMs)
+      .sort((a, b) => a.inicioMs - b.inicioMs || a.fimMs - b.fimMs);
+    let total = 0; let inicio = null; let fim = null;
+    for (const intervalo of ordenados) {
+      if (inicio === null) { inicio = intervalo.inicioMs; fim = intervalo.fimMs; }
+      else if (intervalo.inicioMs <= fim) fim = Math.max(fim, intervalo.fimMs);
+      else { total += fim - inicio; inicio = intervalo.inicioMs; fim = intervalo.fimMs; }
+    }
+    if (inicio !== null) total += fim - inicio;
+    return total;
+  };
+  const resumo = (fimMs = agora()) => {
+    const tempoParedeMs = Math.max(0, Math.round(fimMs - origemMs));
+    const fasesOrdenadas = [...fases].sort((a, b) =>
+      a.inicioMs - b.inicioMs || a.fimMs - b.fimMs);
+    const exclusivas = fasesOrdenadas.filter((f) => f.tipo === 'exclusiva');
+    const tempoExclusivoMs = uniaoMs(exclusivas);
+    const agregadas = [...duracoesAgregadas.values()].map((d) => ({
+      nome: d.nome, tipo: d.tipo,
+      duracaoMs: Math.round(d.duracaoMs), ocorrencias: d.ocorrencias }));
+    const somaFasesMs = fasesOrdenadas.reduce((t, f) => t + f.duracaoMs, 0);
+    const somaAgregadasMs = agregadas.reduce((t, d) => t + d.duracaoMs, 0);
+    const tempoAcumuladoAtividadesMs = somaFasesMs + somaAgregadasMs;
+    const tempoAguardandoOperacaoMs =
+      fasesOrdenadas.filter((f) => f.tipo === 'espera')
+        .reduce((t, f) => t + f.duracaoMs, 0) +
+      agregadas.filter((d) => d.tipo === 'espera')
+        .reduce((t, d) => t + d.duracaoMs, 0);
+    const ociosidadeOuOutroMs = Math.max(0, tempoParedeMs - tempoExclusivoMs);
+    return {
+      identificacao: IDENTIFICACAO_INSTRUMENTACAO_ETAPA1,
+      versaoOrigem: '0.11.1',
+      tempoParedeMs,
+      tempoExclusivoMs,
+      tempoAcumuladoAtividadesMs,
+      tempoAguardandoOperacaoMs,
+      ociosidadeOuOutroMs,
+      sobreposicaoMs: Math.max(0,
+        tempoAcumuladoAtividadesMs - uniaoMs(fasesOrdenadas) -
+        somaAgregadasMs),
+      coberturaExclusivaPercentual: tempoParedeMs > 0
+        ? Number((tempoExclusivoMs * 100 / tempoParedeMs).toFixed(2)) : null,
+      margemFechamentoMs: ociosidadeOuOutroMs,
+      mapaTemporalFases: fasesOrdenadas,
+      atividadesAgregadas: agregadas,
+      definicoes: {
+        tempoParedeMs: 'relógio do início da renderização ao fecho desta medição',
+        tempoExclusivoMs: 'união dos intervalos das fases sequenciais do fluxo principal, sem contar sobreposição duas vezes',
+        tempoAcumuladoAtividadesMs: 'soma das durações das fases e das atividades agregadas, inclusive simultâneas',
+        tempoAguardandoOperacaoMs: 'soma das esperas medidas de fila e de escrita',
+        ociosidadeOuOutroMs: 'parede menos fases exclusivas: ociosidade do fluxo principal ou trabalho não instrumentado',
+        sobreposicaoMs: 'parte das fases do mapa que correu ao mesmo tempo que outra fase do mapa',
+      },
+    };
+  };
+  return { registrarIntervalo, iniciarFase, registrarDuracao, resumo };
+}
+
 export function cenasRelatorio(linha, totalQuadros) {
   const camadas = linha && Array.isArray(linha.camadas) ? linha.camadas : [];
   const cenas = camadas
@@ -5508,13 +5693,31 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   }
   const quadroInicial = retomada ? retomada.proximoQuadro : 0;
   const inicio = performance.now();
+  const instrumentacao = criarInstrumentacaoDesempenho({ origemMs: inicio });
+  const sondagensInstrumentacao = [];
+  const aoSondagemInstrumentacao = (sondagem) => {
+    sondagensInstrumentacao.push(sondagem);
+    instrumentacao.registrarDuracao(
+      `sondagem:${sondagem.rotulo}`, sondagem.duracaoMs);
+  };
+  let temposCalibracaoInstrumentacao = null;
+  const filaVideoInstrumentacao = { maxima: 0, somaAmostras: 0,
+    amostras: 0, tetoVigente: 8 };
+  const montagemInstrumentacao = { operacoesLeitura: 0,
+    operacoesEscritaTrechos: 0, bytesLidos: 0, bytesEscritosTrechos: 0,
+    partes: 0, trechoBytes: 1024 * 1024 };
+  let capasInstrumentacao = { tempoMs: 0, quantidade: 0 };
   const criadoEm = (retomada && retomada.criadoEm) ||
     new Date().toISOString();
   const descritivos = metadadosDescritivosPacote(pacote);
   // Capas preparadas dos cartazes declarados, também na retomada:
   // o ponto guardado não guarda bytes de imagem, e as capas nascem
   // de novo dos cartazes do mesmo pacote.
+  const encerrarFaseCapas = instrumentacao.iniciarFase('preparacaoCapas');
   const capasPreparadas = await prepararCapasArquivo(pacote, descritivos);
+  const faseCapas = encerrarFaseCapas();
+  capasInstrumentacao = { tempoMs: faseCapas ? faseCapas.duracaoMs : 0,
+    quantidade: capasPreparadas.length };
   const metadadosArquivo = montarMetadadosArquivo(
     { ...descritivos, capas: capasPreparadas }, preset,
     (retomada && retomada.metadados &&
@@ -5621,15 +5824,20 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   if (!retomada) {
     relatorio.renderizacao.bytesSaidaEstimados = estimarBytesSaida(
       totalQuadros / QUADROS_POR_SEGUNDO, preset);
-    await sondarConfiguracao(
-      typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined,
-      configuracoesVideoCandidatas(preset.taxaVideoAlvoBps, preset),
-      `codificação de vídeo em ${preset.nome}`,
-      `H.264 ${preset.largura} × ${preset.altura}, ` +
-        `${preset.quadrosPorSegundo} fps, taxa de vídeo entre ` +
-        `${preset.taxaVideoMinimaMbps} e ` +
-        `${preset.taxaVideoMaximaMbps} Mbps em taxa constante`,
-      preset.id === '4k' ? 'renderizar em Full HD' : ROTA_SERVIDOR);
+    const encerrarSondagemInicial =
+      instrumentacao.iniciarFase('sondagemInicialVideo');
+    try {
+      await sondarConfiguracao(
+        typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined,
+        configuracoesVideoCandidatas(preset.taxaVideoAlvoBps, preset),
+        `codificação de vídeo em ${preset.nome}`,
+        `H.264 ${preset.largura} × ${preset.altura}, ` +
+          `${preset.quadrosPorSegundo} fps, taxa de vídeo entre ` +
+          `${preset.taxaVideoMinimaMbps} e ` +
+          `${preset.taxaVideoMaximaMbps} Mbps em taxa constante`,
+        preset.id === '4k' ? 'renderizar em Full HD' : ROTA_SERVIDOR,
+        aoSondagemInstrumentacao);
+    } finally { encerrarSondagemInicial(); }
   }
   // Calibragem pela pré-renderização, antes de qualquer quadro da
   // peça: janelas reais na resolução do preset, em duas taxas,
@@ -5642,12 +5850,17 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       !retomada.calibracaoTaxaVideo.falha
     ? retomada.calibracaoTaxaVideo : null;
   if (!retomada) {
+    const encerrarFaseCalibragem = instrumentacao.iniciarFase('calibragem');
     const inicioCalibracao = performance.now();
     progresso('calibrando', 0, 0,
       { calibracaoFracao: 0, calibracaoFeitos: 0, calibracaoTotal: 0 });
     try {
       calibracaoTaxaVideo = await calibrarTaxaVideoPreRenderizacao({
         renderizador, totalQuadros, sinal, preset,
+        aoSondagem: aoSondagemInstrumentacao,
+        aoInstrumentacaoCalibracao: (tempos) => {
+          temposCalibracaoInstrumentacao = tempos;
+        },
         aoProgressoCalibracao: (feitos, totalAmostra) => {
           progresso('calibrando', 0,
             totalAmostra ? feitos / totalAmostra : 0,
@@ -5669,6 +5882,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       }
       monitorAparelho.amostrar('apos-calibragem', quadroInicial,
         performance.now() - inicio);
+      encerrarFaseCalibragem();
     }
   }
   const expoenteResposta = calibracaoTaxaVideo &&
@@ -5679,21 +5893,29 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       ? retomada.expoenteResposta : EXPOENTE_RESPOSTA_PADRAO);
   const taxaVideoSolicitadaInicial = taxaVideoSolicitada;
   const ajustesTaxaVideo = [];
-  const [configVideo, configAudio] = await Promise.all([
-    sondarConfiguracao(
-      typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined,
-      configuracoesVideoCandidatas(taxaVideoSolicitada, preset),
-      `codificação de vídeo em ${preset.nome}`,
-      `H.264 ${preset.largura} × ${preset.altura}, ` +
-        `${preset.quadrosPorSegundo} fps, taxa de vídeo entre ` +
-        `${preset.taxaVideoMinimaMbps} e ` +
-        `${preset.taxaVideoMaximaMbps} Mbps em taxa constante`,
-      preset.id === '4k' ? 'renderizar em Full HD' : ROTA_SERVIDOR),
-    sondarConfiguracao(
-      typeof AudioEncoder !== 'undefined' ? AudioEncoder : undefined,
-      configuracoesAudioCandidatas(), 'codificação de áudio',
-      'AAC dual-mono, 48 kHz, 128 kbps em taxa constante'),
-  ]);
+  const encerrarSondagensRenderizacao =
+    instrumentacao.iniciarFase('sondagensRenderizacao');
+  let configVideo; let configAudio;
+  try {
+    [configVideo, configAudio] = await Promise.all([
+      sondarConfiguracao(
+        typeof VideoEncoder !== 'undefined' ? VideoEncoder : undefined,
+        configuracoesVideoCandidatas(taxaVideoSolicitada, preset),
+        `codificação de vídeo em ${preset.nome}`,
+        `H.264 ${preset.largura} × ${preset.altura}, ` +
+          `${preset.quadrosPorSegundo} fps, taxa de vídeo entre ` +
+          `${preset.taxaVideoMinimaMbps} e ` +
+          `${preset.taxaVideoMaximaMbps} Mbps em taxa constante`,
+        preset.id === '4k' ? 'renderizar em Full HD' : ROTA_SERVIDOR,
+        aoSondagemInstrumentacao),
+      sondarConfiguracao(
+        typeof AudioEncoder !== 'undefined' ? AudioEncoder : undefined,
+        configuracoesAudioCandidatas(), 'codificação de áudio',
+        'AAC dual-mono, 48 kHz, 128 kbps em taxa constante',
+        ROTA_SERVIDOR, aoSondagemInstrumentacao),
+    ]);
+  } finally { encerrarSondagensRenderizacao(); }
+  const inicioPreparacaoRenderizacao = performance.now();
   relatorio.renderizacao.configuracaoVideo = {
     preset: preset.id, presetNome: preset.nome,
     largura: configVideo.width || preset.largura,
@@ -6141,8 +6363,63 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     relatorio.renderizacao.cenas = cenas;
   };
 
+  let instrumentacaoAnexada = false;
+  const anexarInstrumentacaoEtapa1 = () => {
+    if (instrumentacaoAnexada) return;
+    instrumentacaoAnexada = true;
+    instrumentacao.registrarDuracao('desenhoEDecodificacao',
+      desempenho.desenhoEDecodificacaoMs);
+    instrumentacao.registrarDuracao('codificacaoChamadas',
+      desempenho.codificacaoMs);
+    instrumentacao.registrarDuracao('esperaFilaVideo',
+      desempenho.esperaFilaVideoMs, 'espera');
+    instrumentacao.registrarDuracao('esperaEscrita',
+      desempenho.esperaEscritaMs, 'espera');
+    instrumentacao.registrarDuracao('ajusteTaxa', desempenho.ajusteTaxaMs);
+    instrumentacao.registrarDuracao('retomada', desempenho.retomadaMs);
+    instrumentacao.registrarDuracao('alimentacaoAudio',
+      desempenho.alimentacaoAudioMs);
+    if (temposCalibracaoInstrumentacao) {
+      instrumentacao.registrarDuracao('calibragemDesenho',
+        temposCalibracaoInstrumentacao.desenhoMs);
+      instrumentacao.registrarDuracao('calibragemCodificacaoChamadas',
+        temposCalibracaoInstrumentacao.codificacaoMs);
+      instrumentacao.registrarDuracao('calibragemEsperaFila',
+        temposCalibracaoInstrumentacao.esperaFilaMs, 'espera');
+      instrumentacao.registrarDuracao('calibragemFecho',
+        temposCalibracaoInstrumentacao.fechoMs);
+    }
+    const instrumentacaoEtapa1 = {
+      ...instrumentacao.resumo(),
+      versaoEntrega: VERSAO_APLICATIVO,
+      tempoAteMontagemMs: relatorio.renderizacao.tempoMs || null,
+      capas: capasInstrumentacao,
+      sondagens: sondagensInstrumentacao,
+      sondagensTempoAcumuladoMs: sondagensInstrumentacao
+        .reduce((t, sondagem) => t + sondagem.duracaoMs, 0),
+      calibragem: temposCalibracaoInstrumentacao,
+      filaVideo: {
+        tetoVigente: filaVideoInstrumentacao.tetoVigente,
+        maxima: filaVideoInstrumentacao.maxima,
+        media: filaVideoInstrumentacao.amostras
+          ? Number((filaVideoInstrumentacao.somaAmostras /
+            filaVideoInstrumentacao.amostras).toFixed(2)) : null,
+        amostras: filaVideoInstrumentacao.amostras,
+        leitura: 'fila logo depois de cada chamada de codificação',
+      },
+      montagem: montagemInstrumentacao,
+    };
+    relatorio.renderizacao.instrumentacaoEtapa1 = instrumentacaoEtapa1;
+    if (relatorio.renderizacao.desempenho) {
+      relatorio.renderizacao.desempenho.instrumentacaoEtapa1 =
+        instrumentacaoEtapa1;
+    }
+  };
   let handleFinal = null;
   let escritaFinal = null;
+  instrumentacao.registrarIntervalo('preparacaoRenderizacao',
+    inicioPreparacaoRenderizacao, performance.now());
+  const encerrarFaseVideo = instrumentacao.iniciarFase('renderizacaoVideo');
   try {
     codificadorVideo.configure(configVideo);
     codificadorAudio.configure(configAudio);
@@ -6258,6 +6535,11 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         quadroVideo.close();
       }
       const msCodificacao = performance.now() - inicioCodificacao;
+      const filaVideoAtual = codificadorVideo.encodeQueueSize || 0;
+      filaVideoInstrumentacao.maxima =
+        Math.max(filaVideoInstrumentacao.maxima, filaVideoAtual);
+      filaVideoInstrumentacao.somaAmostras += filaVideoAtual;
+      filaVideoInstrumentacao.amostras++;
       desempenho.codificacaoMs += msCodificacao;
       registrarFaseRelatorio('codificacaoMs', msCodificacao);
       const inicioEsperaFila = performance.now();
@@ -6373,6 +6655,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     // daqui em diante retoma direto no fecho.
     await guardarPontoRetomada(totalQuadros);
     codificadorVideo.close();
+    encerrarFaseVideo();
+    const encerrarFaseAudio = instrumentacao.iniciarFase('audioEFecho');
     progresso('finalizando', totalQuadros, 0.96);
     await abrirParte(montador.posicao);
     await alimentarAudioAte(totalAmostrasAudio);
@@ -6397,10 +6681,14 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     await parteAtual.escrita.close();
     parteAtual = null;
     partes.push(parteAudio);
+    encerrarFaseAudio();
 
     // Montagem do arquivo final a partir das partes fechadas, em
     // fluxo, e fecho do MP4 com tamanho do mdat e moov medidos.
+    const encerrarFaseMontagem =
+      instrumentacao.iniciarFase('montagemArquivo');
     const inicioMontagemArquivo = performance.now();
+    montagemInstrumentacao.partes = partes.length;
     try { await pastaSaida.removeEntry(nomeInterno); } catch (_) { /* arquivo novo */ }
     handleFinal = await comNovasTentativas(
       () => pastaSaida.getFileHandle(nomeInterno, { create: true }));
@@ -6411,8 +6699,12 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       for (let desloc = 0; desloc < arquivoParte.size; desloc += 1024 * 1024) {
         const trecho = await lerFatia(arquivoParte, desloc,
           Math.min(arquivoParte.size, desloc + 1024 * 1024));
+        montagemInstrumentacao.operacoesLeitura++;
+        montagemInstrumentacao.bytesLidos += trecho.length;
         await comNovasTentativas(() => escritaFinal.write(
           { type: 'write', position: posicaoFinal, data: trecho }));
+        montagemInstrumentacao.operacoesEscritaTrechos++;
+        montagemInstrumentacao.bytesEscritosTrechos += trecho.length;
         posicaoFinal += trecho.length;
       }
     }
@@ -6427,6 +6719,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     arquivoFinalizado = true;
     desempenho.montagemArquivoMs = Math.round(
       performance.now() - inicioMontagemArquivo);
+    encerrarFaseMontagem();
     relatorio.renderizacao.tempoMs = Math.round(performance.now() - inicio);
     relatorio.renderizacao.quadrosPorSegundo = Number(
       ((totalQuadros - quadroInicial) /
@@ -6450,10 +6743,14 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     anexarTrechosECenasRelatorio();
 
     progresso('conferindo', totalQuadros, 0.99);
+    const encerrarFaseConferencia =
+      instrumentacao.iniciarFase('conferenciaArquivo');
     const arquivo = await handleFinal.getFile();
     const conferencia = await conferirArquivoGerado(arquivo,
       { duracaoQuadros: totalQuadros, preset,
         metadados: metadadosArquivo });
+    encerrarFaseConferencia();
+    anexarInstrumentacaoEtapa1();
     relatorio.conferencias = conferencia.conferencias;
     relatorio.especificacoes = conferencia.especificacoes;
     relatorio.metadados = {
@@ -6530,6 +6827,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         relatorio.arquivo = { nome: nomeArquivo,
           bytes: montagemFinal ? montagemFinal.bytesArquivo : arquivo.size };
         anexarTrechosECenasRelatorio();
+        anexarInstrumentacaoEtapa1();
         relatorio.renderizacao.aparelho = monitorAparelho.encerrar();
         await descartarRetomada();
         progresso('concluido', totalQuadros, 1);

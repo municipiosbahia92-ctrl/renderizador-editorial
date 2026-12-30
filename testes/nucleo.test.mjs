@@ -7,6 +7,7 @@ import {
   movimentoCamada, opacidadeCamada, quadrosDeclarados, retanguloCover,
   TEXTOS_PACOTE, montarMetadadosArquivo, sha256Texto,
   validarLinhaDoTempo, validarManifesto,
+  criarInstrumentacaoDesempenho, IDENTIFICACAO_INSTRUMENTACAO_ETAPA1,
 } from '../nucleo.js';
 
 test('SHA-256 incremental confere com o valor conhecido', () => {
@@ -955,7 +956,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.1');
+  assert.equal(VERSAO_APLICATIVO, '0.11.2');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2620,15 +2621,49 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.1');
+  assert.equal(VERSAO_APLICATIVO, '0.11.2');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.1' });
+    { versao: '0.11.2' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.1/, nome);
-    assert.doesNotMatch(conteudo, /0\.11\.0/, nome);
+    assert.match(conteudo, /0\.11\.2/, nome);
+    assert.doesNotMatch(conteudo, /0\.11\.1/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.1/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.1/);
+    /renderizador-editorial-v0\.11\.2/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.2/);
+});
+
+
+test('instrumentação da etapa 1 separa parede, exclusivo, acumulado e espera', () => {
+  let relogio = 1000;
+  const instrumentacao = criarInstrumentacaoDesempenho({
+    origemMs: 1000, agora: () => relogio });
+  const encerrarCapas = instrumentacao.iniciarFase('preparacaoCapas');
+  relogio = 1100; encerrarCapas();
+  // Fase simultânea à seguinte: entra no acumulado e na
+  // sobreposição, sem inflar o tempo exclusivo.
+  instrumentacao.registrarIntervalo('sondagemParalela', 1100, 1300,
+    'atividade');
+  const encerrarVideo = instrumentacao.iniciarFase('renderizacaoVideo');
+  relogio = 1600; encerrarVideo();
+  instrumentacao.registrarDuracao('esperaFilaVideo', 200, 'espera');
+  instrumentacao.registrarDuracao('desenhoEDecodificacao', 300);
+  const resumo = instrumentacao.resumo(1700);
+  assert.equal(resumo.identificacao,
+    IDENTIFICACAO_INSTRUMENTACAO_ETAPA1);
+  assert.equal(resumo.versaoOrigem, '0.11.1');
+  assert.equal(VERSAO_APLICATIVO, '0.11.2');
+  assert.equal(resumo.tempoParedeMs, 700);
+  assert.equal(resumo.tempoExclusivoMs, 600);
+  assert.equal(resumo.ociosidadeOuOutroMs, 100);
+  assert.equal(resumo.margemFechamentoMs, 100);
+  assert.equal(resumo.tempoAguardandoOperacaoMs, 200);
+  // 100 + 200 + 500 das fases, mais 200 + 300 agregados.
+  assert.equal(resumo.tempoAcumuladoAtividadesMs, 1300);
+  assert.equal(resumo.sobreposicaoMs, 200);
+  assert.deepEqual(resumo.mapaTemporalFases.map((f) => f.nome),
+    ['preparacaoCapas', 'sondagemParalela', 'renderizacaoVideo']);
+  assert.equal(resumo.mapaTemporalFases[2].inicioMs, 100);
+  assert.equal(resumo.mapaTemporalFases[2].fimMs, 600);
 });
