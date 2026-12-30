@@ -69,6 +69,7 @@ const PRESETS = {
   '4k': { largura: 2160, altura: 3840, contratoBps: 40000000 },
 };
 const registroEl = document.getElementById('registro');
+const achadosAcumulados = [];
 function registrar(texto) {
   registroEl.textContent += texto + '\n';
   registroEl.scrollTop = registroEl.scrollHeight;
@@ -264,6 +265,15 @@ document.getElementById('executar').addEventListener('click', async () => {
     registrar('B — falhou: ' + erro.message);
   }
   registrar('Comparação concluída.');
+  achadosAcumulados.push({
+    conteudo: document.getElementById('conteudo').selectedOptions[0].textContent,
+    preset: document.getElementById('preset').selectedOptions[0].textContent,
+    linhas: [...document.querySelectorAll('#resultado tr')].map(
+      (tr) => [...tr.children].map((td) => td.textContent).join(' | ')),
+    registro: registroEl.textContent,
+  });
+  registrar(`Achados guardados nesta sessão: ${achadosAcumulados.length}. ` +
+    'Exportar envia todos de uma vez.');
   window.__achadosProntos = true;
   botao.disabled = false;
 });
@@ -280,11 +290,17 @@ document.getElementById('novo-teste').addEventListener('click', () => {
 document.getElementById('exportar').addEventListener('click', async () => {
   const linhas = [...document.querySelectorAll('#resultado tr')].map(
     (tr) => [...tr.children].map((td) => td.textContent).join(' | '));
+  const blocos = achadosAcumulados.length ? achadosAcumulados : [{
+    conteudo: document.getElementById('conteudo').selectedOptions[0].textContent,
+    preset: document.getElementById('preset').selectedOptions[0].textContent,
+    linhas, registro: registroEl.textContent,
+  }];
   const texto = 'Prova de conceito — taxa por orçamento\n' +
-    'Conteúdo: ' + document.getElementById('conteudo').selectedOptions[0].textContent + '\n' +
-    'Preset: ' + document.getElementById('preset').selectedOptions[0].textContent + '\n\n' +
-    'Estratégia | Contrato | Entregue | Desvio | Tempo | Bytes de vídeo\n' +
-    linhas.join('\n') + '\n\nRegistro:\n' + registroEl.textContent;
+    `Execuções nesta sessão: ${blocos.length}\n\n` +
+    blocos.map((b, i) => `=== Execução ${i + 1} de ${blocos.length} ===\n` +
+      'Conteúdo: ' + b.conteudo + '\nPreset: ' + b.preset + '\n\n' +
+      'Estratégia | Contrato | Entregue | Desvio | Tempo | Bytes de vídeo\n' +
+      b.linhas.join('\n') + '\n\nRegistro:\n' + b.registro).join('\n\n');
   const arquivo = new File([texto], 'achados-prova-taxa.txt',
     { type: 'text/plain' });
   if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
