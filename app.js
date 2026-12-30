@@ -1,7 +1,6 @@
-import { VERSAO_APLICATIVO, COMPILACAO_ID, estadoProntidaoOffline, baixarPacotePorLink, reconhecerImportacaoLinkIncompleta, divergenciasCoerenciaConjunto, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.13.3';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.11.1';
 
 const VERSAO = VERSAO_APLICATIVO;
-const COMPILACAO_PAGINA = '2026.12.30-1';
 const $ = (id) => document.getElementById(id);
 function comportamentoRolagem() {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
@@ -207,38 +206,9 @@ if ('serviceWorker' in navigator) {
       } catch { /* sem internet ou servidor fora do ar: a versão guardada segue */ }
     }
     const pronto = await navigator.serviceWorker.ready;
-    // Coerência do conjunto na partida e prontidões separadas:
-    // aplicativo guardado, biblioteca local, núcleo guardado,
-    // modo de codificação e renderização offline preparada.
-    let manifestoCompilacao = null;
-    try {
-      const respostaManifesto = await fetch('MANIFESTO.json');
-      if (respostaManifesto.ok) {
-        manifestoCompilacao = (await respostaManifesto.json()).compilacao;
-      }
-    } catch { /* manifesto fora do alcance: prontidão declara */ }
-    const divergencias = divergenciasCoerenciaConjunto({
-      pagina: COMPILACAO_PAGINA, nucleo: COMPILACAO_ID,
-      manifesto: manifestoCompilacao });
-    const prontidao = await estadoProntidaoOffline().catch(() => null);
-    if (divergencias.length) {
-      $('offline').textContent = 'Conjunto divergente: ' +
-        divergencias.join('; ') +
-        '. Conecte-se e atualize para baixar o conjunto coerente.';
-    } else if (prontidao) {
-      $('offline').textContent =
-        'Aplicativo ' + (prontidao.aplicativoGuardado ? 'guardado' : 'guardando') +
-        ' · biblioteca local pronta' +
-        ' · núcleo ' + (prontidao.nucleoMultithreadGuardado ||
-            prontidao.nucleoSimplesGuardado ? 'guardado' : 'a guardar com internet') +
-        ' · modo ' + prontidao.modoCodificacao +
-        ' · renderização offline ' +
-        (prontidao.renderizacaoOfflinePreparada ? 'preparada' : 'a preparar') + '.';
-    } else {
-      $('offline').textContent = pronto.active
-        ? 'Aplicativo guardado. Renderize uma vez com internet para guardar o núcleo.'
-        : 'Guardando para uso offline…';
-    }
+    $('offline').textContent = pronto.active
+      ? 'Pronto offline.'
+      : 'Guardando para uso offline…';
   }).catch((e) => { $('offline').textContent = 'Offline indisponível (' + (e.message || e) + '). Abra com internet e tente de novo.'; });
 } else {
   $('offline').textContent = 'Sem suporte offline. Use o Safari atualizado.';
@@ -712,24 +682,6 @@ let indiceFormaEntrada = (() => {
   } catch { return 0; }
 })();
 let tentativaEntrada = null;
-// Limpeza centralizada por tentativa do seletor: cada vigia
-// registrado declara a sua remoção, e o encerramento da tentativa
-// — escolha, cancelamento, falha, retorno sem evento ou toque
-// seguinte — aciona todas as remoções de uma vez. Tentativa
-// encerrada fica sem vigias e sem interferência na seguinte.
-function registrarLimpezaTentativa(tentativa, limpeza) {
-  if (!tentativa.limpezas) tentativa.limpezas = [];
-  tentativa.limpezas.push(limpeza);
-}
-function encerrarTentativa(tentativa) {
-  if (!tentativa || tentativa.resolvida) return;
-  tentativa.resolvida = true;
-  if (tentativaEntrada === tentativa) tentativaEntrada = null;
-  for (const limpeza of tentativa.limpezas || []) {
-    try { limpeza(); } catch { /* remoção já feita */ }
-  }
-  tentativa.limpezas = [];
-}
 let carregandoPacote = false;
 let falhasSeguidasEntrada = 0;
 function avancarFormaEntrada() {
@@ -745,7 +697,8 @@ function tratarEscolha(arquivos, tentativa) {
   // sem escolha nem cancelamento, pego pela vigia, avança a forma.
   if (tentativa) {
     if (tentativa.resolvida) return;
-    encerrarTentativa(tentativa);
+    tentativa.resolvida = true;
+    if (tentativaEntrada === tentativa) tentativaEntrada = null;
   }
   const lista = arquivos ? [...arquivos] : [];
   registrarDiagnosticoEntrada(lista.length ? 'change' : 'cancel-ou-vazio', {
@@ -783,7 +736,8 @@ function vigiarRetornoDoSeletor(tentativa) {
   const aoVoltar = () => {
     setTimeout(() => {
       if (tentativa.resolvida) return;
-      encerrarTentativa(tentativa);
+      tentativa.resolvida = true;
+      if (tentativaEntrada === tentativa) tentativaEntrada = null;
       avancarFormaEntrada();
       falhasSeguidasEntrada += 1;
       registrarDiagnosticoEntrada('retorno-sem-escolha', {
@@ -803,8 +757,6 @@ function vigiarRetornoDoSeletor(tentativa) {
     }, 700);
   };
   window.addEventListener('focus', aoVoltar, { once: true });
-  registrarLimpezaTentativa(tentativa,
-    () => window.removeEventListener('focus', aoVoltar));
   const aoMudarVisibilidade = () => {
     if (document.visibilityState === 'visible') {
       document.removeEventListener('visibilitychange', aoMudarVisibilidade);
@@ -812,9 +764,6 @@ function vigiarRetornoDoSeletor(tentativa) {
     }
   };
   document.addEventListener('visibilitychange', aoMudarVisibilidade);
-  registrarLimpezaTentativa(tentativa, () =>
-    document.removeEventListener('visibilitychange',
-      aoMudarVisibilidade));
 }
 function abrirSeletorNovo(tentativa, { accept = null, multiple = false } = {}) {
   // Campo novo a cada toque evita o estado preso de um campo
@@ -852,12 +801,12 @@ $('btn-escolher-pacote').addEventListener('click', () => {
   // voltou): ela é dada como sem escolha e a forma seguinte entra já
   // neste toque, sem travar o botão.
   if (tentativaEntrada && !tentativaEntrada.resolvida) {
-    encerrarTentativa(tentativaEntrada);
+    tentativaEntrada.resolvida = true;
+    tentativaEntrada = null;
     avancarFormaEntrada();
   }
   const forma = FORMAS_ENTRADA[indiceFormaEntrada];
-  const tentativa = { forma, resolvida: false, campo: null,
-    aberturaRegistrada: false, limpezas: [] };
+  const tentativa = { forma, resolvida: false, campo: null, aberturaRegistrada: false };
   tentativaEntrada = tentativa;
   registrarDiagnosticoEntrada('toque', { forma: forma.id });
   const registrarAbertura = (sinal) => {
@@ -865,10 +814,7 @@ $('btn-escolher-pacote').addEventListener('click', () => {
     tentativa.aberturaRegistrada = true;
     registrarDiagnosticoEntrada('abertura-registrada', { forma: forma.id, sinal });
   };
-  const aoPerderFoco = () => registrarAbertura('blur');
-  window.addEventListener('blur', aoPerderFoco, { once: true });
-  registrarLimpezaTentativa(tentativa,
-    () => window.removeEventListener('blur', aoPerderFoco));
+  window.addEventListener('blur', () => registrarAbertura('blur'), { once: true });
   const aoOcultar = () => {
     if (document.visibilityState === 'hidden') {
       document.removeEventListener('visibilitychange', aoOcultar);
@@ -876,8 +822,6 @@ $('btn-escolher-pacote').addEventListener('click', () => {
     }
   };
   document.addEventListener('visibilitychange', aoOcultar);
-  registrarLimpezaTentativa(tentativa, () =>
-    document.removeEventListener('visibilitychange', aoOcultar));
   vigiarRetornoDoSeletor(tentativa);
   // Acionamento síncrono dentro do toque: é a interação direta do
   // editor que autoriza o iOS a apresentar o seletor nativo.
@@ -888,7 +832,8 @@ $('btn-escolher-pacote').addEventListener('click', () => {
         accept: 'sem-filtro', multiple: 'nao', campo: 'persistente' });
     }
   } catch (erro) {
-    encerrarTentativa(tentativa);
+    tentativa.resolvida = true;
+    if (tentativaEntrada === tentativa) tentativaEntrada = null;
     avancarFormaEntrada();
     const alternativa = $('alternativa-importacao');
     if (alternativa) { alternativa.hidden = false; alternativa.open = true; }
@@ -925,7 +870,6 @@ document.addEventListener('drop', (evento) => {
 // arquivo à mesma conferência do seletor. O processamento segue
 // local; o endereço informado não entra no diagnóstico.
 let importandoPorLink = false;
-let controladorLink = null;
 async function importarPacotePorLink() {
   if (importandoPorLink || carregandoPacote) return;
   const campo = $('link-pacote');
@@ -942,66 +886,71 @@ async function importarPacotePorLink() {
     return;
   }
   importandoPorLink = true;
-  controladorLink = new AbortController();
   const botao = $('btn-importar-link');
-  const botaoCancelar = $('btn-cancelar-link');
   botao.disabled = true;
-  if (botaoCancelar) botaoCancelar.hidden = false;
-  registrarDiagnosticoEntrada('importacao-por-link',
-    { etapa: 'inicio', limiteMb: 600, rota: 'link-em-fluxo' });
-  let download = null;
+  registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'inicio' });
   try {
     mostrarProgressoPacote(0);
-    statusPacote('Baixando pacote em fluxo (até 600 MB)…');
+    statusPacote('Baixando pacote…');
+    const resposta = await fetch(url.href, { credentials: 'omit' });
+    if (!resposta.ok) throw new Error('resposta ' + resposta.status);
+    const total = Number(resposta.headers.get('content-length')) || 0;
+    const limite = 600 * 1024 * 1024;
+    if (total > limite) throw new Error('pacote acima do limite de importação');
+    const partes = [];
+    let recebidos = 0;
     let ultimoProgressoLink = 0;
-    download = await baixarPacotePorLink(url.href, {
-      sinal: controladorLink.signal,
-      aoProgresso: ({ recebidos, total }) => {
-        if (!total) return;
-        const agoraProgresso = performance.now();
-        if (agoraProgresso - ultimoProgressoLink >= 150 ||
-            recebidos >= total) {
-          ultimoProgressoLink = agoraProgresso;
-          mostrarProgressoPacote(recebidos / total);
-          statusPacote(
-            `Baixando pacote · ${Math.round(recebidos / total * 100)}%`);
+    if (resposta.body && resposta.body.getReader) {
+      const leitor = resposta.body.getReader();
+      for (;;) {
+        const { done, value } = await leitor.read();
+        if (done) break;
+        recebidos += value.byteLength;
+        if (recebidos > limite) { await leitor.cancel(); throw new Error('pacote acima do limite de importação'); }
+        partes.push(value);
+        if (total) {
+          const agoraProgresso = performance.now();
+          if (agoraProgresso - ultimoProgressoLink >= 150 ||
+              recebidos >= total) {
+            ultimoProgressoLink = agoraProgresso;
+            mostrarProgressoPacote(recebidos / total);
+            statusPacote(`Baixando pacote · ${Math.round(recebidos / total * 100)}%`);
+          }
         }
-      } });
-    registrarDiagnosticoEntrada('importacao-por-link',
-      { etapa: 'entrega', rota: download.rota,
-        estadoFinal: download.estadoFinal,
-        faixaTamanho: faixaTamanho(download.arquivo.size) });
+      }
+    } else {
+      const buffer = await resposta.arrayBuffer();
+      recebidos = buffer.byteLength;
+      partes.push(new Uint8Array(buffer));
+    }
+    const blob = new Blob(partes, { type: 'application/zip' });
+    const cabeca = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+    if (cabeca[0] !== 0x50 || cabeca[1] !== 0x4b) {
+      registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'conteudo-nao-zip',
+        faixaTamanho: faixaTamanho(blob.size) });
+      esconderProgressoPacote();
+      statusPacote('O link não entregou um ZIP. Use o link direto do arquivo.');
+      return;
+    }
+    registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'entrega',
+      faixaTamanho: faixaTamanho(blob.size) });
     falhasSeguidasEntrada = 0;
     carregandoPacote = true;
     try {
-      await carregarPacote(download.arquivo);
+      await carregarPacote(new File([blob], 'pacote-importado.zip',
+        { type: 'application/zip' }));
     } finally { carregandoPacote = false; }
   } catch (erro) {
-    const cancelado = erro && erro.name === 'AbortError';
-    registrarDiagnosticoEntrada('importacao-por-link',
-      { etapa: cancelado ? 'cancelado' : 'falha',
-        excecao: erro && erro.name ? erro.name : 'Error' });
+    registrarDiagnosticoEntrada('importacao-por-link', { etapa: 'falha',
+      excecao: erro && erro.name ? erro.name : 'Error' });
     esconderProgressoPacote();
-    statusPacote(cancelado
-      ? 'Download cancelado. O arquivo incompleto foi limpo.'
-      : (erro && erro.defeitos && erro.defeitos[0]
-          ? erro.defeitos[0].item + ': ' + erro.defeitos[0].medido +
-            '. Rota: ' + erro.defeitos[0].rota + '.'
-          : 'Não foi possível baixar. Confira o link ou abra no Safari.'));
+    statusPacote('Não foi possível baixar. Confira o link ou abra no Safari.');
   } finally {
-    if (download && download.concluir) {
-      await download.concluir().catch(() => {});
-    }
     importandoPorLink = false;
-    controladorLink = null;
     botao.disabled = false;
-    if (botaoCancelar) botaoCancelar.hidden = true;
   }
 }
 $('btn-importar-link').addEventListener('click', importarPacotePorLink);
-$('btn-cancelar-link').addEventListener('click', () => {
-  if (controladorLink) controladorLink.abort();
-});
 $('link-pacote').addEventListener('keydown', (evento) => {
   if (evento.key === 'Enter') { evento.preventDefault(); importarPacotePorLink(); }
 });
@@ -1031,12 +980,6 @@ $('btn-limpar-diagnostico-entrada').addEventListener('click', () => {
 // adicionar o ZIP de novo. Sem ponto guardado, as saídas de
 // sessões anteriores saem como sempre.
 (async () => {
-  const incompleta = await reconhecerImportacaoLinkIncompleta()
-    .catch(() => null);
-  if (incompleta && incompleta.reconhecida) {
-    statusPacote('Download anterior incompleto reconhecido e ' +
-      'descartado com limpeza. Importe o pacote de novo.');
-  }
   const estado = await lerEstadoRetomada().catch(() => null);
   atualizarDeclaracaoModoMemoria();
   if (!estado) { limparSaidasAnteriores().catch(() => {}); return; }
@@ -1184,15 +1127,14 @@ async function registrarRenderizacaoHistorico(relatorio, arquivo) {
   return guardarRegistroHistorico(
     aplicarRenderizacaoHistorico(registro, relatorio, arquivo));
 }
-async function registrarTentativaHistorico(estado, erro = null) {
+async function registrarTentativaHistorico(estado) {
   if (!pacoteAtual) return null;
   if (!historicoCarregado) await carregarHistorico();
   const registro = registrosHistorico.find(
     (r) => r.id === pacoteAtual.manifesto.hash_pacote);
   if (!registro) return null;
   return guardarRegistroHistorico(
-    aplicarTentativaHistorico(registro, estado, new Date(), qualidadeAtual,
-      erro && erro.diagnostico ? erro.diagnostico : null));
+    aplicarTentativaHistorico(registro, estado, new Date(), qualidadeAtual));
 }
 function formatarDataHora(iso) {
   if (!iso) return '—';
@@ -1462,15 +1404,10 @@ async function renderizar(opcoes = {}) {
   if ($('moldura-previa-render')) { $('moldura-previa-render').hidden = false; $('moldura-previa-render').dataset.previa = 'nao'; }
   try {
     if (navigator.wakeLock) travaTelaRender = await navigator.wakeLock.request('screen').catch(() => null);
-    const etapas = { preparando: 'Preparando e conferindo espaço…',
-      'baixando-nucleo': 'Guardando o núcleo do codificador…',
-      'iniciando-codificador': 'Iniciando o codificador…',
-      compondo: 'Compondo os quadros…',
-      'primeira-passagem': 'Primeira passagem do x264…',
-      'segunda-passagem': 'Segunda passagem do x264…',
-      finalizando: 'Codificando o áudio e montando o arquivo…',
-      conferindo: 'Conferindo o arquivo gerado…',
-      concluido: 'Concluído' };
+    const etapas = { preparando: 'Preparando…',
+      calibrando: 'Preparando…',
+      renderizando: 'Renderizando…', finalizando: 'Finalizando…',
+      conferindo: 'Conferindo…', concluido: 'Concluído' };
     let ultimoStatus = 0;
     if ($('cartao-retomada')) $('cartao-retomada').hidden = true;
     resultadoRender = await renderizarPacote(pacoteAtual, renderizadorAtual, {
@@ -1479,9 +1416,10 @@ async function renderizar(opcoes = {}) {
       retomada: opcoes.retomada || null,
       limiteQuadros: opcoes.limiteQuadros,
       aoQuadro: (canvas) => {
-        // Prévia da composição em resolução máxima, copiada para
-        // um canvas pequeno a cada trinta quadros, sem disputar o
-        // aparelho com o codificador.
+        // Prévia só da renderização completa, em resolução máxima:
+        // na calibragem o vídeo não aparece, só a animação com a
+        // porcentagem. A cópia é para um canvas pequeno, a cada
+        // trinta quadros, sem disputar o aparelho com o codificador.
         const moldura = $('moldura-previa-render');
         const previa = $('previa-render');
         if (!moldura || !previa || moldura.hidden ||
@@ -1494,33 +1432,37 @@ async function renderizar(opcoes = {}) {
         // círculo, percentual e textos a cada poucos quadros força
         // repintura constante e disputa o aparelho com o codificador.
         const agora = performance.now();
-        const preparando = progresso.etapa === 'preparando' ||
-          progresso.etapa === 'baixando-nucleo' ||
-          progresso.etapa === 'iniciando-codificador';
-        if (agora - ultimoStatus >= (preparando ? 100 : 250) ||
+        const calibrando = progresso.etapa === 'calibrando';
+        if (agora - ultimoStatus >= (calibrando ? 100 : 250) ||
             progresso.etapa === 'concluido' ||
-            progresso.etapa === 'conferindo') {
-          // Círculo e percentual seguem a fração real da etapa
-          // nomeada, sem cem por cento antes da conferência.
-          const fracaoTela = progresso.fracao;
+            (calibrando && progresso.calibracaoFracao >= 1)) {
+          // Na calibragem, círculo e percentual são da amostra de calibragem;
+          // ao começar a renderização completa, voltam a zero e
+          // contam os quadros da peça em resolução máxima.
+          const fracaoTela = calibrando
+            ? (progresso.calibracaoFracao ?? progresso.fracao)
+            : progresso.fracao;
           atualizarProgressoRender(fracaoTela);
           ultimoStatus = agora;
-          // O contorno do vídeo fica na tela desde o preparo e a
-          // prévia aparece dentro dele na composição.
+          // O contorno do vídeo fica na tela desde o preparo: na
+          // calibragem a moldura está vazia, sem o vídeo, e o traço
+          // circula as bordas dela; na renderização completa, a
+          // prévia aparece dentro do mesmo contorno.
           if ($('moldura-previa-render')) {
             $('moldura-previa-render').hidden = false;
             $('moldura-previa-render').dataset.previa =
-              preparando ? 'nao' : 'sim';
+              calibrando || progresso.etapa === 'preparando' ? 'nao' : 'sim';
           }
-          // Um estado só na tela, na linha abaixo do vídeo: a
-          // etapa nomeada vigente, uma vez, sem repetição.
+          // Um estado só na tela, na linha abaixo do vídeo:
+          // preparando, renderizando, finalizando e conferindo
+          // aparecem uma vez cada, sem repetição em outro lugar.
           $('quadro-render').textContent =
             etapas[progresso.etapa] || progresso.etapa;
           $('medida-decorrido').textContent = formatarTempo(progresso.decorridoMs);
-          $('medida-restante').textContent = preparando ? 'estimando…'
+          $('medida-restante').textContent = calibrando ? 'estimando…'
             : progresso.restanteMs != null
             ? `cerca de ${formatarTempo(progresso.restanteMs)}` : 'estimando…';
-          $('medida-tamanho').textContent = preparando ? '—'
+          $('medida-tamanho').textContent = calibrando ? '—'
             : `${(progresso.bytesEscritos / 1048576).toFixed(1).replace('.', ',')} MB`;
         }
       },
@@ -1564,40 +1506,15 @@ async function renderizar(opcoes = {}) {
   } catch (erro) {
     $('btn-renderizar').hidden = false;
     $('btn-voltar-pauta').hidden = false;
-    if ($('detalhes-render')) {
-      $('detalhes-render').hidden = false;
-      $('detalhes-render').open = true;
-    }
-    const diagnostico = erro && erro.diagnostico;
-    const caixaDiagnostico = $('diagnostico-render');
-    if (caixaDiagnostico) {
-      if (diagnostico) {
-        const contexto = diagnostico.contexto || {};
-        const linhas = [
-          `Etapa: ${contexto.etapa || '—'}` +
-            (contexto.segmento != null
-              ? ` · segmento ${contexto.segmento + 1}` : '') +
-            (contexto.quadro != null
-              ? ` · quadro ${contexto.quadro}` : '') +
-            (contexto.preset ? ` · ${contexto.preset}` : ''),
-          `${diagnostico.nome}: ${diagnostico.mensagem}`,
-        ];
-        if (diagnostico.pilha) linhas.push(diagnostico.pilha);
-        caixaDiagnostico.textContent = linhas.join('\n');
-        caixaDiagnostico.hidden = false;
-      } else {
-        caixaDiagnostico.textContent = '';
-        caixaDiagnostico.hidden = true;
-      }
-    }
+    if ($('detalhes-render')) $('detalhes-render').hidden = false;
     if (erro && erro.retomada) mostrarRetomada(erro.retomada);
     if (erro instanceof ErroCancelamento || (erro && erro.cancelado)) {
-      registrarTentativaHistorico('cancelada', erro).catch(() => {});
+      registrarTentativaHistorico('cancelada').catch(() => {});
       estadoRetomadaAtual = null;
       if ($('cartao-retomada')) $('cartao-retomada').hidden = true;
       statusRender('Cancelada. Progresso guardado apagado.');
     } else if (erro instanceof ErroPacote) {
-      registrarTentativaHistorico('interrompida-na-conferencia', erro).catch(() => {});
+      registrarTentativaHistorico('interrompida-na-conferencia').catch(() => {});
       const defeitosErro = erro.defeitos || [];
       statusRender(defeitosErro.length
         ? defeitosErro.map((d) => `${d.item}: ${d.medido}. ` +
@@ -1605,7 +1522,7 @@ async function renderizar(opcoes = {}) {
         : 'Parou na conferência. Adicione o pacote de novo; ' +
           'se continuar, o detalhe está no diagnóstico.');
     } else {
-      registrarTentativaHistorico('falha', erro).catch(() => {});
+      registrarTentativaHistorico('falha').catch(() => {});
       statusRender('Não foi possível renderizar: ' + (erro.message || erro) + ' Tente de novo.');
     }
     return null;

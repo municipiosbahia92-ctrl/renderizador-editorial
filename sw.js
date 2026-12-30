@@ -3,22 +3,10 @@
 // A atualização baixa a versão nova completa para a cópia dela e só
 // assume quando o editor confirma fora de uma renderização; até lá, a
 // versão em uso segue inteira, sem mistura de arquivos entre versões.
-const VERSAO = '0.13.3';
-const COMPILACAO = '2026.12.30-1';
-const CACHE = 'renderizador-editorial-v' + VERSAO + '-' + COMPILACAO;
-// Conjunto inteiro da compilação, guardado de uma vez na
-// instalação: página, estilo, scripts, biblioteca local do
-// codificador, trabalhador, manifesto e versão. A ativação só
-// acontece com o conjunto completo guardado; atualização que
-// falha no meio preserva o conjunto anterior funcional.
-const ASSETS = ['./index.html', './styles.css?v=0.13.3',
-  './app.js?v=0.13.3', './nucleo.js?v=0.13.3',
-  './manifest.webmanifest', './versao.json', './MANIFESTO.json',
-  './icons/icon-192.png', './icons/icon-512.png',
-  './x264/worker-autonomo.js',
-  './x264/biblioteca/index.js', './x264/biblioteca/classes.js',
-  './x264/biblioteca/const.js', './x264/biblioteca/errors.js',
-  './x264/biblioteca/utils.js'];
+const CACHE = 'renderizador-editorial-v0.11.1';
+const ASSETS = ['./index.html', './styles.css?v=0.11.1',
+  './app.js?v=0.11.1', './nucleo.js?v=0.11.1',
+  './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(
     ASSETS.map((asset) => new Request(asset, { cache: 'reload' })))));
@@ -29,23 +17,10 @@ self.addEventListener('activate', (event) => {
   // mesma origem.
   event.waitUntil(caches.keys()
     .then((keys) => Promise.all(keys
-      .filter((k) => k.startsWith('renderizador-editorial-v') && k !== CACHE)
+      .filter((k) => k.startsWith('renderizador-editorial-') && k !== CACHE)
       .map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
-// Isolamento de origem cruzada nas respostas do aplicativo: com
-// COOP e COEP declarados, a página ganha SharedArrayBuffer e o
-// núcleo multithread do codificador usa os núcleos do aparelho.
-// A hospedagem estática não declara cabeçalhos; quem declara é o
-// trabalhador de serviço, nas respostas que ele já serve.
-function comIsolamento(resposta) {
-  const cabecalhos = new Headers(resposta.headers);
-  cabecalhos.set('Cross-Origin-Opener-Policy', 'same-origin');
-  cabecalhos.set('Cross-Origin-Embedder-Policy', 'require-corp');
-  cabecalhos.set('Cross-Origin-Resource-Policy', 'same-origin');
-  return new Response(resposta.body, { status: resposta.status,
-    statusText: resposta.statusText, headers: cabecalhos });
-}
 let promessaCache = null;
 function cacheAberto() {
   if (!promessaCache) promessaCache = caches.open(CACHE);
@@ -62,10 +37,10 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(cacheAberto().then(async (cache) => {
     const guardado = await cache.match(navegacao ? './index.html' : event.request,
       { ignoreSearch: navegacao });
-    if (guardado) return comIsolamento(guardado);
+    if (guardado) return guardado;
     const resposta = await fetch(event.request);
     if (resposta.ok) event.waitUntil(cache.put(event.request, resposta.clone()));
-    return comIsolamento(resposta);
+    return resposta;
   }));
 });
 

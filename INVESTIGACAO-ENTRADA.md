@@ -66,33 +66,8 @@ memorizada neste aparelho como primeira. Se todas as formas voltarem
 sem escolha, o aplicativo abre **Outra forma de importar o pacote**:
 importação pelo link direto do ZIP, baixada e conferida neste
 aparelho, e a rota de abrir no Safari, onde o seletor funciona.
-O processamento segue local.
-
-## Rotas de entrada existentes
-
-Todas as rotas entregam o arquivo à mesma conferência do seletor:
-
-1. **Botão do seletor**, com as formas de acionamento atrás dele —
-   campo novo a cada toque com as variações de filtro e seleção, e
-   campo persistente no documento — acionadas sincronamente dentro
-   do toque, com vigia de retorno e limpeza centralizada por
-   tentativa.
-2. **Link direto do ZIP** (https), com teto de 600 MB declarado na
-   tela antes do download, gravação em fluxo no armazenamento do
-   aparelho em arquivo temporário identificado como incompleto,
-   fechamento conferido, promoção somente após o fechamento
-   completo e limpeza do incompleto em cancelamento, interrupção
-   e falta de espaço.
-3. **Abrir no Safari**, onde a folha de arquivos funciona neste
-   aparelho, a partir do aplicativo instalado.
-4. **Colar** o ZIP copiado no Arquivos, pela rota de colagem da
-   página.
-5. **Arrastar** o arquivo para a tela, pela rota de arrastar e
-   soltar da página.
-
-Colar e arrastar são rotas adicionais existentes; a solução do
-botão e a alternativa de link e Safari funcionam sem depender
-delas.
+Nenhuma rota depende de arrastar ou colar o arquivo. O processamento
+segue local e o motor de renderização não foi alterado.
 
 ## Diagnóstico instrumentado
 
