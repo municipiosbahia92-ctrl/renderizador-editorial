@@ -45,7 +45,7 @@ informações diferentes e aparecem separadas.</p>
     </select>
   </label>
 </p>
-<p><button id="executar">Executar comparação</button> <button id="exportar">Exportar achados</button></p>
+<p><button id="executar">Executar comparação</button> <button id="exportar">Exportar achados</button> <button id="novo-teste">Novo teste</button> <a href="./"><button type="button">Voltar ao Renderizador</button></a></p>
 <canvas id="quadro" width="540" height="960"></canvas>
 <h2>Resultado</h2>
 <table>
@@ -265,6 +265,15 @@ document.getElementById('executar').addEventListener('click', async () => {
   registrar('Comparação concluída.');
   window.__achadosProntos = true;
   botao.disabled = false;
+});
+
+
+document.getElementById('novo-teste').addEventListener('click', () => {
+  document.getElementById('resultado').innerHTML = '';
+  registroEl.textContent = '';
+  document.getElementById('executar').disabled = false;
+  registrar('Novo teste pronto: escolha conteúdo e preset e execute.');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 });
 
 document.getElementById('exportar').addEventListener('click', async () => {
