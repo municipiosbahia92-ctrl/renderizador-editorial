@@ -55,3 +55,13 @@ test('vídeo grande não entra no reprodutor da página', () => {
   const indice = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.match(indice, /id="aviso-reprodutor"/);
 });
+
+test('salvamento grande em fluxo, sem folha de compartilhamento', () => {
+  const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.match(app, /baixarPreservadoEmFluxo/);
+  assert.match(app, /baixado-em-fluxo/);
+  const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  assert.match(sw, /baixar-preservado/);
+  assert.match(sw, /arquivo\.stream\(\)/);
+  assert.match(sw, /Content-Disposition/);
+});

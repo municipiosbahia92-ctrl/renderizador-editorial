@@ -1,7 +1,7 @@
-import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois, obterRaizArmazenamento, presetSaida } from './nucleo.js?v=0.12.3';
-import { preservarProduto, recuperarProdutos, listarProdutosPreservados } from './preservacao.js?v=0.12.3';
-import { criarEstadoHistorico, anexarAcontecimento, migrarRegistrosLegados, exportarHistoricoEventos, extrairRelatorioBasico } from './historico-eventos.js?v=0.12.3';
-import { decidirSegundaPassagemDoRelatorio } from './taxa-qualidade.js?v=0.12.3';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois, obterRaizArmazenamento, presetSaida } from './nucleo.js?v=0.12.4';
+import { preservarProduto, recuperarProdutos, listarProdutosPreservados } from './preservacao.js?v=0.12.4';
+import { criarEstadoHistorico, anexarAcontecimento, migrarRegistrosLegados, exportarHistoricoEventos, extrairRelatorioBasico } from './historico-eventos.js?v=0.12.4';
+import { decidirSegundaPassagemDoRelatorio } from './taxa-qualidade.js?v=0.12.4';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1692,6 +1692,23 @@ function ligarReprodutorPronto(arquivo) {
 function restaurarReprodutorPronto(arquivo) {
   ligarReprodutorPronto(arquivo);
 }
+// Salvamento de vídeo grande em fluxo: em vez da folha de
+// compartilhamento, que derruba a página com centenas de
+// megabytes, o download sai do armazenamento privado em fluxo
+// pelo trabalhador de serviço, para a pasta de downloads do
+// aparelho; de lá o editor abre e salva em Fotos. O produto
+// preservado continua no catálogo até descarte expresso.
+function baixarPreservadoEmFluxo(produtoId, nome) {
+  const link = document.createElement('a');
+  link.href = 'baixar-preservado?produto=' +
+    encodeURIComponent(produtoId) + '&nome=' +
+    encodeURIComponent(nome || 'video.mp4');
+  link.download = nome || 'video.mp4';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  return 'baixado-em-fluxo';
+}
 async function salvarEmFotos() {
   if (!resultadoRender) return;
   const { nomeArquivo } = resultadoRender;
@@ -1712,13 +1729,20 @@ async function salvarEmFotos() {
   liberarReprodutorPronto();
   let desfecho;
   try {
-    desfecho = await compartilharArquivo(
-      arquivoParaCompartilhar(arquivo, nomeArquivo),
-      resultadoRender.relatorio.pacote.manchete);
+    desfecho = arquivo.size > LIMITE_REPRODUTOR_BYTES && produto &&
+        produto.estado !== 'quarentena'
+      ? baixarPreservadoEmFluxo(produto.produtoId, nomeArquivo)
+      : await compartilharArquivo(
+          arquivoParaCompartilhar(arquivo, nomeArquivo),
+          resultadoRender.relatorio.pacote.manchete);
   } finally {
     restaurarReprodutorPronto(arquivo);
   }
-  $('status-salvar').textContent = desfecho === 'compartilhado'
+  $('status-salvar').textContent = desfecho === 'baixado-em-fluxo'
+    ? 'Download em fluxo iniciado, sem derrubar a página: o vídeo ' +
+      'vai para os downloads do aparelho; abra por lá e salve em ' +
+      'Fotos. O preservado continua aqui até você descartar.'
+    : desfecho === 'compartilhado'
     ? 'Folha concluída. Confira em Fotos; o vídeo preservado continua aqui até você descartar.'
     : desfecho === 'cancelado' ? 'Cancelado. O vídeo preservado continua aqui.'
     : 'Download iniciado. O vídeo preservado continua aqui.';
@@ -1940,11 +1964,16 @@ async function salvarProdutoPreservado(produto) {
     bytesVideo: arquivo.size, arquivoVideo: nome,
   }, pautaId).catch(() => {});
   liberarReprodutorPronto();
-  const desfecho = await compartilharArquivo(
-    arquivoParaCompartilhar(arquivo, nome),
-    produto.identidades?.manchete || nome);
+  const desfecho = arquivo.size > LIMITE_REPRODUTOR_BYTES
+    ? baixarPreservadoEmFluxo(produto.produtoId, nome)
+    : await compartilharArquivo(
+        arquivoParaCompartilhar(arquivo, nome),
+        produto.identidades?.manchete || nome);
   const status = $('status-pendentes');
-  if (status) status.textContent = desfecho === 'compartilhado'
+  if (status) status.textContent = desfecho === 'baixado-em-fluxo'
+    ? 'Download em fluxo iniciado: abra o vídeo nos downloads do ' +
+      'aparelho e salve em Fotos; o preservado continua no catálogo.'
+    : desfecho === 'compartilhado'
     ? 'Folha concluída. Confira em Fotos; o preservado continua no catálogo.'
     : desfecho === 'cancelado' ? 'Cancelado. O preservado continua no catálogo.'
     : 'Download iniciado. O preservado continua no catálogo.';
