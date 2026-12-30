@@ -244,7 +244,7 @@ async function estrategiaDuasPassagens(canvas, ctx, preset, conteudo) {
     preset, dados.length, performance.now() - inicio);
 }
 
-document.getElementById('executar').addEventListener('click', async () => {
+async function executarComparacao() {
   const botao = document.getElementById('executar');
   botao.disabled = true;
   document.getElementById('resultado').innerHTML = '';
@@ -279,7 +279,9 @@ document.getElementById('executar').addEventListener('click', async () => {
     'Exportar envia todos de uma vez.');
   window.__achadosProntos = true;
   botao.disabled = false;
-});
+}
+document.getElementById('executar').addEventListener('click',
+  executarComparacao);
 
 
 
@@ -301,10 +303,7 @@ document.getElementById('bateria').addEventListener('click', async () => {
       document.getElementById('resultado').innerHTML = '';
       registroEl.textContent = '';
       registrar(`Bateria completa: teste ${numero} de ${total}.`);
-      botaoExecutar.click();
-      while (botaoExecutar.disabled) {
-        await new Promise((r) => setTimeout(r, 500));
-      }
+      await executarComparacao();
     }
   }
   registrar(`Bateria completa concluída: ${total} testes. ` +
@@ -313,6 +312,10 @@ document.getElementById('bateria').addEventListener('click', async () => {
 });
 
 document.getElementById('novo-teste').addEventListener('click', () => {
+  if (document.getElementById('executar').disabled) {
+    registrar('Execução em curso: aguarde a conclusão para novo teste.');
+    return;
+  }
   document.getElementById('resultado').innerHTML = '';
   registroEl.textContent = '';
   document.getElementById('executar').disabled = false;
