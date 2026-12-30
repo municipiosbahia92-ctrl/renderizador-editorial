@@ -201,8 +201,11 @@ async function carregarFfmpeg() {
   const wasmURL = await toBlobURL(`${base}/ffmpeg-core.wasm`,
     'application/wasm');
   registrar('B — WebAssembly baixado; iniciando…');
+  const classWorkerURL = await toBlobURL(
+    'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/worker.js',
+    'text/javascript');
   await Promise.race([
-    instancia.load({ coreURL, wasmURL }),
+    instancia.load({ coreURL, wasmURL, classWorkerURL }),
     new Promise((_, rejeitar) => setTimeout(
       () => rejeitar(new Error('tempo esgotado ao iniciar o x264 (60 s)')), 60000)),
   ]);
