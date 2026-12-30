@@ -112,7 +112,7 @@ async function montarMp4Sintetico({ quadros = 90, ordemApresentacao = null,
     tamanho = Math.max(tamanho, posicao + bytes.length);
   }, { preset, metadados, criadoEm, duracaoQuadros: quadros });
   await montador.iniciar();
-  montador.video.avcC = new Uint8Array([1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]);
+  montador.video.avcC = new Uint8Array([1, 0x64, 0, preset === '4k' ? 0x33 : 0x28, 0xff, 0xe1, 0, 0, 1, 0, 0]);
   montador.audio.primingAmostras = 1024;
   const ordem = ordemApresentacao || Array.from({ length: quadros }, (_, i) => i);
   for (const quadro of ordem) {
@@ -237,7 +237,7 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
       this.output({ byteLength: dados.length, timestamp: quadro.timestamp,
         type: keyFrame ? 'key' : 'delta', copyTo: (destino) => destino.set(dados) },
       { decoderConfig: { description: new Uint8Array(
-        [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
+        [1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
     }
     async flush() {}
     close() {}
@@ -561,7 +561,7 @@ test('calibragem pela curva deste conteúdo antes, renderização completa uma �
           type: quadro.keyFrame ? 'key' : 'delta',
           copyTo: (destino) => destino.set(dados) },
         { decoderConfig: { description: new Uint8Array(
-          [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
+          [1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
       }
     }
     close() {}
@@ -737,7 +737,7 @@ test('conteúdo heterogêneo fecha na faixa pela curva e pelo orçamento', async
           type: quadro.keyFrame ? 'key' : 'delta',
           copyTo: (destino) => destino.set(dados) },
         { decoderConfig: { description: new Uint8Array(
-          [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
+          [1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
       }
     }
     close() {}
@@ -955,7 +955,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.1');
+  assert.equal(VERSAO_APLICATIVO, '0.12.0');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -1104,7 +1104,7 @@ test('montador coalesce amostras em blocos de escrita com contrafluxo', async ()
   });
   await montador.iniciar({ duracaoQuadros: 300,
     amostrasAudioPrevistas: 300 });
-  montador.video.avcC = new Uint8Array([1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]);
+  montador.video.avcC = new Uint8Array([1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 0, 1, 0, 0]);
   for (let quadro = 0; quadro < 300; quadro++) {
     montador.adicionarVideo(new Uint8Array(46000), quadro, quadro % 60 === 0);
     montador.adicionarAudio(new Uint8Array(341), 1024);
@@ -1255,7 +1255,7 @@ test('fila do codificador drena sem depender do evento de saída', async () => {
           type: keyFrame ? 'key' : 'delta',
           copyTo: (destino) => destino.set(dados) },
         { decoderConfig: { description: new Uint8Array(
-          [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
+          [1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
       }, 5);
     }
     async flush() {
@@ -1354,7 +1354,7 @@ test('interrupção retoma do ponto guardado, sem recodificar o feito', async ()
           type: quadro.keyFrame ? 'key' : 'delta',
           copyTo: (destino) => destino.set(dados) },
         { decoderConfig: { description: new Uint8Array(
-          [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
+          [1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
       }
     }
     close() {}
@@ -1820,7 +1820,7 @@ test('prévia na tela não desvia a vinheta do caminho direto', async () => {
         type: keyFrame ? 'key' : 'delta',
         copyTo: (destino) => destino.set(dados) },
       { decoderConfig: { description: new Uint8Array(
-        [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
+        [1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
     }
     async flush() {}
     close() {}
@@ -1956,12 +1956,12 @@ test('tabela única de presets declara Full HD e 4K', () => {
 
 test('codificador por preset: 4K só perfil e nível que comportam o quadro', () => {
   const candidatas = configuracoesVideoCandidatas(null, '4k');
-  assert.equal(candidatas[0].codec, 'avc1.640034');
+  assert.equal(candidatas[0].codec, 'avc1.640033');
   assert.equal(candidatas[0].width, 2160);
   assert.equal(candidatas[0].height, 3840);
   assert.equal(candidatas[0].bitrate, 105000000);
   const codecs = [...new Set(candidatas.map((c) => c.codec))];
-  assert.deepEqual(codecs, ['avc1.640034', 'avc1.640033', 'avc1.4d0034']);
+  assert.deepEqual(codecs, ['avc1.640033']);
   assert.ok(candidatas.every((c) => c.colorSpace.fullRange === false &&
     c.framerate === 30));
   const fullHd = configuracoesVideoCandidatas(null, 'full-hd');
@@ -2054,7 +2054,7 @@ test('MP4 em 4K fecha na faixa, com metadados verdadeiros lidos de volta', async
     montagem.inicioMoov, montagem.inicioMoov + montagem.bytesMoov));
   assert.equal(analise.video.largura, 2160);
   assert.equal(analise.video.altura, 3840);
-  assert.equal(analise.video.nivelCodec, 5.2);
+  assert.equal(analise.video.nivelCodec, 5.1);
   assert.equal(analise.metadadosDescritivos.autor, 'Municípios Bahia');
   assert.equal(analise.metadadosDescritivos.titulo, 'Manchete sintética');
   assert.equal(analise.metadadosDescritivos.comentario, '4K');
@@ -2229,7 +2229,7 @@ test('renderização em 4K fecha na faixa e o histórico guarda a qualidade', as
         type: keyFrame ? 'key' : 'delta',
         copyTo: (destino) => destino.set(dados) },
       { decoderConfig: { description: new Uint8Array(
-          [1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
+          [1, 0x64, 0, 0x33, 0xff, 0xe1, 0, 0, 1, 0, 0]) } });
     }
     async flush() {}
     close() {}
@@ -2426,7 +2426,7 @@ async function montarMp4MetadadosCompletos(preset) {
     tamanho = Math.max(tamanho, posicao + bytes.length);
   }, { preset, metadados, criadoEm, duracaoQuadros: 90 });
   await montador.iniciar();
-  montador.video.avcC = new Uint8Array([1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]);
+  montador.video.avcC = new Uint8Array([1, 0x64, 0, preset === '4k' ? 0x33 : 0x28, 0xff, 0xe1, 0, 0, 1, 0, 0]);
   montador.audio.primingAmostras = 1024;
   const bytesPorQuadro = preset === '4k' ? 160000 : 50000;
   for (let quadro = 0; quadro < 90; quadro++) {
@@ -2620,15 +2620,15 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.1');
+  assert.equal(VERSAO_APLICATIVO, '0.12.0');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.1' });
+    { versao: '0.12.0' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.1/, nome);
-    assert.doesNotMatch(conteudo, /0\.11\.0/, nome);
+    assert.match(conteudo, /0\.12\.0/, nome);
+    assert.doesNotMatch(conteudo, /0\.11\.1/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.1/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.1/);
+    /renderizador-editorial-v0\.12\.0/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.12\.0/);
 });

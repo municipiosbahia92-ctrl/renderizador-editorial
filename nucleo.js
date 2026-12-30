@@ -6,7 +6,10 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.11.1';
+import { CONTRATO_CODEC, TABELA_PARAMETROS_CODEC, validarConsistenciaTabelas, validarNivelH264, analisarSps, sincronizacaoAudioVideo } from './conferencia-codec.js?v=0.12.0';
+import { identidadeAmbienteCodificacao, estatisticaCalibracaoJanelas, preverTaxaEntregueCurva } from './taxa-qualidade.js?v=0.12.0';
+
+export const VERSAO_APLICATIVO = '0.12.0';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -99,9 +102,8 @@ export const PRESETS_SAIDA = {
     taxaVideoMinimaMbps: 10, taxaVideoMaximaMbps: 12,
     taxaVideoAlvoMbps: 11, taxaSolicitadaPadraoBps: 29000000,
     calibracaoTaxasSolicitadasBps: [16000000, 48000000],
-    codecsVideo: ['avc1.640034', 'avc1.640033', 'avc1.640032',
-      'avc1.4d0034', 'avc1.420034'],
-    nivelMinimoCodec: 5.0,
+    codecsVideo: ['avc1.640028', 'avc1.640029'],
+    niveisAceitosCodec: [4.0, 4.1], nivelPreferencialCodec: 4.0,
   },
   '4k': {
     id: '4k', nome: '4K', largura: 2160, altura: 3840,
@@ -109,8 +111,8 @@ export const PRESETS_SAIDA = {
     taxaVideoMinimaMbps: 35, taxaVideoMaximaMbps: 45,
     taxaVideoAlvoMbps: 40, taxaSolicitadaPadraoBps: 105000000,
     calibracaoTaxasSolicitadasBps: [58000000, 175000000],
-    codecsVideo: ['avc1.640034', 'avc1.640033', 'avc1.4d0034'],
-    nivelMinimoCodec: 5.1,
+    codecsVideo: ['avc1.640033'],
+    niveisAceitosCodec: [5.1], nivelPreferencialCodec: 5.1,
   },
 };
 export const PRESET_PADRAO = 'full-hd';
@@ -3344,6 +3346,8 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
     janelas: janelas.length, quadrosAmostra: totalAmostra,
     quadrosEntregues: medidores.map((m) => m.quadros),
     janelasDetalhe,
+    estatistica: (() => { try { return estatisticaCalibracaoJanelas(janelasDetalhe, { taxasSolicitadasBps: medidores.map((m) => m.config.bitrate) }); } catch (_) { return null; } })(),
+    ambienteCodificacao: identidadeAmbienteCodificacao({ codec: medidores[0]?.config?.codec, largura: preset.largura, altura: preset.altura, quadrosPorSegundo: QUADROS_POR_SEGUNDO, bitrateMode: medidores[0]?.config?.bitrateMode, hardwareAcceleration: medidores[0]?.config?.hardwareAcceleration, latencyMode: medidores[0]?.config?.latencyMode, preset: preset.id, navegador: typeof navigator !== 'undefined' ? navigator.userAgent : null }),
     vinheta: vinheta && limiteVinheta ? {
       inicioQuadro: vinheta.inicioQuadro,
       fimQuadro: vinheta.fimQuadro,
@@ -4693,16 +4697,56 @@ export async function conferirArquivoGerado(arquivo, esperado) {
     `avc1 ${preset.largura}×${preset.altura} ` +
       `${esperado.duracaoQuadros} quadros a ${QUADROS_POR_SEGUNDO} fps`);
   const perfisAceitos = { 0x64: 'High', 0x4d: 'Main', 0x42: 'Baseline' };
+  const nivelAceito = preset.niveisAceitosCodec.some(
+    (n) => Math.abs(n - (video.nivelCodec || 0)) < 0.001);
   conferir('nivel-codec', 'Perfil e nível do codec',
-    !!perfisAceitos[video.perfilCodec] &&
-      video.nivelCodec >= preset.nivelMinimoCodec &&
-      (preset.id !== '4k' || video.perfilCodec !== 0x42),
+    video.perfilCodec === 0x64 && nivelAceito,
     `${perfisAceitos[video.perfilCodec] || 'perfil desconhecido'} ` +
-      `nível ${video.nivelCodec ? video.nivelCodec.toFixed(1) : '—'}`,
+      `nível ${video.nivelCodec ? video.nivelCodec.toFixed(1) : '—'} ` +
+      `(preferencial ${preset.nivelPreferencialCodec.toFixed(1)})`,
     video.codec || 'sem descrição',
-    preset.id === '4k'
-      ? 'H.264 High ou Main, nível 5.1 ou acima'
-      : 'H.264 em perfil e nível do preset');
+    `H.264 High, nível ${preset.niveisAceitosCodec.map((n) => n.toFixed(1)).join(' ou ')}`);
+  // Contrato integral: tabelas consistentes, limites normativos do
+  // nível, SPS do fluxo e sincronização audiovisual medida.
+  const defeitosTabelas = validarConsistenciaTabelas(CONTRATO_CODEC, TABELA_PARAMETROS_CODEC);
+  conferir('tabelas-contrato', 'Tabelas de contrato e parâmetros',
+    defeitosTabelas.length === 0, defeitosTabelas.length === 0 ? 'Consistentes, origem única por valor.' : JSON.stringify(defeitosTabelas),
+    JSON.stringify(defeitosTabelas), 'tabelas consistentes');
+  let sps = null; let erroSps = null;
+  try {
+    const avcC = video.avcC;
+    if (avcC && avcC.length > 7) {
+      const nSps = avcC[5] & 0x1f; let pos = 6;
+      for (let i = 0; i < nSps && pos + 2 <= avcC.length; i++) {
+        const tam = (avcC[pos] << 8) | avcC[pos + 1]; pos += 2;
+        if (!sps) sps = analisarSps(avcC.subarray(pos, pos + tam));
+        pos += tam;
+      }
+    }
+  } catch (e) { erroSps = e; }
+  const limites = validarNivelH264({ nivel: video.nivelCodec,
+    perfilIdc: video.perfilCodec, largura: video.largura,
+    altura: video.altura, quadrosPorSegundo: QUADROS_POR_SEGUNDO,
+    taxaBitsPorSegundo: video.taxaBitsPorSegundo,
+    quadrosReferencia: sps ? (sps.maxNumRefFrames ?? sps.max_num_ref_frames) : null });
+  if (!sps) conferencias.push({ id: 'limites-nivel',
+    titulo: 'Limites normativos do nível', ok: false, estado: 'inconclusivo',
+    detalhe: `SPS não lido: ${erroSps ? erroSps.message : 'ausente'}; conferência inconclusiva.` });
+  else conferir('limites-nivel', 'Limites normativos do nível',
+    limites.valido !== false && !(limites.defeitos || []).length,
+    sps ? `SPS lido; crominância ${sps.chromaFormatIdc ?? sps.chroma_format_idc ?? '—'}, ` +
+      `profundidade ${sps.bitDepthLumaMinus8 != null ? sps.bitDepthLumaMinus8 + 8 : '—'} bits.` :
+      `SPS não lido: ${erroSps ? erroSps.message : 'ausente'}.`,
+    JSON.stringify(limites.defeitos || erroSps?.message || 'sem SPS'),
+    'fluxo dentro dos limites do nível aceito');
+  let sinc = null; let erroSinc = null;
+  try { sinc = sincronizacaoAudioVideo({ video, audio,
+    quadrosPorSegundo: QUADROS_POR_SEGUNDO }); } catch (e) { erroSinc = e; }
+  conferir('sincronizacao-av', 'Sincronização audiovisual',
+    !!sinc && sinc.valido !== false && sinc.dentroDaTolerancia !== false,
+    sinc ? JSON.stringify(sinc) : `Não medida: ${erroSinc?.message || 'indisponível'}.`,
+    JSON.stringify(sinc || erroSinc?.message || null),
+    'áudio e vídeo no mesmo intervalo, tolerância de um quadro');
   const taxaVideoMbps = video.taxaBitsPorSegundo / 1000000;
   conferir('taxa-video', 'Taxa de vídeo',
     taxaVideoMbps >= preset.taxaVideoMinimaMbps &&
@@ -6489,6 +6533,17 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     // salvar em Fotos ou renderizar de novo pela rota nomeada.
     relatorio.defeitos = conferencia.defeitos;
     relatorio.conferenciaAprovada = conferencia.defeitos.length === 0;
+    relatorio.esquemaRelatorio = 'relatorio-renderizacao/1.0';
+    relatorio.identidades = { pauta: pacote.manifesto.hash_pacote,
+      renderizacao: `${pacote.manifesto.hash_pacote}:${preset.id}:${criadoEm}`,
+      passagem: opcoes.passagem || 1, operacao: opcoes.operacaoId || null };
+    relatorio.integridadeArquivo = { bytes: arquivo.size,
+      sha256: await (async () => { const h = new Sha256();
+        for (let d = 0; d < arquivo.size; d += 1048576) {
+          h.atualizar(await lerFatia(arquivo, d, Math.min(arquivo.size, d + 1048576)));
+        } return h.hex(); })() };
+    relatorio.contratoCodec = { versao: CONTRATO_CODEC.versao || null,
+      parametrosVersao: TABELA_PARAMETROS_CODEC.versao || null };
     relatorio.renderizacao.aparelho = await monitorAparelho.finalizar(
       totalQuadros, relatorio.renderizacao.tempoMs);
     // Peça entregue: o ponto guardado cumpriu o papel e sai, com
@@ -6859,7 +6914,7 @@ function pastaRegistroHistorico(registro) {
 // ZIP de exportação: índice completo para restauração e, por pauta,
 // título, matéria, legenda e registro em arquivos de texto legíveis
 // direto nos Arquivos, sem precisar abrir o aplicativo.
-export function historicoParaZip(registros, agora = new Date()) {
+export function historicoParaZip(registros, agora = new Date(), eventos = null) {
   const quando = agora instanceof Date ? agora.toISOString() : String(agora);
   const ordenados = ordenarHistorico(registros || []);
   const arquivos = [{
@@ -6869,6 +6924,8 @@ export function historicoParaZip(registros, agora = new Date()) {
       aplicativo: 'Renderizador Editorial', versaoAplicativo: VERSAO_APLICATIVO,
       registros: ordenados }, null, 2),
   }];
+  if (eventos) arquivos.push({ caminho: 'historico-eventos.json',
+    conteudo: JSON.stringify(eventos, null, 2) });
   for (const registro of ordenados) {
     const pasta = pastaRegistroHistorico(registro);
     arquivos.push(
