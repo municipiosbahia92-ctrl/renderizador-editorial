@@ -412,6 +412,11 @@ test('argumentos do x264 declaram duas passagens e preenchimento válido', () =>
     quadrosSegmento: 60, entrada: '/entrada-yuv/entrada.yuv' });
   assert.equal(montada[montada.indexOf('-i') + 1],
     '/entrada-yuv/entrada.yuv');
+  assert.equal(primeira[primeira.indexOf('-threads') + 1], '1');
+  const comThreads = argumentosPassagemX264({ preset: 'full-hd',
+    taxaSolicitadaBps: orcamento.taxaSolicitadaBps, passagem: 2,
+    quadrosSegmento: 60, threads: 5 });
+  assert.equal(comThreads[comThreads.indexOf('-threads') + 1], '5');
 });
 
 test('quadro composto converte para YUV 4:2:0 BT.709 limitado', () => {
@@ -501,8 +506,8 @@ test('renderização pelo orçamento fecha no contrato, uma composição por qua
     assert.ok(registro.every((r) => r.totalQuadros === 60 &&
       r.taxaSolicitadaBps === Math.round(11000000 / 0.984) &&
       r.bytesBrutos === 1080 * 1920 * 3 / 2 * 60 &&
-      r.partes.length === 6 &&
-      r.partes.every((bytes) => bytes === 1080 * 1920 * 3 / 2 * 10)));
+      r.partes.length === 2 &&
+      r.partes.every((bytes) => bytes === 1080 * 1920 * 3 / 2 * 30)));
     const taxaVideo = resultado.relatorio.renderizacao.taxaVideo;
     assert.equal(taxaVideo.contratoBps, 11000000);
     assert.equal(taxaVideo.bytesContrato, 16500000);
@@ -687,7 +692,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.13.1');
+  assert.equal(VERSAO_APLICATIVO, '0.13.2');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -1583,10 +1588,10 @@ test('codificador por preset: contrato, nível e segmento declarados', () => {
   assert.equal(quatroK.taxaSolicitadaBps, Math.round(40000000 / 0.983));
   assert.equal(quatroK.nivelX264, '5.1');
   assert.equal(quatroK.quadrosPorSegmento, 30);
-  assert.equal(quatroK.quadrosPorParte, 2);
+  assert.equal(quatroK.quadrosPorParte, 5);
   const fullHd = presetSaida('full-hd');
   assert.equal(fullHd.quadrosPorSegmento, 60);
-  assert.equal(fullHd.quadrosPorParte, 10);
+  assert.equal(fullHd.quadrosPorParte, 30);
   assert.equal(fullHd.toleranciaFracao, 0.05);
 });
 
@@ -2227,15 +2232,193 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.13.1');
+  assert.equal(VERSAO_APLICATIVO, '0.13.2');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.13.1' });
+    { versao: '0.13.2' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.13\.1/, nome);
+    assert.match(conteudo, /0\.13\.2/, nome);
     assert.doesNotMatch(conteudo, /0\.11\.8/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.13\.1/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.13\.1/);
+    /renderizador-editorial-v0\.13\.2/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.13\.2/);
+});
+
+import { descreverErro, embrulharErro, modoCodificadorX264,
+  trabalhadoresCodificadorX264, SEGMENTOS_POR_INSTANCIA_X264,
+  aplicarTentativaHistorico } from '../nucleo.js';
+
+test('erro primitivo do trabalhador é embrulhado com diagnóstico e contexto', () => {
+  const contexto = { etapa: 'codificando-segmento', segmento: 21,
+    quadro: 1260, preset: 'full-hd' };
+  const embrulho = embrulharErro(
+    'RuntimeError: memory access out of bounds', contexto);
+  assert.ok(embrulho instanceof Error);
+  assert.equal(embrulho.name, 'RuntimeError');
+  assert.equal(embrulho.message,
+    'RuntimeError: memory access out of bounds');
+  assert.equal(embrulho.diagnostico.tipo, 'string');
+  assert.deepEqual(embrulho.diagnostico.contexto, contexto);
+  assert.ok(embrulho.diagnostico.pilha);
+  // Segunda passagem pelo embrulho preserva o diagnóstico original.
+  assert.equal(embrulharErro(embrulho, { etapa: 'outra' }), embrulho);
+  assert.equal(embrulho.diagnostico.contexto.etapa,
+    'codificando-segmento');
+  const congelado = Object.freeze(new Error('congelado'));
+  const deCongelado = embrulharErro(congelado, contexto);
+  assert.equal(deCongelado.message, 'congelado');
+  assert.equal(deCongelado.diagnostico.contexto.segmento, 21);
+  assert.equal(descreverErro(null).tipo, 'null');
+});
+
+test('modo do codificador dimensiona threads e trabalhadores pelo aparelho', () => {
+  const isolado = { crossOriginIsolated: true,
+    SharedArrayBuffer: class {}, navigator: { hardwareConcurrency: 6 } };
+  assert.deepEqual(modoCodificadorX264(isolado),
+    { nucleos: 6, isolado: true, modo: 'multithread', threads: 5 });
+  assert.equal(trabalhadoresCodificadorX264('full-hd', isolado), 1);
+  const semIsolamento = { crossOriginIsolated: false,
+    navigator: { hardwareConcurrency: 6 } };
+  assert.equal(modoCodificadorX264(semIsolamento).modo,
+    'trabalhadores-paralelos');
+  assert.equal(trabalhadoresCodificadorX264('full-hd', semIsolamento), 4);
+  assert.equal(trabalhadoresCodificadorX264('4k', semIsolamento), 2);
+  const fraco = { navigator: { hardwareConcurrency: 2 } };
+  assert.equal(trabalhadoresCodificadorX264('full-hd', fraco), 1);
+  assert.equal(SEGMENTOS_POR_INSTANCIA_X264, 4);
+});
+
+test('tentativa no histórico guarda o diagnóstico da parada', () => {
+  const registro = { id: 'x', atualizadoEm: 'antes' };
+  const diagnostico = { nome: 'RuntimeError', mensagem: 'trap',
+    tipo: 'string', pilha: null,
+    contexto: { etapa: 'codificando-segmento', segmento: 21,
+      quadro: 1260 } };
+  const atualizado = aplicarTentativaHistorico(registro, 'falha',
+    new Date('2026-12-30T19:47:00.000Z'), 'full-hd', diagnostico);
+  assert.equal(atualizado.ultimaTentativa.estado, 'falha');
+  assert.deepEqual(atualizado.ultimaTentativa.diagnostico, diagnostico);
+});
+
+test('linha de montagem codifica em paralelo e confirma na ordem', async () => {
+  const anteriores = {};
+  for (const nome of ['AudioEncoder', 'AudioData', 'OffscreenCanvas']) {
+    anteriores[nome] = globalThis[nome];
+  }
+  globalThis.AudioEncoder = class {
+    static async isConfigSupported(config) {
+      return { supported: true, config };
+    }
+    constructor({ output }) {
+      this.output = output; this.encodeQueueSize = 0; this.amostras = 0;
+    }
+    configure() {}
+    encode(dados) { this.amostras += dados.numberOfFrames; }
+    async flush() {
+      const bytes = Math.round(this.amostras / 48000 * 16000);
+      const dados = new Uint8Array(bytes);
+      this.output({ byteLength: bytes, timestamp: 0,
+        duration: this.amostras / 48000 * 1000000,
+        copyTo: (destino) => destino.set(dados) },
+      { decoderConfig: { description: new Uint8Array([0x11, 0x90]) } });
+    }
+    close() {}
+  };
+  globalThis.AudioData = class {
+    constructor(opcoes) { Object.assign(this, opcoes); } close() {}
+  };
+  globalThis.OffscreenCanvas = canvasSimulado();
+  try {
+    const totalQuadros = 600;
+    const amostras = totalQuadros * 1600;
+    const wav = new Uint8Array(44 + amostras * 4);
+    const vista = new DataView(wav.buffer);
+    const texto = (pos, valor) => wav.set(
+      new TextEncoder().encode(valor), pos);
+    texto(0, 'RIFF'); texto(8, 'WAVE'); texto(12, 'fmt ');
+    texto(36, 'data');
+    vista.setUint32(16, 16, true); vista.setUint16(20, 1, true);
+    vista.setUint16(22, 2, true); vista.setUint32(24, 48000, true);
+    vista.setUint16(34, 16, true);
+    vista.setUint32(40, amostras * 4, true);
+    const pacote = {
+      manifesto: { pacote_id: 'teste-paralelo',
+        hash_pacote: 'e'.repeat(64),
+        producao: { portal: 'municipios-bahia', manchete: 'Teste',
+          slug: 'teste-paralelo', hash_montagem: 'f'.repeat(64) } },
+      linha: { duracao_quadros: totalQuadros,
+        audio: { arquivo: 'audio/audio-master.wav' } },
+      arquivo: async () => new Blob([wav]),
+    };
+    let simultaneos = 0;
+    let maximoSimultaneos = 0;
+    let chamadas = 0;
+    const codificadorLento = async ({ preset, totalQuadros: quadros,
+        aoProgresso }) => {
+      chamadas++;
+      simultaneos++;
+      maximoSimultaneos = Math.max(maximoSimultaneos, simultaneos);
+      await new Promise((resolver) => setTimeout(resolver, 30));
+      simultaneos--;
+      if (aoProgresso) { aoProgresso(1, 1); aoProgresso(2, 1); }
+      const bytesPorQuadro = Math.round(preset.contratoBps / 30 / 8);
+      return {
+        amostras: Array.from({ length: quadros }, (_, indice) => ({
+          dados: new Uint8Array(bytesPorQuadro),
+          chave: indice === 0 })),
+        avcC: new Uint8Array([1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 0, 1, 0, 0]),
+        caminhoEntrada: 'arquivo-montado',
+        modoCodificador: 'trabalhadores-paralelos',
+        threadsCodificador: 1,
+      };
+    };
+    const pontos = [];
+    const resultado = await renderizarPacote(pacote,
+      { desenhar: async () => {} },
+      { codificarSegmento: codificadorLento,
+        paralelismoSegmentos: 3,
+        aoPontoRetomada: (estado) => pontos.push(estado.proximoQuadro) });
+    assert.equal(chamadas, 10);
+    assert.ok(maximoSimultaneos >= 2,
+      `simultâneos: ${maximoSimultaneos}`);
+    assert.deepEqual(pontos,
+      [60, 120, 180, 240, 300, 360, 420, 480, 540, 600]);
+    assert.equal(resultado.relatorio.especificacoes.video.quadros,
+      totalQuadros);
+    assert.equal(resultado.relatorio.renderizacao.configuracaoVideo
+      .trabalhadoresCodificador, 3);
+    assert.equal(resultado.relatorio.renderizacao.configuracaoVideo
+      .modoCodificador, 'trabalhadores-paralelos');
+    // Parada do codificador com erro primitivo: diagnóstico com
+    // segmento e quadro, e ponto guardado no segmento anterior.
+    let chamadasFalha = 0;
+    const codificadorQuePara = async (opcoes) => {
+      chamadasFalha++;
+      if (chamadasFalha === 3) {
+        throw 'RuntimeError: memory access out of bounds';
+      }
+      return codificadorSegmentoSimulado()(opcoes);
+    };
+    let erro = null;
+    try {
+      await renderizarPacote(pacote, { desenhar: async () => {} },
+        { codificarSegmento: codificadorQuePara });
+    } catch (e) { erro = e; }
+    assert.ok(erro instanceof Error);
+    assert.equal(erro.name, 'RuntimeError');
+    assert.equal(erro.diagnostico.tipo, 'string');
+    assert.equal(erro.diagnostico.contexto.etapa,
+      'codificando-segmento');
+    assert.equal(erro.diagnostico.contexto.segmento, 2);
+    assert.equal(erro.diagnostico.contexto.quadro, 120);
+    assert.equal(erro.retomada.proximoQuadro, 120);
+    assert.equal(erro.relatorio.renderizacao.diagnosticoFalha
+      .contexto.segmento, 2);
+  } finally {
+    for (const [nome, valor] of Object.entries(anteriores)) {
+      if (valor === undefined) delete globalThis[nome];
+      else globalThis[nome] = valor;
+    }
+  }
 });

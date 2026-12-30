@@ -3,9 +3,9 @@
 // A atualização baixa a versão nova completa para a cópia dela e só
 // assume quando o editor confirma fora de uma renderização; até lá, a
 // versão em uso segue inteira, sem mistura de arquivos entre versões.
-const CACHE = 'renderizador-editorial-v0.13.1';
-const ASSETS = ['./index.html', './styles.css?v=0.13.1',
-  './app.js?v=0.13.1', './nucleo.js?v=0.13.1',
+const CACHE = 'renderizador-editorial-v0.13.2';
+const ASSETS = ['./index.html', './styles.css?v=0.13.2',
+  './app.js?v=0.13.2', './nucleo.js?v=0.13.2',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',
   './x264/worker-autonomo.js'];
 self.addEventListener('install', (event) => {
@@ -22,6 +22,19 @@ self.addEventListener('activate', (event) => {
       .map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
+// Isolamento de origem cruzada nas respostas do aplicativo: com
+// COOP e COEP declarados, a página ganha SharedArrayBuffer e o
+// núcleo multithread do codificador usa os núcleos do aparelho.
+// A hospedagem estática não declara cabeçalhos; quem declara é o
+// trabalhador de serviço, nas respostas que ele já serve.
+function comIsolamento(resposta) {
+  const cabecalhos = new Headers(resposta.headers);
+  cabecalhos.set('Cross-Origin-Opener-Policy', 'same-origin');
+  cabecalhos.set('Cross-Origin-Embedder-Policy', 'require-corp');
+  cabecalhos.set('Cross-Origin-Resource-Policy', 'same-origin');
+  return new Response(resposta.body, { status: resposta.status,
+    statusText: resposta.statusText, headers: cabecalhos });
+}
 let promessaCache = null;
 function cacheAberto() {
   if (!promessaCache) promessaCache = caches.open(CACHE);
@@ -38,10 +51,10 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(cacheAberto().then(async (cache) => {
     const guardado = await cache.match(navegacao ? './index.html' : event.request,
       { ignoreSearch: navegacao });
-    if (guardado) return guardado;
+    if (guardado) return comIsolamento(guardado);
     const resposta = await fetch(event.request);
     if (resposta.ok) event.waitUntil(cache.put(event.request, resposta.clone()));
-    return resposta;
+    return comIsolamento(resposta);
   }));
 });
 

@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.13.1';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.13.2';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1127,14 +1127,15 @@ async function registrarRenderizacaoHistorico(relatorio, arquivo) {
   return guardarRegistroHistorico(
     aplicarRenderizacaoHistorico(registro, relatorio, arquivo));
 }
-async function registrarTentativaHistorico(estado) {
+async function registrarTentativaHistorico(estado, erro = null) {
   if (!pacoteAtual) return null;
   if (!historicoCarregado) await carregarHistorico();
   const registro = registrosHistorico.find(
     (r) => r.id === pacoteAtual.manifesto.hash_pacote);
   if (!registro) return null;
   return guardarRegistroHistorico(
-    aplicarTentativaHistorico(registro, estado, new Date(), qualidadeAtual));
+    aplicarTentativaHistorico(registro, estado, new Date(), qualidadeAtual,
+      erro && erro.diagnostico ? erro.diagnostico : null));
 }
 function formatarDataHora(iso) {
   if (!iso) return '—';
@@ -1506,15 +1507,40 @@ async function renderizar(opcoes = {}) {
   } catch (erro) {
     $('btn-renderizar').hidden = false;
     $('btn-voltar-pauta').hidden = false;
-    if ($('detalhes-render')) $('detalhes-render').hidden = false;
+    if ($('detalhes-render')) {
+      $('detalhes-render').hidden = false;
+      $('detalhes-render').open = true;
+    }
+    const diagnostico = erro && erro.diagnostico;
+    const caixaDiagnostico = $('diagnostico-render');
+    if (caixaDiagnostico) {
+      if (diagnostico) {
+        const contexto = diagnostico.contexto || {};
+        const linhas = [
+          `Etapa: ${contexto.etapa || '—'}` +
+            (contexto.segmento != null
+              ? ` · segmento ${contexto.segmento + 1}` : '') +
+            (contexto.quadro != null
+              ? ` · quadro ${contexto.quadro}` : '') +
+            (contexto.preset ? ` · ${contexto.preset}` : ''),
+          `${diagnostico.nome}: ${diagnostico.mensagem}`,
+        ];
+        if (diagnostico.pilha) linhas.push(diagnostico.pilha);
+        caixaDiagnostico.textContent = linhas.join('\n');
+        caixaDiagnostico.hidden = false;
+      } else {
+        caixaDiagnostico.textContent = '';
+        caixaDiagnostico.hidden = true;
+      }
+    }
     if (erro && erro.retomada) mostrarRetomada(erro.retomada);
     if (erro instanceof ErroCancelamento || (erro && erro.cancelado)) {
-      registrarTentativaHistorico('cancelada').catch(() => {});
+      registrarTentativaHistorico('cancelada', erro).catch(() => {});
       estadoRetomadaAtual = null;
       if ($('cartao-retomada')) $('cartao-retomada').hidden = true;
       statusRender('Cancelada. Progresso guardado apagado.');
     } else if (erro instanceof ErroPacote) {
-      registrarTentativaHistorico('interrompida-na-conferencia').catch(() => {});
+      registrarTentativaHistorico('interrompida-na-conferencia', erro).catch(() => {});
       const defeitosErro = erro.defeitos || [];
       statusRender(defeitosErro.length
         ? defeitosErro.map((d) => `${d.item}: ${d.medido}. ` +
@@ -1522,7 +1548,7 @@ async function renderizar(opcoes = {}) {
         : 'Parou na conferência. Adicione o pacote de novo; ' +
           'se continuar, o detalhe está no diagnóstico.');
     } else {
-      registrarTentativaHistorico('falha').catch(() => {});
+      registrarTentativaHistorico('falha', erro).catch(() => {});
       statusRender('Não foi possível renderizar: ' + (erro.message || erro) + ' Tente de novo.');
     }
     return null;

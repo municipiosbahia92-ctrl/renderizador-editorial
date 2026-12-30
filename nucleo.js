@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.13.1';
+export const VERSAO_APLICATIVO = '0.13.2';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -100,7 +100,7 @@ export const PRESETS_SAIDA = {
     taxaVideoMinimaMbps: 10, taxaVideoMaximaMbps: 12,
     taxaVideoAlvoMbps: 11, contratoBps: 11000000,
     fatorCompensacao: 1 / 0.984, toleranciaFracao: 0.05,
-    nivelX264: '5.0', quadrosPorSegmento: 60, quadrosPorParte: 10,
+    nivelX264: '5.0', quadrosPorSegmento: 60, quadrosPorParte: 30,
     nivelMinimoCodec: 5.0,
   },
   '4k': {
@@ -109,7 +109,7 @@ export const PRESETS_SAIDA = {
     taxaVideoMinimaMbps: 35, taxaVideoMaximaMbps: 45,
     taxaVideoAlvoMbps: 40, contratoBps: 40000000,
     fatorCompensacao: 1 / 0.983, toleranciaFracao: 0.05,
-    nivelX264: '5.1', quadrosPorSegmento: 30, quadrosPorParte: 2,
+    nivelX264: '5.1', quadrosPorSegmento: 30, quadrosPorParte: 5,
     nivelMinimoCodec: 5.1,
   },
 };
@@ -185,6 +185,63 @@ export class ErroPacote extends Error {
     super(defeitos.map((d) => `${d.item}: medido ${JSON.stringify(d.medido)}, vigente ${JSON.stringify(d.vigente)}`).join('; '));
     this.defeitos = defeitos;
   }
+}
+
+// Diagnóstico de qualquer valor lançado no caminho da renderização:
+// nome, mensagem, tipo, pilha e contexto (etapa, segmento, quadro)
+// declarados num objeto próprio, para a tela de detalhes, o
+// histórico e o relatório nomearem onde parou e qual foi o erro
+// original. Valores primitivos lançados por trabalhadores e
+// bibliotecas — o trabalhador do x264 rejeita com o texto do erro —
+// são embrulhados num Error próprio: nenhuma propriedade é atribuída
+// ao valor original, e a mensagem dele segue inteira no diagnóstico.
+export function descreverErro(erro, contexto = null) {
+  const tipo = erro === null ? 'null'
+    : Array.isArray(erro) ? 'array' : typeof erro;
+  let nome = null;
+  let mensagem = null;
+  let pilha = null;
+  if (erro && typeof erro === 'object') {
+    nome = typeof erro.name === 'string' && erro.name ? erro.name : null;
+    mensagem = typeof erro.message === 'string' && erro.message
+      ? erro.message : null;
+    pilha = typeof erro.stack === 'string' && erro.stack
+      ? erro.stack.slice(0, 4000) : null;
+    if (!mensagem) {
+      try { mensagem = String(erro); } catch (_) { mensagem = tipo; }
+    }
+    if (!nome) nome = (erro.constructor && erro.constructor.name) || 'Error';
+  } else {
+    mensagem = String(erro);
+    const prefixo = mensagem.match(
+      /^([A-Za-z][A-Za-z0-9]*(?:Error|Exception))\s*:/);
+    nome = prefixo ? prefixo[1] : 'Error';
+  }
+  return { nome, mensagem, tipo, pilha,
+    ...(contexto ? { contexto } : {}) };
+}
+export function embrulharErro(erro, contexto = null) {
+  if (erro && typeof erro === 'object' && erro.diagnostico) {
+    if (contexto && !erro.diagnostico.contexto) {
+      erro.diagnostico = { ...erro.diagnostico, contexto };
+    }
+    return erro;
+  }
+  const diagnostico = descreverErro(erro, contexto);
+  if (erro && typeof erro === 'object') {
+    try {
+      erro.diagnostico = diagnostico;
+      return erro;
+    } catch (_) { /* objeto somente leitura: embrulha abaixo */ }
+  }
+  const embrulho = new Error(diagnostico.mensagem);
+  embrulho.name = diagnostico.nome;
+  if (!diagnostico.pilha && embrulho.stack) {
+    diagnostico.pilha = String(embrulho.stack).slice(0, 4000);
+  }
+  embrulho.diagnostico = diagnostico;
+  embrulho.causaOriginal = erro;
+  return embrulho;
 }
 const inteiro = (v) => Number.isInteger(v);
 const numero = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -484,7 +541,7 @@ export class ArquivoMemoria {
       if (fim > parte.pos) junto.set(parte.bytes.subarray(0, fim - parte.pos), parte.pos);
     }
     if (typeof File !== 'undefined') return new File([junto], this.name);
-    const blob = new Blob([junto]); blob.name = this.name; return blob;
+    return new Blob([junto]);
   }
 }
 export class DiretorioMemoria {
@@ -2574,13 +2631,14 @@ export function liberacaoTaxaVideo(preset, taxaEntregueBps) {
 // quadro-chave na abertura do segmento e unidade de acesso
 // delimitada para a montagem separar as amostras.
 export function argumentosPassagemX264({ preset, taxaSolicitadaBps,
-    passagem, quadrosSegmento, entrada = 'entrada.yuv' }) {
+    passagem, quadrosSegmento, entrada = 'entrada.yuv', threads = 1 }) {
   const escolhido = presetSaida(preset);
   const taxa = String(Math.round(taxaSolicitadaBps));
   const comum = ['-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p',
     '-s', `${escolhido.largura}x${escolhido.altura}`,
     '-r', String(QUADROS_POR_SEGUNDO), '-i', entrada, '-an',
     '-c:v', 'libx264', '-preset', 'veryfast',
+    '-threads', String(Math.max(1, Math.round(threads) || 1)),
     '-profile:v', 'high', '-level:v', escolhido.nivelX264,
     '-b:v', taxa, '-minrate', taxa, '-maxrate', taxa,
     '-bufsize', taxa,
@@ -2765,27 +2823,75 @@ export function analisarFluxoH264(bytes) {
   return { amostras, avcC };
 }
 
-// Codificador x264 em WebAssembly no aparelho: o trabalhador em
-// arquivo único da mesma origem e o núcleo de 32 MB baixado uma
-// vez e guardado no cache do aplicativo, com a primeira partida
-// declarada na tela quando ainda não estiver guardado. Sem rede
-// e sem núcleo guardado, a recusa é nomeada antes de compor.
-const NUCLEO_X264 = {
-  versao: '0.12.6',
-  cache: 'renderizador-editorial-x264-0.12.6',
-  base: 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm',
-  biblioteca: 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js',
+// Codificador x264 em WebAssembly no aparelho, dimensionado pelo
+// teto do aparelho: com a página isolada de origem cruzada
+// (SharedArrayBuffer disponível), o núcleo multithread codifica o
+// segmento com threads nos núcleos expostos pelo navegador, menos
+// um para a composição; sem isolamento, trabalhadores x264
+// independentes codificam segmentos em paralelo, um por núcleo
+// livre além da composição e da decodificação. Cada instância do
+// núcleo codifica um número declarado de segmentos e é encerrada e
+// substituída por uma nova: a memória interna do núcleo nasce
+// limpa a cada ciclo, e nenhuma instância acumula execuções pela
+// peça inteira. O núcleo de 32 MB é baixado uma vez e guardado no
+// cache do aplicativo; sem rede e sem núcleo guardado, a recusa é
+// nomeada antes de compor.
+export const SEGMENTOS_POR_INSTANCIA_X264 = 4;
+export function modoCodificadorX264(ambiente = globalThis) {
+  const navegador = (ambiente && ambiente.navigator) || {};
+  const nucleos = Number.isFinite(navegador.hardwareConcurrency) &&
+      navegador.hardwareConcurrency > 0
+    ? Math.round(navegador.hardwareConcurrency) : null;
+  const isolado = !!ambiente && ambiente.crossOriginIsolated === true &&
+    typeof ambiente.SharedArrayBuffer !== 'undefined';
+  return {
+    nucleos,
+    isolado,
+    modo: isolado ? 'multithread' : 'trabalhadores-paralelos',
+    threads: isolado
+      ? Math.max(1, Math.min(8, (nucleos || 2) - 1)) : 1,
+  };
+}
+export function trabalhadoresCodificadorX264(preset,
+    ambiente = globalThis) {
+  const modo = modoCodificadorX264(ambiente);
+  if (modo.modo === 'multithread') return 1;
+  const escolhido = presetSaida(preset);
+  const nucleos = modo.nucleos || 2;
+  // Full HD: um trabalhador por núcleo além da composição e da
+  // decodificação, até quatro; 4K: até dois, pelo tamanho do
+  // quadro bruto e da memória de cada instância.
+  return escolhido.id === '4k'
+    ? Math.max(1, Math.min(2, nucleos - 3))
+    : Math.max(1, Math.min(4, nucleos - 2));
+}
+const NUCLEOS_X264 = {
+  multithread: {
+    pacote: '@ffmpeg/core-mt',
+    cache: 'renderizador-editorial-x264-mt-0.12.6',
+    base: 'https://cdn.jsdelivr.net/npm/@ffmpeg/core-mt@0.12.6/dist/esm',
+  },
+  simples: {
+    pacote: '@ffmpeg/core',
+    cache: 'renderizador-editorial-x264-0.12.6',
+    base: 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm',
+  },
 };
-let codificadorX264 = null;
-let progressoPassagemX264 = null;
+const BIBLIOTECA_X264 =
+  'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js';
+let bibliotecaFFmpegX264 = null;
+const urlsNucleoX264 = new Map();
+const instanciasX264 = [];
+const esperaInstanciaX264 = [];
+let multithreadIndisponivel = false;
 
-async function arquivoNucleoX264(nome, tipo, aoProgresso) {
-  const url = `${NUCLEO_X264.base}/${nome}`;
+async function arquivoNucleoX264(nucleo, nome, tipo, aoProgresso) {
+  const url = `${nucleo.base}/${nome}`;
   let resposta = null;
   let cache = null;
   try {
     if (typeof caches !== 'undefined') {
-      cache = await caches.open(NUCLEO_X264.cache);
+      cache = await caches.open(nucleo.cache);
       resposta = await cache.match(url);
     }
   } catch (_) { /* cache indisponível: baixa direto */ }
@@ -2815,50 +2921,153 @@ async function arquivoNucleoX264(nome, tipo, aoProgresso) {
   return URL.createObjectURL(new Blob([blob], { type: tipo }));
 }
 
-export async function carregarCodificadorX264(aoProgresso = null) {
-  if (codificadorX264) return codificadorX264;
-  if (aoProgresso) aoProgresso({ etapa: 'iniciando-x264' });
-  let FFmpeg;
-  try {
-    ({ FFmpeg } = await import(NUCLEO_X264.biblioteca));
-  } catch (erro) {
-    throw new ErroPacote([defeito('codificador x264',
-      'biblioteca do codificador não carregou',
-      'x264 em WebAssembly no aparelho',
-      'conectar à rede uma vez para guardar o núcleo e ' +
-        'renderizar de novo')]);
+async function urlsDoNucleoX264(modo, aoProgresso) {
+  if (!urlsNucleoX264.has(modo)) {
+    const nucleo = NUCLEOS_X264[modo];
+    urlsNucleoX264.set(modo, (async () => {
+      const coreURL = await arquivoNucleoX264(
+        nucleo, 'ffmpeg-core.js', 'text/javascript', aoProgresso);
+      const wasmURL = await arquivoNucleoX264(
+        nucleo, 'ffmpeg-core.wasm', 'application/wasm', aoProgresso);
+      const workerURL = modo === 'multithread'
+        ? await arquivoNucleoX264(nucleo, 'ffmpeg-core.worker.js',
+            'text/javascript', aoProgresso)
+        : null;
+      return { coreURL, wasmURL, workerURL };
+    })().catch((erro) => {
+      urlsNucleoX264.delete(modo);
+      throw erro;
+    }));
   }
-  const instancia = new FFmpeg();
-  instancia.on('progress', ({ progress }) => {
-    if (progressoPassagemX264 && Number.isFinite(progress)) {
-      progressoPassagemX264(Math.max(0, Math.min(1, progress)));
+  return urlsNucleoX264.get(modo);
+}
+
+async function criarInstanciaX264(aoProgresso = null) {
+  const declarado = modoCodificadorX264();
+  const modo = declarado.modo === 'multithread' &&
+      !multithreadIndisponivel ? 'multithread' : 'simples';
+  if (!bibliotecaFFmpegX264) {
+    try {
+      bibliotecaFFmpegX264 = (await import(BIBLIOTECA_X264)).FFmpeg;
+    } catch (erro) {
+      throw new ErroPacote([defeito('codificador x264',
+        'biblioteca do codificador não carregou',
+        'x264 em WebAssembly no aparelho',
+        'conectar à rede uma vez para guardar o núcleo e ' +
+          'renderizar de novo')]);
+    }
+  }
+  const instancia = { ff: null, modo, threads: modo === 'multithread'
+      ? declarado.threads : 1,
+    segmentos: 0, execucoes: 0, ocupada: true, encerrada: false,
+    aoProgresso: null };
+  const ff = new bibliotecaFFmpegX264();
+  instancia.ff = ff;
+  ff.on('progress', ({ progress }) => {
+    if (instancia.aoProgresso && Number.isFinite(progress)) {
+      instancia.aoProgresso(Math.max(0, Math.min(1, progress)));
     }
   });
-  const coreURL = await arquivoNucleoX264(
-    'ffmpeg-core.js', 'text/javascript', aoProgresso);
-  const wasmURL = await arquivoNucleoX264(
-    'ffmpeg-core.wasm', 'application/wasm', aoProgresso);
+  const urls = await urlsDoNucleoX264(modo, aoProgresso);
   const classWorkerURL = new URL(
     './x264/worker-autonomo.js', location.href).href;
-  await Promise.race([
-    instancia.load({ coreURL, wasmURL, classWorkerURL }),
-    new Promise((_, rejeitar) => setTimeout(() => rejeitar(
-      new ErroPacote([defeito('partida do codificador x264',
-        'tempo esgotado ao iniciar (120 s)',
-        'x264 iniciado no aparelho',
-        'fechar e reabrir o aplicativo e renderizar de novo')])),
-      120000)),
-  ]);
-  codificadorX264 = instancia;
+  try {
+    await Promise.race([
+      ff.load({ coreURL: urls.coreURL, wasmURL: urls.wasmURL,
+        ...(urls.workerURL ? { workerURL: urls.workerURL } : {}),
+        classWorkerURL }),
+      new Promise((_, rejeitar) => setTimeout(() => rejeitar(
+        new ErroPacote([defeito('partida do codificador x264',
+          'tempo esgotado ao iniciar (120 s)',
+          'x264 iniciado no aparelho',
+          'fechar e reabrir o aplicativo e renderizar de novo')])),
+        120000)),
+    ]);
+  } catch (erro) {
+    try { ff.terminate(); } catch (_) { /* já encerrado */ }
+    if (modo === 'multithread') {
+      // Núcleo multithread que não parte neste aparelho: a rota dos
+      // trabalhadores paralelos assume, declarada no relatório pelo
+      // modo da instância que codificar.
+      multithreadIndisponivel = true;
+      return criarInstanciaX264(aoProgresso);
+    }
+    throw erro;
+  }
   return instancia;
 }
 
-function encerrarCodificadorX264() {
-  if (codificadorX264) {
-    try { codificadorX264.terminate(); } catch (_) { /* já encerrado */ }
-    codificadorX264 = null;
+function acordarEsperaInstanciaX264() {
+  const acordar = esperaInstanciaX264.shift();
+  if (acordar) acordar();
+}
+function encerrarInstanciaX264(instancia) {
+  if (!instancia || instancia.encerrada) return;
+  instancia.encerrada = true;
+  instancia.aoProgresso = null;
+  const indice = instanciasX264.indexOf(instancia);
+  if (indice >= 0) instanciasX264.splice(indice, 1);
+  if (instancia.ff) {
+    try { instancia.ff.terminate(); } catch (_) { /* já encerrado */ }
+    instancia.ff = null;
   }
-  progressoPassagemX264 = null;
+  acordarEsperaInstanciaX264();
+}
+export function encerrarCodificadoresX264() {
+  for (const instancia of [...instanciasX264]) {
+    encerrarInstanciaX264(instancia);
+  }
+  while (esperaInstanciaX264.length) acordarEsperaInstanciaX264();
+}
+
+async function adquirirInstanciaX264(preset, aoProgresso = null) {
+  const limite = trabalhadoresCodificadorX264(preset);
+  for (;;) {
+    const livre = instanciasX264.find(
+      (instancia) => !instancia.ocupada && !instancia.encerrada &&
+        instancia.ff);
+    if (livre) {
+      livre.ocupada = true;
+      return livre;
+    }
+    if (instanciasX264.length < limite) {
+      // A vaga é reservada antes da partida assíncrona, para
+      // pedidos simultâneos respeitarem o limite declarado.
+      const reserva = { ff: null, modo: null, threads: 1, segmentos: 0,
+        execucoes: 0, ocupada: true, encerrada: false,
+        aoProgresso: null };
+      instanciasX264.push(reserva);
+      try {
+        Object.assign(reserva, await criarInstanciaX264(aoProgresso));
+        reserva.ocupada = true;
+        return reserva;
+      } catch (erro) {
+        encerrarInstanciaX264(reserva);
+        throw erro;
+      }
+    }
+    await new Promise((resolver) => esperaInstanciaX264.push(resolver));
+  }
+}
+function liberarInstanciaX264(instancia, reciclar = false) {
+  if (!instancia || instancia.encerrada) return;
+  instancia.aoProgresso = null;
+  if (reciclar || instancia.segmentos >= SEGMENTOS_POR_INSTANCIA_X264) {
+    encerrarInstanciaX264(instancia);
+    return;
+  }
+  instancia.ocupada = false;
+  acordarEsperaInstanciaX264();
+}
+
+// Partida declarada do codificador antes de compor: uma instância
+// do conjunto nasce e volta livre para o primeiro segmento.
+export async function carregarCodificadorX264(aoProgresso = null,
+    preset = null) {
+  if (aoProgresso) aoProgresso({ etapa: 'iniciando-x264' });
+  const instancia = await adquirirInstanciaX264(preset, aoProgresso);
+  liberarInstanciaX264(instancia);
+  return instancia;
 }
 
 // Duas passagens verdadeiras sobre o segmento de quadros brutos:
@@ -2866,35 +3075,37 @@ function encerrarCodificadorX264() {
 // produz mirando o orçamento solicitado do segmento. Os quadros
 // chegam em partes e entram no codificador como arquivo montado
 // a partir das partes: o codificador lê a entrada em fatias, no
-// ritmo das passagens, e a memória do aparelho guarda uma parte
-// por vez na composição. Aparelho sem montagem de arquivo codifica
+// ritmo das passagens. Aparelho sem montagem de arquivo codifica
 // parte a parte, cada parte com as suas duas passagens e o mesmo
 // orçamento solicitado. Limite de tempo proporcional à duração do
 // segmento, com recusa nomeada; cancelamento pelo editor encerra
-// o codificador na hora.
+// a instância na hora. Erro do núcleo encerra a instância: a
+// seguinte nasce nova, com a memória interna limpa.
 const PASTA_ENTRADA_X264 = '/entrada-yuv';
 export async function codificarSegmentoX264({ preset, partesYuv,
     totalQuadros, taxaSolicitadaBps, sinal = null,
     aoProgresso = null }) {
   const escolhido = presetSaida(preset);
-  const ff = await carregarCodificadorX264();
+  const instancia = await adquirirInstanciaX264(escolhido);
+  const ff = instancia.ff;
   const limiteSegundos = 120 + totalQuadros *
     (escolhido.id === '4k' ? 3 : 0.6);
   const bytesQuadro = escolhido.largura * escolhido.altura * 3 / 2;
+  let falhou = false;
   const executarPassagem = async (passagem, entrada, quadros) => {
     if (sinal && sinal.cancelado) throw new ErroCancelamento();
-    progressoPassagemX264 = aoProgresso
+    instancia.aoProgresso = aoProgresso
       ? (fracao) => aoProgresso(passagem, fracao) : null;
+    instancia.execucoes++;
     let temporizador = null;
     let vigiaCancelamento = null;
     try {
       const resultado = await Promise.race([
         ff.exec(argumentosPassagemX264({ preset: escolhido,
           taxaSolicitadaBps, passagem, quadrosSegmento: quadros,
-          entrada })),
+          entrada, threads: instancia.threads })),
         new Promise((_, rejeitar) => {
           temporizador = setTimeout(() => {
-            encerrarCodificadorX264();
             rejeitar(new ErroPacote([defeito(
               `passagem ${passagem} do x264 em ${escolhido.nome}`,
               `tempo esgotado (${Math.round(limiteSegundos)} s) ` +
@@ -2907,7 +3118,6 @@ export async function codificarSegmentoX264({ preset, partesYuv,
           }, limiteSegundos * 1000);
           vigiaCancelamento = setInterval(() => {
             if (sinal && sinal.cancelado) {
-              encerrarCodificadorX264();
               rejeitar(new ErroCancelamento());
             }
           }, 250);
@@ -2926,7 +3136,7 @@ export async function codificarSegmentoX264({ preset, partesYuv,
     } finally {
       if (temporizador) clearTimeout(temporizador);
       if (vigiaCancelamento) clearInterval(vigiaCancelamento);
-      progressoPassagemX264 = null;
+      instancia.aoProgresso = null;
     }
   };
   const codificarEntrada = async (entrada, quadros) => {
@@ -2948,6 +3158,9 @@ export async function codificarSegmentoX264({ preset, partesYuv,
     let fluxo;
     let caminhoEntrada;
     if (montado) {
+      // O arquivo montado guarda os bytes da entrada: as partes
+      // compostas são liberadas antes das passagens.
+      partesYuv.length = 0;
       fluxo = await codificarEntrada(
         `${PASTA_ENTRADA_X264}/entrada.yuv`, totalQuadros);
       caminhoEntrada = 'arquivo-montado';
@@ -2971,15 +3184,24 @@ export async function codificarSegmentoX264({ preset, partesYuv,
         `${totalQuadros} amostras com descrição H.264`,
         'fechar e reabrir o aplicativo e renderizar de novo')]);
     }
-    return { ...fluxo, caminhoEntrada };
+    instancia.segmentos++;
+    return { ...fluxo, caminhoEntrada, modoCodificador: instancia.modo,
+      threadsCodificador: instancia.threads,
+      segmentosNaInstancia: instancia.segmentos };
+  } catch (erro) {
+    falhou = true;
+    throw erro;
   } finally {
-    if (montado) {
+    if (!falhou && montado && !instancia.encerrada) {
       try { await ff.unmount(PASTA_ENTRADA_X264); } catch (_) { /* já desmontado */ }
     }
-    for (const nome of ['entrada.yuv', 'saida.h264', 'passo-0.log',
-        'passo-0.log.mbtree']) {
-      try { await ff.deleteFile(nome); } catch (_) { /* já removido */ }
+    if (!falhou && !instancia.encerrada) {
+      for (const nome of ['entrada.yuv', 'saida.h264', 'passo-0.log',
+          'passo-0.log.mbtree']) {
+        try { await ff.deleteFile(nome); } catch (_) { /* já removido */ }
+      }
     }
+    liberarInstanciaX264(instancia, falhou);
   }
 }
 
@@ -5197,7 +5419,10 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   const temposEtapa = { preparacaoMs: 0, composicaoMs: 0,
     primeiraPassagemMs: 0, segundaPassagemMs: 0, audioMs: 0,
     montagemMs: 0, conferenciaMs: 0 };
+  let contextoAtual = { etapa: 'preparando', segmento: null,
+    quadro: quadroInicial, preset: preset.id };
   const progresso = (etapa, quadro, fracao, extra = {}) => {
+    contextoAtual = { ...contextoAtual, etapa, quadro };
     const decorridoMs = performance.now() - inicio;
     aoProgresso({ etapa, quadro, totalQuadros,
       fracao: Math.max(0, Math.min(etapa === 'concluido' ? 1 : 0.99,
@@ -5234,7 +5459,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       progresso(evento.etapa === 'baixando-nucleo-x264'
         ? 'baixando-nucleo' : 'iniciando-codificador',
         quadroInicial, 0.01);
-    });
+    }, preset);
   }
   const configAudio = await sondarConfiguracao(
     typeof AudioEncoder !== 'undefined' ? AudioEncoder : undefined,
@@ -5252,7 +5477,9 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     entradaQuadros: 'bruta YUV 4:2:0 BT.709 limitado, por segmento, ' +
       'composta e entregue em partes',
     quadrosPorSegmento: preset.quadrosPorSegmento,
-    quadrosPorParte: preset.quadrosPorParte };
+    quadrosPorParte: preset.quadrosPorParte,
+    aparelho: modoCodificadorX264(),
+    segmentosPorInstancia: SEGMENTOS_POR_INSTANCIA_X264 };
   relatorio.renderizacao.configuracaoAudio = {
     codec: configAudio.codec, bitrateMode: configAudio.bitrateMode || null,
     taxaAlvoBps: TAXA_AUDIO_BPS,
@@ -5498,14 +5725,51 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     if (!retomada) await montador.iniciar();
     const bytesQuadroBruto = preset.largura * preset.altura * 3 / 2;
     let caminhoConversaoQuadro = null;
+    // Linha de montagem dos segmentos: a composição do segmento
+    // seguinte anda enquanto o codificador trabalha nos anteriores,
+    // e a confirmação — amostras na montagem, trecho medido e ponto
+    // guardado — acontece na ordem dos quadros. O número de
+    // segmentos em voo é o dos trabalhadores do codificador mais o
+    // que está sendo composto, declarado no relatório.
+    const segmentosPeca = [];
     for (let inicioSegmento = quadroInicial;
         inicioSegmento < totalQuadros;
         inicioSegmento += preset.quadrosPorSegmento) {
-      if (sinal.cancelado) throw new ErroCancelamento();
-      if (erroCodificacao) throw erroCodificacao;
-      const fimSegmento = Math.min(totalQuadros,
-        inicioSegmento + preset.quadrosPorSegmento);
+      segmentosPeca.push({
+        indice: segmentosPeca.length,
+        inicio: inicioSegmento,
+        fim: Math.min(totalQuadros,
+          inicioSegmento + preset.quadrosPorSegmento),
+      });
+    }
+    const trabalhadores = opcoes.paralelismoSegmentos != null
+      ? Math.max(1, Math.round(opcoes.paralelismoSegmentos) || 1)
+      : opcoes.codificarSegmento ? 1
+      : trabalhadoresCodificadorX264(preset);
+    const limiteEmVoo = trabalhadores + 1;
+    relatorio.renderizacao.configuracaoVideo.trabalhadoresCodificador =
+      trabalhadores;
+    relatorio.renderizacao.configuracaoVideo.segmentosEmVoo =
+      limiteEmVoo;
+    const fracaoPorSegmento = new Map();
+    let quadrosConfirmados = quadroInicial;
+    const progressoSegmentos = (etapa, quadro) => {
+      let avancados = quadrosConfirmados;
+      for (const segmento of segmentosPeca) {
+        const fracao = fracaoPorSegmento.get(segmento.indice) || 0;
+        if (fracao > 0 && segmento.fim > quadrosConfirmados) {
+          avancados += (segmento.fim - segmento.inicio) * fracao;
+        }
+      }
+      progresso(etapa, quadro,
+        fracaoSegmentos(Math.min(totalQuadros, avancados)));
+    };
+    const comporSegmento = async (segmento) => {
+      const { inicio: inicioSegmento, fim: fimSegmento } = segmento;
       const quadrosSegmento = fimSegmento - inicioSegmento;
+      contextoAtual = { etapa: 'compondo', segmento: segmento.indice,
+        quadro: inicioSegmento, inicioQuadro: inicioSegmento,
+        fimQuadro: fimSegmento, preset: preset.id };
       if (renderizador.liberarFontesAte) {
         renderizador.liberarFontesAte(inicioSegmento);
       }
@@ -5518,6 +5782,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       const inicioComposicao = performance.now();
       for (let quadro = inicioSegmento; quadro < fimSegmento; quadro++) {
         if (sinal.cancelado) throw new ErroCancelamento();
+        contextoAtual.quadro = quadro;
         const previaDevida = opcoes.aoQuadro &&
           (quadro % 30 === 0 || quadro === totalQuadros - 1);
         const detalheDireto = renderizador.quadroDiretoDetalhado
@@ -5532,7 +5797,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
           cenaMedida.caminhoDiretoQuadros++;
           if (ctx && ctx.setTransform) ctx.setTransform(1, 0, 0, 1, 0, 0);
           ctx.drawImage(direto, 0, 0, preset.largura, preset.altura);
-          if (direto.close) direto.close();
+          // O quadro direto continua guardado na fonte, que fecha o
+          // anterior ao avançar: quem compõe não fecha.
         } else {
           cenaMedida.caminhoCanvasQuadros++;
           const motivo = detalheDireto.motivo ||
@@ -5564,37 +5830,58 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
           partesYuv.push(parteYuv);
           parteYuv = null;
         }
+        fracaoPorSegmento.set(segmento.indice,
+          0.3 * (quadro + 1 - inicioSegmento) / quadrosSegmento);
         if (quadro % 5 === 0 || quadro === fimSegmento - 1) {
-          progresso('compondo', quadro + 1,
-            fracaoSegmentos(inicioSegmento) +
-              0.3 * (fracaoSegmentos(fimSegmento) -
-                fracaoSegmentos(inicioSegmento)) *
-              (quadro + 1 - inicioSegmento) / quadrosSegmento);
+          progressoSegmentos('compondo', quadro + 1);
         }
       }
       const msComposicao = performance.now() - inicioComposicao;
       desempenho.composicaoMs += msComposicao;
       temposEtapa.composicaoMs += msComposicao;
+      return { partesYuv, msComposicao,
+        caminhoConversao: caminhoConversaoQuadro };
+    };
+    const codificarLancado = (segmento, composto) => {
+      const quadrosSegmento = segmento.fim - segmento.inicio;
       const inicioPassagens = performance.now();
       let msPrimeira = 0;
-      const fluxo = await codificarSegmento({ preset, partesYuv,
-        totalQuadros: quadrosSegmento,
-        taxaSolicitadaBps: orcamento.taxaSolicitadaBps, sinal,
-        aoProgresso: (passagem, fracaoPassagem) => {
-          if (passagem === 2 && !msPrimeira) {
-            msPrimeira = performance.now() - inicioPassagens;
-          }
-          progresso(passagem === 1
-            ? 'primeira-passagem' : 'segunda-passagem',
-            inicioSegmento,
-            fracaoSegmentos(inicioSegmento) +
-              (0.3 + 0.35 * (passagem - 1) +
-                0.35 * fracaoPassagem) *
-              (fracaoSegmentos(fimSegmento) -
-                fracaoSegmentos(inicioSegmento)));
-        } });
-      const msPassagens = performance.now() - inicioPassagens;
-      if (!msPrimeira) msPrimeira = msPassagens / 2;
+      const promessa = (async () => {
+        const fluxo = await codificarSegmento({ preset,
+          partesYuv: composto.partesYuv,
+          totalQuadros: quadrosSegmento,
+          taxaSolicitadaBps: orcamento.taxaSolicitadaBps, sinal,
+          aoProgresso: (passagem, fracaoPassagem) => {
+            if (passagem === 2 && !msPrimeira) {
+              msPrimeira = performance.now() - inicioPassagens;
+            }
+            fracaoPorSegmento.set(segmento.indice,
+              0.3 + 0.35 * (passagem - 1) + 0.35 * fracaoPassagem);
+            progressoSegmentos(passagem === 1
+              ? 'primeira-passagem' : 'segunda-passagem',
+              segmento.inicio);
+          } });
+        const msPassagens = performance.now() - inicioPassagens;
+        if (!msPrimeira) msPrimeira = msPassagens / 2;
+        fracaoPorSegmento.set(segmento.indice, 1);
+        return { fluxo, msPrimeira, msPassagens };
+      })();
+      return promessa.catch((erro) => {
+        throw embrulharErro(erro, { etapa: 'codificando-segmento',
+          segmento: segmento.indice, quadro: segmento.inicio,
+          inicioQuadro: segmento.inicio, fimQuadro: segmento.fim,
+          preset: preset.id,
+          caminhoConversao: composto.caminhoConversao });
+      });
+    };
+    const confirmarSegmento = async (segmento, composto, codificado) => {
+      const { inicio: inicioSegmento, fim: fimSegmento } = segmento;
+      const quadrosSegmento = fimSegmento - inicioSegmento;
+      const { fluxo, msPrimeira, msPassagens } = codificado;
+      contextoAtual = { etapa: 'confirmando-segmento',
+        segmento: segmento.indice, quadro: inicioSegmento,
+        inicioQuadro: inicioSegmento, fimQuadro: fimSegmento,
+        preset: preset.id };
       desempenho.primeiraPassagemMs += msPrimeira;
       desempenho.segundaPassagemMs += msPassagens - msPrimeira;
       temposEtapa.primeiraPassagemMs += msPrimeira;
@@ -5603,6 +5890,12 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       if (fluxo.caminhoEntrada) {
         relatorio.renderizacao.configuracaoVideo.caminhoEntradaSegmento =
           fluxo.caminhoEntrada;
+      }
+      if (fluxo.modoCodificador) {
+        relatorio.renderizacao.configuracaoVideo.modoCodificador =
+          fluxo.modoCodificador;
+        relatorio.renderizacao.configuracaoVideo.threadsCodificador =
+          fluxo.threadsCodificador;
       }
       if (!descricaoAvcC && fluxo.avcC) descricaoAvcC = fluxo.avcC;
       fluxo.amostras.forEach((amostra, indice) => {
@@ -5616,13 +5909,13 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         fimQuadro: Math.min(totalQuadros,
           inicioTrecho + QUADROS_POR_TRECHO_RELATORIO),
         quadrosRenderizados: quadrosSegmento,
-        paredeMs: msComposicao + msPassagens,
+        paredeMs: composto.msComposicao + msPassagens,
         taxaSolicitadaPonderada:
           orcamento.taxaSolicitadaBps * quadrosSegmento,
         taxaSolicitadaInicioBps: orcamento.taxaSolicitadaBps,
         taxaSolicitadaFimBps: orcamento.taxaSolicitadaBps,
         fases: { ...fasesRelatorioZeradas(),
-          composicaoMs: msComposicao,
+          composicaoMs: composto.msComposicao,
           primeiraPassagemMs: msPrimeira,
           segundaPassagemMs: msPassagens - msPrimeira } });
       if (montador.bytesPendentes + montador.blocoBytes >
@@ -5632,10 +5925,54 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         desempenho.esperaEscritaMs += performance.now() - inicioEspera;
       }
       await guardarPontoRetomada(fimSegmento);
+      quadrosConfirmados = fimSegmento;
       monitorAparelho.amostrar('segmento', fimSegmento,
         performance.now() - inicio);
-      progresso('segunda-passagem', fimSegmento,
-        fracaoSegmentos(fimSegmento));
+      progressoSegmentos('segunda-passagem', fimSegmento);
+    };
+    const emVoo = new Map();
+    let proximoCompor = 0;
+    let proximoConfirmar = 0;
+    try {
+      while (proximoConfirmar < segmentosPeca.length) {
+        while (proximoCompor < segmentosPeca.length &&
+            emVoo.size < limiteEmVoo &&
+            ![...emVoo.values()].some((voo) => voo.erro)) {
+          if (sinal.cancelado) throw new ErroCancelamento();
+          if (erroCodificacao) throw erroCodificacao;
+          const segmento = segmentosPeca[proximoCompor++];
+          const composto = await comporSegmento(segmento);
+          const voo = { composto,
+            promessa: codificarLancado(segmento, composto),
+            erro: null };
+          voo.promessa.catch((erro) => { voo.erro = erro; });
+          emVoo.set(segmento.indice, voo);
+        }
+        const segmento = segmentosPeca[proximoConfirmar];
+        const voo = emVoo.get(segmento.indice);
+        const codificado = await voo.promessa;
+        emVoo.delete(segmento.indice);
+        await confirmarSegmento(segmento, voo.composto, codificado);
+        proximoConfirmar++;
+      }
+    } catch (erro) {
+      // Segmentos já codificados em voo são confirmados na ordem
+      // antes de a parada sair: o ponto guardado alcança tudo o
+      // que o codificador já entregou.
+      if (!sinal.cancelado) {
+        while (emVoo.has(proximoConfirmar)) {
+          const segmento = segmentosPeca[proximoConfirmar];
+          const voo = emVoo.get(segmento.indice);
+          if (voo.erro) break;
+          try {
+            const codificado = await voo.promessa;
+            emVoo.delete(segmento.indice);
+            await confirmarSegmento(segmento, voo.composto, codificado);
+            proximoConfirmar++;
+          } catch (_) { break; }
+        }
+      }
+      throw erro;
     }
     progresso('finalizando', totalQuadros, 0.93);
     const inicioAudio = performance.now();
@@ -5840,15 +6177,24 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       } catch (_) { /* sem leitura do arquivo, o erro original segue */ }
     }
     try { await pastaSaida.removeEntry(nomeInterno); } catch (_) { /* arquivo parcial já removido */ }
+    if (!opcoes.codificarSegmento) encerrarCodificadoresX264();
+    // O erro que sai daqui é sempre um objeto próprio com o
+    // diagnóstico do erro original e do contexto onde parou; o
+    // ponto guardado entra nele para o botão Retomar.
+    const erroFinal = embrulharErro(erro,
+      (erro && typeof erro === 'object' && erro.diagnostico &&
+        erro.diagnostico.contexto) || contextoAtual);
+    relatorio.renderizacao.diagnosticoFalha = erroFinal.diagnostico;
+    erroFinal.relatorio = relatorio;
     if (sinal.cancelado) {
       await descartarRetomada();
     } else {
       const estado = await lerEstadoRetomada().catch(() => null);
       if (estado && estado.hashPacote === pacote.manifesto.hash_pacote) {
-        erro.retomada = estado;
+        erroFinal.retomada = estado;
       }
     }
-    throw erro;
+    throw erroFinal;
   }
 }
 
@@ -6021,14 +6367,15 @@ export function aplicarRenderizacaoHistorico(registro, relatorio, arquivo = null
 // Tentativa interrompida (cancelamento ou falha) também fica registrada,
 // sem apagar a última renderização concluída.
 export function aplicarTentativaHistorico(registro, estado, agora = new Date(),
-    preset = null) {
+    preset = null, diagnostico = null) {
   if (!registro) return registro;
   const quando = agora instanceof Date ? agora.toISOString() : String(agora);
   const qualidade = preset ? presetSaida(preset) : null;
   return { ...registro,
     ultimaTentativa: { estado, em: quando,
       qualidade: qualidade
-        ? { id: qualidade.id, nome: qualidade.nome } : null },
+        ? { id: qualidade.id, nome: qualidade.nome } : null,
+      ...(diagnostico ? { diagnostico } : {}) },
     atualizadoEm: quando };
 }
 
