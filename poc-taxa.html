@@ -193,12 +193,19 @@ async function carregarFfmpeg() {
   ffmpeg.on('log', ({ message }) => {
     if (/error|Error/.test(message)) registrar('B — ' + message);
   });
-  const base = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm';
-  await ffmpeg.load({
-    coreURL: await toBlobURL(`${base}/ffmpeg-core.js`, 'text/javascript'),
-    wasmURL: await toBlobURL(`${base}/ffmpeg-core.wasm`,
-      'application/wasm'),
-  });
+  const base = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm';
+  registrar('B — baixando núcleo x264…');
+  const coreURL = await toBlobURL(`${base}/ffmpeg-core.js`, 'text/javascript');
+  registrar('B — núcleo baixado; baixando WebAssembly…');
+  const wasmURL = await toBlobURL(`${base}/ffmpeg-core.wasm`,
+    'application/wasm');
+  registrar('B — WebAssembly baixado; iniciando…');
+  await Promise.race([
+    ffmpeg.load({ coreURL, wasmURL }),
+    new Promise((_, rejeitar) => setTimeout(
+      () => rejeitar(new Error('tempo esgotado ao iniciar o x264 (60 s)')), 60000)),
+  ]);
+  registrar('B — x264 iniciado.');
   return ffmpeg;
 }
 
