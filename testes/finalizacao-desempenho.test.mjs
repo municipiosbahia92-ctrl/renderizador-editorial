@@ -46,3 +46,12 @@ test('finalização: 100% só com vídeo disponibilizado e estados nomeados', ()
   const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
   assert.match(css, /finalizando-gira/);
 });
+
+test('vídeo grande não entra no reprodutor da página', () => {
+  const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.match(app, /LIMITE_REPRODUTOR_BYTES = 400 \* 1048576/);
+  assert.match(app, /arquivo\.size > LIMITE_REPRODUTOR_BYTES/);
+  assert.match(app, /Salve em Fotos e assista na galeria/);
+  const indice = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(indice, /id="aviso-reprodutor"/);
+});

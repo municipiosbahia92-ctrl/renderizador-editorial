@@ -1,7 +1,7 @@
-import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois, obterRaizArmazenamento, presetSaida } from './nucleo.js?v=0.12.2';
-import { preservarProduto, recuperarProdutos, listarProdutosPreservados } from './preservacao.js?v=0.12.2';
-import { criarEstadoHistorico, anexarAcontecimento, migrarRegistrosLegados, exportarHistoricoEventos, extrairRelatorioBasico } from './historico-eventos.js?v=0.12.2';
-import { decidirSegundaPassagemDoRelatorio } from './taxa-qualidade.js?v=0.12.2';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois, obterRaizArmazenamento, presetSaida } from './nucleo.js?v=0.12.3';
+import { preservarProduto, recuperarProdutos, listarProdutosPreservados } from './preservacao.js?v=0.12.3';
+import { criarEstadoHistorico, anexarAcontecimento, migrarRegistrosLegados, exportarHistoricoEventos, extrairRelatorioBasico } from './historico-eventos.js?v=0.12.3';
+import { decidirSegundaPassagemDoRelatorio } from './taxa-qualidade.js?v=0.12.3';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1541,12 +1541,6 @@ async function renderizarUmaVez(opcoes = {}) {
     const inicioPosRender = performance.now();
     estadoFinalizacao('Preparando a tela final…');
     const { arquivo, relatorio } = resultadoRender;
-    const urlVideoAnterior = urlVideoPronto;
-    urlVideoPronto = URL.createObjectURL(arquivo);
-    $('video-pronto').src = urlVideoPronto;
-    // O endereço do vídeo anterior é revogado depois de sair da
-    // tela, com a revogação agendada para depois do uso concluído.
-    if (urlVideoAnterior) revogarUrlTemporariaDepois(urlVideoAnterior);
     const esp = relatorio.especificacoes;
     $('resumo-pronto').textContent =
       `${relatorio.pacote.manchete}, ` +
@@ -1554,6 +1548,7 @@ async function renderizarUmaVez(opcoes = {}) {
       `${formatarTempo(esp.duracaoSegundos * 1000)}, ` +
       `${(arquivo.size / 1048576).toFixed(1).replace('.', ',')} MB`;
     atualizarCartazes();
+    ligarReprodutorPronto(arquivo);
     const defeitos = relatorio.defeitos || resultadoRender.defeitos || [];
     mostrarConferencia(relatorio, defeitos);
     if (defeitos.length) {
@@ -1661,11 +1656,41 @@ function liberarReprodutorPronto() {
     urlVideoPronto = null;
   }
 }
-function restaurarReprodutorPronto(arquivo) {
+// Vídeo grande não entra no reprodutor da página: carregar um
+// arquivo de centenas de megabytes no elemento de vídeo derruba
+// a página no aparelho (tela preta e encerramento repetido),
+// mesmo com o arquivo íntegro e preservado. Acima do limite, a
+// tela final mostra o cartaz e o caminho é salvar em Fotos e
+// assistir na galeria; o salvamento não depende do reprodutor.
+const LIMITE_REPRODUTOR_BYTES = 400 * 1048576;
+function ligarReprodutorPronto(arquivo) {
   const video = $('video-pronto');
   if (!video || !arquivo) return;
-  urlVideoPronto = URL.createObjectURL(arquivo);
-  video.src = urlVideoPronto;
+  const urlVideoAnterior = urlVideoPronto;
+  urlVideoPronto = null;
+  const aviso = $('aviso-reprodutor');
+  if (arquivo.size > LIMITE_REPRODUTOR_BYTES) {
+    video.removeAttribute('src');
+    const poster = cartazesUrls.stories || cartazesUrls.feed;
+    if (poster) video.poster = poster;
+    else video.removeAttribute('poster');
+    try { video.load(); } catch (_) { /* página segue */ }
+    if (aviso) {
+      aviso.textContent = 'Vídeo grande preservado neste aparelho: ' +
+        'a reprodução aqui dentro derrubaria a página, então ele ' +
+        'não carrega no reprodutor. Salve em Fotos e assista na galeria.';
+      aviso.hidden = false;
+    }
+  } else {
+    video.removeAttribute('poster');
+    urlVideoPronto = URL.createObjectURL(arquivo);
+    video.src = urlVideoPronto;
+    if (aviso) { aviso.textContent = ''; aviso.hidden = true; }
+  }
+  if (urlVideoAnterior) revogarUrlTemporariaDepois(urlVideoAnterior);
+}
+function restaurarReprodutorPronto(arquivo) {
+  ligarReprodutorPronto(arquivo);
 }
 async function salvarEmFotos() {
   if (!resultadoRender) return;

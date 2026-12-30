@@ -6,10 +6,10 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-import { CONTRATO_CODEC, TABELA_PARAMETROS_CODEC, validarConsistenciaTabelas, validarNivelH264, analisarSps, sincronizacaoAudioVideo } from './conferencia-codec.js?v=0.12.2';
-import { identidadeAmbienteCodificacao, estatisticaCalibracaoJanelas, preverTaxaEntregueCurva } from './taxa-qualidade.js?v=0.12.2';
+import { CONTRATO_CODEC, TABELA_PARAMETROS_CODEC, validarConsistenciaTabelas, validarNivelH264, analisarSps, sincronizacaoAudioVideo } from './conferencia-codec.js?v=0.12.3';
+import { identidadeAmbienteCodificacao, estatisticaCalibracaoJanelas, preverTaxaEntregueCurva } from './taxa-qualidade.js?v=0.12.3';
 
-export const VERSAO_APLICATIVO = '0.12.2';
+export const VERSAO_APLICATIVO = '0.12.3';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do

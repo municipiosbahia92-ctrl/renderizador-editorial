@@ -958,7 +958,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.12.2');
+  assert.equal(VERSAO_APLICATIVO, '0.12.3');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2623,15 +2623,15 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.12.2');
+  assert.equal(VERSAO_APLICATIVO, '0.12.3');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.12.2' });
+    { versao: '0.12.3' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.12\.2/, nome);
+    assert.match(conteudo, /0\.12\.3/, nome);
     assert.doesNotMatch(conteudo, /0\.11\.1/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.12\.2/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.12\.2/);
+    /renderizador-editorial-v0\.12\.3/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.12\.3/);
 });

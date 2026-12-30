@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.12.2">
-<link rel="modulepreload" href="nucleo.js?v=0.12.2">
+<link rel="stylesheet" href="styles.css?v=0.12.3">
+<link rel="modulepreload" href="nucleo.js?v=0.12.3">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -150,6 +150,7 @@
       </div>
       <div id="painel-postagem-video" role="tabpanel" data-painel-aba="video" aria-labelledby="aba-postagem-video" tabindex="0">
     <div class="moldura"><video id="video-pronto" controls playsinline preload="metadata" aria-label="Vídeo renderizado, pronto para assistir e salvar"></video></div>
+    <p id="aviso-reprodutor" role="status" aria-live="polite" hidden></p>
     <button id="btn-salvar-fotos" class="primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 7l4-4 4 4"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>Salvar em Fotos</button>
     <p id="status-salvar" role="status" aria-live="polite"></p>
     <p id="status-preservacao" role="status" aria-live="polite"></p>
@@ -206,7 +207,7 @@
   </div>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
-      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.12.2</span>
+      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.12.3</span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg><span>Atualizar</span></button>
     </div>
   </section>
@@ -381,6 +382,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.12.2"></script>
+<script type="module" src="app.js?v=0.12.3"></script>
 </body>
 </html>

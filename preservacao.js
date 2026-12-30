@@ -7,7 +7,7 @@
 // ficou pela metade, coloca divergência em quarentena lógica sem
 // apagar arquivo e mantém intacto o legado da pasta saida.
 
-import { Sha256, sha256Texto } from './nucleo.js?v=0.12.2';
+import { Sha256, sha256Texto } from './nucleo.js?v=0.12.3';
 
 export const FORMATO_PRESERVACAO = 'preservacao-renderizador-editorial';
 export const VERSAO_PRESERVACAO = '1.0';
