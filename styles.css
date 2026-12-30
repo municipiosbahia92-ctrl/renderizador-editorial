@@ -397,12 +397,3 @@ body.renderizando *,body.renderizando *::before,body.renderizando *::after{
 .menu-opcoes-pauta .opcao-qualidade[aria-pressed="true"]{color:var(--texto);
   font-weight:700;box-shadow:inset 0 -2px 0 var(--detalhe)}
 .menu-opcoes-pauta #btn-pagina-inicial{margin:0;justify-content:center}
-
-/* Finalização após a renderização: o arco gira e o percentual
-   pulsa enquanto a operação real nomeada na linha de estado
-   acontece, sem progresso inventado. */
-.progresso-circulo-render.finalizando .circulo-render{animation:finalizando-gira 1.1s linear infinite;transform-origin:50% 50%}
-.progresso-circulo-render.finalizando .percentual{animation:finalizando-pulsa 1.1s ease-in-out infinite}
-@keyframes finalizando-gira{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
-@keyframes finalizando-pulsa{0%,100%{opacity:1}50%{opacity:.45}}
-@media (prefers-reduced-motion:reduce){.progresso-circulo-render.finalizando .circulo-render,.progresso-circulo-render.finalizando .percentual{animation:none}}

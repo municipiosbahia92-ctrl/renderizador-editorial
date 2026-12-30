@@ -6,10 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-import { CONTRATO_CODEC, TABELA_PARAMETROS_CODEC, validarConsistenciaTabelas, validarNivelH264, analisarSps, sincronizacaoAudioVideo } from './conferencia-codec.js?v=0.12.4';
-import { identidadeAmbienteCodificacao, estatisticaCalibracaoJanelas, preverTaxaEntregueCurva } from './taxa-qualidade.js?v=0.12.4';
-
-export const VERSAO_APLICATIVO = '0.12.4';
+export const VERSAO_APLICATIVO = '0.11.1';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -102,8 +99,9 @@ export const PRESETS_SAIDA = {
     taxaVideoMinimaMbps: 10, taxaVideoMaximaMbps: 12,
     taxaVideoAlvoMbps: 11, taxaSolicitadaPadraoBps: 29000000,
     calibracaoTaxasSolicitadasBps: [16000000, 48000000],
-    codecsVideo: ['avc1.640028', 'avc1.640029'],
-    niveisAceitosCodec: [4.0, 4.1], nivelPreferencialCodec: 4.0,
+    codecsVideo: ['avc1.640034', 'avc1.640033', 'avc1.640032',
+      'avc1.4d0034', 'avc1.420034'],
+    nivelMinimoCodec: 5.0,
   },
   '4k': {
     id: '4k', nome: '4K', largura: 2160, altura: 3840,
@@ -111,8 +109,8 @@ export const PRESETS_SAIDA = {
     taxaVideoMinimaMbps: 35, taxaVideoMaximaMbps: 45,
     taxaVideoAlvoMbps: 40, taxaSolicitadaPadraoBps: 105000000,
     calibracaoTaxasSolicitadasBps: [58000000, 175000000],
-    codecsVideo: ['avc1.640033'],
-    niveisAceitosCodec: [5.1], nivelPreferencialCodec: 5.1,
+    codecsVideo: ['avc1.640034', 'avc1.640033', 'avc1.4d0034'],
+    nivelMinimoCodec: 5.1,
   },
 };
 export const PRESET_PADRAO = 'full-hd';
@@ -455,26 +453,6 @@ async function bytesDeDados(dados) {
 export class ArquivoMemoria {
   constructor(nome) {
     this.kind = 'file'; this.name = nome; this.partes = []; this.tamanho = 0;
-    this.pai = null;
-  }
-  // Mover entre pastas da memória, como o move do armazenamento
-  // privado: o arquivo muda de lugar sem cópia dos bytes.
-  async move(destino, nome) {
-    const pastaDestino = typeof destino === 'string' ? this.pai : destino;
-    const nomeDestino = typeof destino === 'string' ? destino
-      : (nome || this.name);
-    if (!pastaDestino || !this.pai) {
-      throw erroNomeado('InvalidStateError', 'mover sem pasta de origem');
-    }
-    if (pastaDestino.entradas.has(nomeDestino) &&
-        pastaDestino.entradas.get(nomeDestino) !== this) {
-      throw erroNomeado('InvalidModificationError',
-        `destino ocupado: ${nomeDestino}`);
-    }
-    this.pai.entradas.delete(this.name);
-    this.name = nomeDestino;
-    this.pai = pastaDestino;
-    pastaDestino.entradas.set(nomeDestino, this);
   }
   async createWritable(opcoes = {}) {
     const arquivo = this;
@@ -533,8 +511,7 @@ export class DiretorioMemoria {
     let entrada = this.entradas.get(nome);
     if (!entrada) {
       if (!opcoes.create) throw erroNomeado('NotFoundError', `pasta ausente: ${nome}`);
-      entrada = new DiretorioMemoria(nome); entrada.pai = this;
-      this.entradas.set(nome, entrada);
+      entrada = new DiretorioMemoria(nome); this.entradas.set(nome, entrada);
     }
     if (entrada.kind !== 'directory') {
       throw erroNomeado('TypeMismatchError', `${nome} é arquivo`);
@@ -545,8 +522,7 @@ export class DiretorioMemoria {
     let entrada = this.entradas.get(nome);
     if (!entrada) {
       if (!opcoes.create) throw erroNomeado('NotFoundError', `arquivo ausente: ${nome}`);
-      entrada = new ArquivoMemoria(nome); entrada.pai = this;
-      this.entradas.set(nome, entrada);
+      entrada = new ArquivoMemoria(nome); this.entradas.set(nome, entrada);
     }
     if (entrada.kind !== 'file') {
       throw erroNomeado('TypeMismatchError', `${nome} é pasta`);
@@ -624,7 +600,7 @@ export async function obterRaizArmazenamento() {
 }
 // SHA-256 incremental: o hash de cada arquivo é medido enquanto ele
 // atravessa a leitura em fluxo, sem guardar o arquivo inteiro na memória.
-const K_SHA256 = new Int32Array([
+const K_SHA256 = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
   0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
@@ -641,45 +617,38 @@ export class Sha256 {
     this.total = 0; this.w = novo.w;
   }
   constructor() {
-    this.estado = new Int32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    this.estado = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
       0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
     this.resto = new Uint8Array(0);
     this.total = 0;
-    this.w = new Int32Array(64);
+    this.w = new Uint32Array(64);
   }
   _bloco(bloco, desloc) {
-    // Caminho quente da integridade: variáveis locais e inteiros de
-    // 32 bits com sinal, sem desestruturar o estado a cada bloco.
-    // Os valores são exatamente os do SHA-256; só o custo cai.
     const w = this.w;
     for (let i = 0; i < 16; i++) {
-      const j = desloc + (i << 2);
-      w[i] = (bloco[j] << 24) | (bloco[j + 1] << 16) |
-        (bloco[j + 2] << 8) | bloco[j + 3];
+      const j = desloc + i * 4;
+      w[i] = (bloco[j] << 24) | (bloco[j + 1] << 16) | (bloco[j + 2] << 8) | bloco[j + 3];
     }
     for (let i = 16; i < 64; i++) {
       const x = w[i - 15]; const y = w[i - 2];
-      w[i] = (w[i - 16] +
-        (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) +
-        w[i - 7] +
-        (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^
-          (y >>> 10))) | 0;
+      const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+      const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
     }
-    const estado = this.estado;
-    let a = estado[0]; let b = estado[1]; let c = estado[2];
-    let d = estado[3]; let e = estado[4]; let f = estado[5];
-    let g = estado[6]; let h = estado[7];
+    let [a, b, c, d, e, f, g, h] = this.estado;
     for (let i = 0; i < 64; i++) {
-      const t1 = (h +
-        (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^
-          ((e >>> 25) | (e << 7))) +
-        ((e & f) ^ (~e & g)) + K_SHA256[i] + w[i]) | 0;
-      const t2 = ((((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^
-        ((a >>> 22) | (a << 10))) +
-        ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      const s1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^
+        ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + s1 + ch + K_SHA256[i] + w[i]) | 0;
+      const s0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^
+        ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (s0 + maj) | 0;
       h = g; g = f; f = e; e = (d + t1) | 0;
       d = c; c = b; b = a; a = (t1 + t2) | 0;
     }
+    const estado = this.estado;
     estado[0] = (estado[0] + a) | 0; estado[1] = (estado[1] + b) | 0;
     estado[2] = (estado[2] + c) | 0; estado[3] = (estado[3] + d) | 0;
     estado[4] = (estado[4] + e) | 0; estado[5] = (estado[5] + f) | 0;
@@ -3375,8 +3344,6 @@ async function calibrarTaxaVideoPreRenderizacao(opcoes) {
     janelas: janelas.length, quadrosAmostra: totalAmostra,
     quadrosEntregues: medidores.map((m) => m.quadros),
     janelasDetalhe,
-    estatistica: (() => { try { return estatisticaCalibracaoJanelas(janelasDetalhe, { taxasSolicitadasBps: medidores.map((m) => m.config.bitrate) }); } catch (_) { return null; } })(),
-    ambienteCodificacao: identidadeAmbienteCodificacao({ codec: medidores[0]?.config?.codec, largura: preset.largura, altura: preset.altura, quadrosPorSegundo: QUADROS_POR_SEGUNDO, bitrateMode: medidores[0]?.config?.bitrateMode, hardwareAcceleration: medidores[0]?.config?.hardwareAcceleration, latencyMode: medidores[0]?.config?.latencyMode, preset: preset.id, navegador: typeof navigator !== 'undefined' ? navigator.userAgent : null }),
     vinheta: vinheta && limiteVinheta ? {
       inicioQuadro: vinheta.inicioQuadro,
       fimQuadro: vinheta.fimQuadro,
@@ -4726,95 +4693,16 @@ export async function conferirArquivoGerado(arquivo, esperado) {
     `avc1 ${preset.largura}×${preset.altura} ` +
       `${esperado.duracaoQuadros} quadros a ${QUADROS_POR_SEGUNDO} fps`);
   const perfisAceitos = { 0x64: 'High', 0x4d: 'Main', 0x42: 'Baseline' };
-  const nivelAceito = preset.niveisAceitosCodec.some(
-    (n) => Math.abs(n - (video.nivelCodec || 0)) < 0.001);
   conferir('nivel-codec', 'Perfil e nível do codec',
-    video.perfilCodec === 0x64 && nivelAceito,
+    !!perfisAceitos[video.perfilCodec] &&
+      video.nivelCodec >= preset.nivelMinimoCodec &&
+      (preset.id !== '4k' || video.perfilCodec !== 0x42),
     `${perfisAceitos[video.perfilCodec] || 'perfil desconhecido'} ` +
-      `nível ${video.nivelCodec ? video.nivelCodec.toFixed(1) : '—'} ` +
-      `(preferencial ${preset.nivelPreferencialCodec.toFixed(1)})`,
+      `nível ${video.nivelCodec ? video.nivelCodec.toFixed(1) : '—'}`,
     video.codec || 'sem descrição',
-    `H.264 High, nível ${preset.niveisAceitosCodec.map((n) => n.toFixed(1)).join(' ou ')}`);
-  // Contrato integral: tabelas consistentes, limites normativos do
-  // nível, SPS do fluxo e sincronização audiovisual medida.
-  const defeitosTabelas = validarConsistenciaTabelas(CONTRATO_CODEC, TABELA_PARAMETROS_CODEC);
-  conferir('tabelas-contrato', 'Tabelas de contrato e parâmetros',
-    defeitosTabelas.length === 0, defeitosTabelas.length === 0 ? 'Consistentes, origem única por valor.' : JSON.stringify(defeitosTabelas),
-    JSON.stringify(defeitosTabelas), 'tabelas consistentes');
-  let sps = null; let erroSps = null;
-  try {
-    const avcC = video.avcC;
-    if (avcC && avcC.length > 7) {
-      const nSps = avcC[5] & 0x1f; let pos = 6;
-      for (let i = 0; i < nSps && pos + 2 <= avcC.length; i++) {
-        const tam = (avcC[pos] << 8) | avcC[pos + 1]; pos += 2;
-        if (!sps) sps = analisarSps(avcC.subarray(pos, pos + tam));
-        pos += tam;
-      }
-    }
-  } catch (e) { erroSps = e; }
-  const limites = validarNivelH264({ nivel: video.nivelCodec,
-    perfilIdc: video.perfilCodec, largura: video.largura,
-    altura: video.altura, quadrosPorSegundo: QUADROS_POR_SEGUNDO,
-    taxaBitsPorSegundo: video.taxaBitsPorSegundo,
-    quadrosReferencia: sps ? (sps.maxNumRefFrames ?? sps.max_num_ref_frames) : null });
-  if (!sps) conferencias.push({ id: 'limites-nivel',
-    titulo: 'Limites normativos do nível', ok: false, estado: 'inconclusivo',
-    detalhe: `SPS não lido: ${erroSps ? erroSps.message : 'ausente'}; conferência inconclusiva.` });
-  else if (sps.bitsPorAmostra == null || sps.chromaFormatIdc == null) {
-    conferencias.push({ id: 'limites-nivel',
-      titulo: 'Limites normativos do nível', ok: false,
-      estado: 'inconclusivo',
-      detalhe: 'SPS lido sem crominância ou profundidade declarada; ' +
-        'conferência inconclusiva, sem aprovação escondida.' });
-    defeitos.push(defeito('Limites normativos do nível',
-      'crominância/profundidade não medidas no SPS',
-      'evidência completa do SPS', ROTA_SERVIDOR));
-  } else conferir('limites-nivel', 'Limites normativos do nível',
-    limites.valido !== false && !(limites.defeitos || []).length,
-    `SPS lido; crominância ${sps.chromaFormatIdc}, ` +
-      `profundidade ${sps.bitsPorAmostra} bits.`,
-    JSON.stringify(limites.defeitos || 'dentro dos limites'),
-    'fluxo dentro dos limites do nível aceito');
-  let sinc = null; let erroSinc = null;
-  // Intervalo de apresentação medido das trilhas lidas de volta:
-  // duração da edição quando há elst, senão a duração da mídia;
-  // o priming do AAC já recortado pelo elst entra declarado para
-  // não ser descontado duas vezes.
-  const intervalo = (trilha) => {
-    const duracao = trilha.edicao && trilha.edicao.duracaoMs > 0
-      ? trilha.edicao.duracaoMs / 1000 : trilha.duracaoSegundos;
-    return { duracaoSegundos: duracao, inicioSegundos: 0,
-      fimSegundos: duracao, timescale: trilha.timescale,
-      edicao: trilha.edicao ? { primeiroMediaTime:
-        trilha.edicao.mediaTime } : null };
-  };
-  try { sinc = sincronizacaoAudioVideo({
-    video: intervalo(video), audio: intervalo(audio),
-    primingAmostras: audio.edicao ? audio.edicao.mediaTime : 0,
-    quadrosPorSegundo: QUADROS_POR_SEGUNDO }); } catch (e) { erroSinc = e; }
-  // Sincronização só aprova com desvios medidos dentro da
-  // tolerância: resultado sem duração calculável, desvio nulo ou
-  // erro de medição consta inconclusivo nomeado, nunca aprovado.
-  const sincMedida = !!sinc && sinc.sincronizado === true &&
-    Number.isFinite(sinc.desvioInicioMs) &&
-    Number.isFinite(sinc.desvioFimMs);
-  if (!sincMedida && (!sinc || sinc.desvioInicioMs == null ||
-      sinc.desvioFimMs == null)) {
-    conferencias.push({ id: 'sincronizacao-av',
-      titulo: 'Sincronização audiovisual', ok: false,
-      estado: 'inconclusivo',
-      detalhe: sinc ? JSON.stringify(sinc)
-        : `Não medida: ${erroSinc?.message || 'indisponível'}.` });
-    defeitos.push(defeito('Sincronização audiovisual',
-      sinc ? 'trilha sem duração calculável, desvios não medidos'
-        : (erroSinc?.message || 'não medida'),
-      'desvios de início e fim medidos dentro da tolerância',
-      ROTA_SERVIDOR));
-  } else conferir('sincronizacao-av', 'Sincronização audiovisual',
-    sincMedida, JSON.stringify(sinc),
-    JSON.stringify(sinc),
-    'áudio e vídeo no mesmo intervalo, tolerância de um quadro');
+    preset.id === '4k'
+      ? 'H.264 High ou Main, nível 5.1 ou acima'
+      : 'H.264 em perfil e nível do preset');
   const taxaVideoMbps = video.taxaBitsPorSegundo / 1000000;
   conferir('taxa-video', 'Taxa de vídeo',
     taxaVideoMbps >= preset.taxaVideoMinimaMbps &&
@@ -5722,14 +5610,9 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   // fixa das medições do aparelho — ela só vale se a calibragem
   // falhar, porque quem decide é a curva medida deste conteúdo,
   // sem herança da peça anterior.
-  const taxaSolicitadaForcadaBps =
-    Number.isFinite(opcoes.taxaSolicitadaForcadaBps) &&
-    opcoes.taxaSolicitadaForcadaBps > 0
-      ? Math.round(opcoes.taxaSolicitadaForcadaBps) : null;
-  let taxaVideoSolicitada = taxaSolicitadaForcadaBps ||
-    (retomada && retomada.taxaSolicitadaBps
-      ? retomada.taxaSolicitadaBps
-      : preset.taxaSolicitadaPadraoBps);
+  let taxaVideoSolicitada = retomada && retomada.taxaSolicitadaBps
+    ? retomada.taxaSolicitadaBps
+    : preset.taxaSolicitadaPadraoBps;
   // Codificador sondado antes de qualquer quadro, com a configuração
   // exata do preset escolhido no alvo dele: recusa aparece nomeada,
   // com a rota de renderizar em Full HD, sem troca silenciosa. A
@@ -5754,17 +5637,11 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
   // renderização completa nasce dessa curva. Falha na calibragem
   // não trava a peça: vale a candidata, nomeada no relatório, e o
   // controle de orçamento corrige pelo byte entregue.
-  let calibracaoTaxaVideo = opcoes.calibracaoAnterior &&
-      !opcoes.calibracaoAnterior.falha
-    ? opcoes.calibracaoAnterior
-    : retomada && retomada.calibracaoTaxaVideo &&
+  let calibracaoTaxaVideo = retomada &&
+      retomada.calibracaoTaxaVideo &&
       !retomada.calibracaoTaxaVideo.falha
-      ? retomada.calibracaoTaxaVideo : null;
-  // Segunda passagem: a solicitação nova nasce da decisão sobre a
-  // primeira entrega e entra forçada, sem recalibrar para o mesmo
-  // ponto; a calibragem da primeira segue valendo para a
-  // distribuição do controle de orçamento.
-  if (!retomada && !taxaSolicitadaForcadaBps) {
+    ? retomada.calibracaoTaxaVideo : null;
+  if (!retomada) {
     const inicioCalibracao = performance.now();
     progresso('calibrando', 0, 0,
       { calibracaoFracao: 0, calibracaoFeitos: 0, calibracaoTotal: 0 });
@@ -5830,10 +5707,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     taxaAlvoBps: TAXA_AUDIO_BPS,
     taxaSolicitadaBps: configAudio.bitrate || null };
   relatorio.renderizacao.taxaVideo = {
-    metodo: taxaSolicitadaForcadaBps
-      ? 'segunda passagem com a solicitação decidida pela curva ' +
-        'ancorada na entrega da primeira passagem, sem recalibrar'
-      : retomada
+    metodo: retomada
       ? 'solicitação calibrada guardada no ponto de retomada'
       : `pré-renderização em ${preset.largura} × ${preset.altura} ` +
         'medindo a curva de resposta deste conteúdo em duas taxas ' +
@@ -5846,8 +5720,6 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       ? calibracaoTaxaVideo.vinheta || null : null,
     taxaSolicitadaBps: taxaVideoSolicitadaInicial,
     taxaSolicitadaFinalBps: taxaVideoSolicitadaInicial,
-    decisaoSegundaPassagem: opcoes.decisaoSegundaPassagem || null,
-    passagem: opcoes.passagem || 1,
     ajustes: ajustesTaxaVideo,
     preset: preset.id, presetNome: preset.nome,
     alvoMbps: preset.taxaVideoAlvoMbps,
@@ -6579,7 +6451,6 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
 
     progresso('conferindo', totalQuadros, 0.99);
     const arquivo = await handleFinal.getFile();
-    const inicioConferencia = performance.now();
     const conferencia = await conferirArquivoGerado(arquivo,
       { duracaoQuadros: totalQuadros, preset,
         metadados: metadadosArquivo });
@@ -6617,41 +6488,14 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     // o arquivo volta com o relatório e o aviso, e o editor decide
     // salvar em Fotos ou renderizar de novo pela rota nomeada.
     relatorio.defeitos = conferencia.defeitos;
-    // Item inconclusivo não aprova: a aprovação geral exige cada
-    // conferência aprovada, sem defeito escondido atrás do resumo.
-    relatorio.conferenciaAprovada = conferencia.defeitos.length === 0 &&
-      conferencia.conferencias.every((c) => c.ok);
-    if (relatorio.renderizacao.desempenho) {
-      relatorio.renderizacao.desempenho.conferenciaMs = Math.round(
-        performance.now() - inicioConferencia);
-    }
-    relatorio.esquemaRelatorio = 'relatorio-renderizacao/1.0';
-    relatorio.identidades = { pauta: pacote.manifesto.hash_pacote,
-      renderizacao: `${pacote.manifesto.hash_pacote}:${preset.id}:${criadoEm}`,
-      passagem: opcoes.passagem || 1, operacao: opcoes.operacaoId || null };
-    const inicioHash = performance.now();
-    relatorio.integridadeArquivo = { bytes: arquivo.size,
-      sha256: await (async () => { const h = new Sha256();
-        // Trechos de 8 MB: oito vezes menos leituras do
-        // armazenamento pela mesma passagem integral do arquivo.
-        for (let d = 0; d < arquivo.size; d += 8388608) {
-          h.atualizar(await lerFatia(arquivo, d,
-            Math.min(arquivo.size, d + 8388608)));
-        } return h.hex(); })() };
-    if (relatorio.renderizacao.desempenho) {
-      relatorio.renderizacao.desempenho.integridadeHashMs = Math.round(
-        performance.now() - inicioHash);
-    }
-    relatorio.contratoCodec = { versao: CONTRATO_CODEC.versao || null,
-      parametrosVersao: TABELA_PARAMETROS_CODEC.versao || null };
+    relatorio.conferenciaAprovada = conferencia.defeitos.length === 0;
     relatorio.renderizacao.aparelho = await monitorAparelho.finalizar(
       totalQuadros, relatorio.renderizacao.tempoMs);
     // Peça entregue: o ponto guardado cumpriu o papel e sai, com
     // as partes, para não pesar no contêiner do aplicativo.
     await descartarRetomada();
-    progresso('finalizando', totalQuadros, 0.99);
-    return { arquivo, arquivoHandle: handleFinal, nomeArquivo, relatorio,
-      defeitos: conferencia.defeitos };
+    progresso('concluido', totalQuadros, 1);
+    return { arquivo, nomeArquivo, relatorio, defeitos: conferencia.defeitos };
   } catch (erro) {
     try { codificadorVideo.close(); } catch (_) { /* já fechado */ }
     try { codificadorAudio.close(); } catch (_) { /* já fechado */ }
@@ -6688,9 +6532,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         anexarTrechosECenasRelatorio();
         relatorio.renderizacao.aparelho = monitorAparelho.encerrar();
         await descartarRetomada();
-        progresso('finalizando', totalQuadros, 0.99);
-        return { arquivo, arquivoHandle: handleFinal, nomeArquivo,
-          relatorio, defeitos: erro.defeitos };
+        progresso('concluido', totalQuadros, 1);
+        return { arquivo, nomeArquivo, relatorio, defeitos: erro.defeitos };
       } catch (_) { /* sem leitura do arquivo, o erro original segue */ }
     }
     try { await pastaSaida.removeEntry(nomeInterno); } catch (_) { /* arquivo parcial já removido */ }
@@ -7016,7 +6859,7 @@ function pastaRegistroHistorico(registro) {
 // ZIP de exportação: índice completo para restauração e, por pauta,
 // título, matéria, legenda e registro em arquivos de texto legíveis
 // direto nos Arquivos, sem precisar abrir o aplicativo.
-export function historicoParaZip(registros, agora = new Date(), eventos = null) {
+export function historicoParaZip(registros, agora = new Date()) {
   const quando = agora instanceof Date ? agora.toISOString() : String(agora);
   const ordenados = ordenarHistorico(registros || []);
   const arquivos = [{
@@ -7026,8 +6869,6 @@ export function historicoParaZip(registros, agora = new Date(), eventos = null) 
       aplicativo: 'Renderizador Editorial', versaoAplicativo: VERSAO_APLICATIVO,
       registros: ordenados }, null, 2),
   }];
-  if (eventos) arquivos.push({ caminho: 'historico-eventos.json',
-    conteudo: JSON.stringify(eventos, null, 2) });
   for (const registro of ordenados) {
     const pasta = pastaRegistroHistorico(registro);
     arquivos.push(

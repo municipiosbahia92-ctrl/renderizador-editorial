@@ -1,0 +1,69 @@
+{
+  "gerado_em": "2026-12-26T09:49:36.462490-03:00",
+  "aplicativo": "Renderizador Editorial",
+  "versao": "0.11.1",
+  "total_arquivos": 12,
+  "total_bytes": 631979,
+  "arquivos": [
+    {
+      "caminho": "renderizador-editorial/INVESTIGACAO-ENTRADA.md",
+      "bytes": 6280,
+      "sha256": "7fcbbebea9201196f637a5654fed34de903c8433081658b6ebd6012dd228f594"
+    },
+    {
+      "caminho": "renderizador-editorial/README.md",
+      "bytes": 33052,
+      "sha256": "8e46a5bccf549ece8cd7d1eb1dfc84e2f7ef090233caf39499aa512f59de2c5e"
+    },
+    {
+      "caminho": "renderizador-editorial/app.js",
+      "bytes": 78109,
+      "sha256": "1b164b557ca1f32ec8f1915249c7a9cfc30ce23022a7ce9ee36fdd49629acc61"
+    },
+    {
+      "caminho": "renderizador-editorial/index.html",
+      "bytes": 35162,
+      "sha256": "607baa5629e17a6a1e4a45f09bf4550e0929684c5f13bf650d878382c9b07eca"
+    },
+    {
+      "caminho": "renderizador-editorial/manifest.webmanifest",
+      "bytes": 424,
+      "sha256": "ee39863d403a2e4b2264a3a42b863f622ad0c358228648da79c66029a46f7005"
+    },
+    {
+      "caminho": "renderizador-editorial/nucleo.js",
+      "bytes": 325050,
+      "sha256": "47965adf0abc9f2c012c1c29f2113cf19385decb3f60872ff9665027714ce948"
+    },
+    {
+      "caminho": "renderizador-editorial/styles.css",
+      "bytes": 22246,
+      "sha256": "fd8e45655c988a5ed2afb4f0dacdd9072f0b6f82f17e56503a541841b46b6057"
+    },
+    {
+      "caminho": "renderizador-editorial/sw.js",
+      "bytes": 2434,
+      "sha256": "41212bda41389d18a4c137d8e34651d59a1e691e01032bf6ecd4d32a16693c0f"
+    },
+    {
+      "caminho": "renderizador-editorial/versao.json",
+      "bytes": 20,
+      "sha256": "2aba07613d478bbc5154dc5a3f8e0ede6ffb15b89555b444ae90a63cfd7df495"
+    },
+    {
+      "caminho": "renderizador-editorial/icons/icon-192.png",
+      "bytes": 820,
+      "sha256": "1248b6993bfafeddf59829abe97423e55391f921633617549797b358dde6d3f4"
+    },
+    {
+      "caminho": "renderizador-editorial/icons/icon-512.png",
+      "bytes": 2482,
+      "sha256": "521f6874f4808cea1a45074ee33f4a0d97700a3c4a896ce92a89812f22465af2"
+    },
+    {
+      "caminho": "renderizador-editorial/testes/nucleo.test.mjs",
+      "bytes": 125900,
+      "sha256": "bf888bc374034326ca138be75aca3aebbc0c40156801019272e67946d614e389"
+    }
+  ]
+}
