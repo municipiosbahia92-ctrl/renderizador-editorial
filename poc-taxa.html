@@ -21,7 +21,7 @@
 </head>
 <body>
 <h1>Prova de conceito — taxa por orçamento</h1>
-<p id="versao-prova" style="font-size:22px;font-weight:700">Versão da prova: 9</p>
+<p id="versao-prova" style="font-size:22px;font-weight:700">Versão da prova: 10</p>
 <p>Compara, no mesmo conteúdo sintético e no mesmo contrato de taxa
 média, duas estratégias: <strong>A</strong> WebCodecs do aparelho
 solicitando a taxa do contrato, e <strong>B</strong> H.264 (x264)
@@ -59,9 +59,9 @@ informações diferentes e aparecem separadas.</p>
 <div id="registro"></div>
 <script type="module">
 import { FFmpeg } from
-  'https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js';
+  'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js';
 import { fetchFile, toBlobURL } from
-  'https://unpkg.com/@ffmpeg/util@0.12.1/dist/esm/index.js';
+  'https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.1/dist/esm/index.js';
 
 const FPS = 30;
 const DURACAO_SEGUNDOS = 6;
@@ -210,17 +210,17 @@ async function carregarFfmpeg() {
   const base = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm';
   registrar('B — baixando núcleo x264…');
   const coreURL = await toBlobURL(`${base}/ffmpeg-core.js`, 'text/javascript');
-  registrar('B — núcleo baixado; baixando WebAssembly…');
+  registrar('B — núcleo baixado; baixando WebAssembly (32 MB)…');
   const wasmURL = await toBlobURL(`${base}/ffmpeg-core.wasm`,
     'application/wasm');
-  registrar('B — WebAssembly baixado; iniciando…');
+  registrar('B — WebAssembly baixado; iniciando (pode levar minutos na primeira vez)…');
   const classWorkerURL = await toBlobURL(
     'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/esm/worker.js',
     'text/javascript');
   await Promise.race([
     instancia.load({ coreURL, wasmURL, classWorkerURL }),
     new Promise((_, rejeitar) => setTimeout(
-      () => rejeitar(new Error('tempo esgotado ao iniciar o x264 (60 s)')), 60000)),
+      () => rejeitar(new Error('tempo esgotado ao iniciar o x264 (300 s)')), 300000)),
   ]);
   registrar('B — x264 iniciado.');
   ffmpeg = instancia;
@@ -341,7 +341,7 @@ document.getElementById('exportar').addEventListener('click', async () => {
     preset: document.getElementById('preset').selectedOptions[0].textContent,
     linhas, registro: registroEl.textContent,
   }];
-  const texto = 'Prova de conceito — taxa por orçamento (versão da prova: 9)\n' +
+  const texto = 'Prova de conceito — taxa por orçamento (versão da prova: 10)\n' +
     `Execuções nesta sessão: ${blocos.length}\n\n` +
     blocos.map((b, i) => `=== Execução ${i + 1} de ${blocos.length} ===\n` +
       'Conteúdo: ' + b.conteudo + '\nPreset: ' + b.preset + '\n\n' +
