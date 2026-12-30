@@ -956,7 +956,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.4');
+  assert.equal(VERSAO_APLICATIVO, '0.11.5');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2621,17 +2621,17 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.4');
+  assert.equal(VERSAO_APLICATIVO, '0.11.5');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.4' });
+    { versao: '0.11.5' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.4/, nome);
-    assert.doesNotMatch(conteudo, /0\.11\.3/, nome);
+    assert.match(conteudo, /0\.11\.5/, nome);
+    assert.doesNotMatch(conteudo, /0\.11\.4/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.4/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.4/);
+    /renderizador-editorial-v0\.11\.5/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.5/);
 });
 
 
@@ -2653,7 +2653,7 @@ test('instrumentação da etapa 1 separa parede, exclusivo, acumulado e espera',
   assert.equal(resumo.identificacao,
     IDENTIFICACAO_INSTRUMENTACAO_ETAPA1);
   assert.equal(resumo.versaoOrigem, '0.11.1');
-  assert.equal(VERSAO_APLICATIVO, '0.11.4');
+  assert.equal(VERSAO_APLICATIVO, '0.11.5');
   assert.equal(resumo.tempoParedeMs, 700);
   assert.equal(resumo.tempoExclusivoMs, 600);
   assert.equal(resumo.ociosidadeOuOutroMs, 100);
@@ -2782,4 +2782,45 @@ test('etapa 5 para cedo só com precisão e representatividade juntas', () => {
     [16000000, 48000000], 'full-hd');
   assert.equal(estende.pararCedo, false);
   assert.ok(estende.motivos.includes('expoente-fora-da-faixa'));
+});
+
+import { ResumoShaTrabalhador, estadoTrabalhadorSha,
+  IDENTIFICACAO_ETAPA6A_SHA_TRABALHADOR } from '../nucleo.js';
+
+test('etapa 6A trabalhador do SHA confere o mesmo hex coalescido', async () => {
+  const ouvintes = { message: new Set(), error: new Set() };
+  const resumos = new Map();
+  const trabalhadorFalso = {
+    addEventListener: (tipo, fn) => ouvintes[tipo].add(fn),
+    removeEventListener: (tipo, fn) => ouvintes[tipo].delete(fn),
+    postMessage: (dados) => {
+      queueMicrotask(() => {
+        let resposta = null;
+        if (dados.tipo === 'inicio') resumos.set(dados.id, new Sha256());
+        else if (dados.tipo === 'bloco') {
+          resumos.get(dados.id).atualizar(new Uint8Array(dados.dados));
+          resposta = { tipo: 'ack', id: dados.id };
+        } else if (dados.tipo === 'fim') {
+          resposta = { tipo: 'hex', id: dados.id,
+            hex: resumos.get(dados.id).hex() };
+        }
+        if (resposta) {
+          for (const fn of ouvintes.message) fn({ data: resposta });
+        }
+      });
+    },
+  };
+  const dados = new TextEncoder().encode('a'.repeat(1500000));
+  const resumo = new ResumoShaTrabalhador(trabalhadorFalso);
+  for (let i = 0; i < dados.length; i += 16384) {
+    await resumo.atualizar(dados.subarray(i, i + 16384));
+  }
+  assert.equal(await resumo.hex(), sha256Texto('a'.repeat(1500000)));
+  assert.equal(IDENTIFICACAO_ETAPA6A_SHA_TRABALHADOR,
+    'otimizacao-desempenho-etapa6a-sha-trabalhador');
+  assert.equal(estadoTrabalhadorSha().identificacao,
+    IDENTIFICACAO_ETAPA6A_SHA_TRABALHADOR);
+  const arquivo = lerArquivoAplicativo('trabalhador-sha.js');
+  assert.match(arquivo, /class Sha256/);
+  assert.match(lerArquivoAplicativo('sw.js'), /trabalhador-sha\.js/);
 });

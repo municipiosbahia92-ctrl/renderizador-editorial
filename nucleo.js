@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.11.4';
+export const VERSAO_APLICATIVO = '0.11.5';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -699,6 +699,132 @@ export class Sha256 {
 export function sha256Texto(texto) {
   return new Sha256().atualizar(new TextEncoder().encode(texto)).hex();
 }
+
+// Etapa 6A, distribuição do SHA-256: a conferência de integridade
+// da extração roda em trabalhador dedicado, com blocos coalescidos
+// de 512 KB transferidos e janela de quatro blocos em voo por
+// arquivo. Os blocos originais alimentam a escrita como sempre e
+// nunca são transferidos; só a cópia coalescida muda de dono. Falha
+// do trabalhador desativa a rota na sessão e a extração do arquivo
+// recomeça com o SHA no fio principal, declarada no relatório —
+// nunca extração sem conferência.
+export const IDENTIFICACAO_ETAPA6A_SHA_TRABALHADOR =
+  'otimizacao-desempenho-etapa6a-sha-trabalhador';
+const SHA_TRABALHADOR_BLOCO_BYTES = 512 * 1024;
+const SHA_TRABALHADOR_JANELA = 4;
+let trabalhadorSha = null;
+let trabalhadorShaDesativado = null;
+let proximoIdResumoSha = 1;
+export function estadoTrabalhadorSha() {
+  return { identificacao: IDENTIFICACAO_ETAPA6A_SHA_TRABALHADOR,
+    usado: Boolean(trabalhadorSha) && !trabalhadorShaDesativado,
+    reservaMotivo: trabalhadorShaDesativado };
+}
+function obterTrabalhadorSha() {
+  if (trabalhadorShaDesativado) return null;
+  if (trabalhadorSha) return trabalhadorSha;
+  if (typeof Worker === 'undefined') {
+    trabalhadorShaDesativado = 'trabalhador indisponível neste ambiente';
+    return null;
+  }
+  try {
+    trabalhadorSha = new Worker(new URL(
+      `./trabalhador-sha.js?v=${VERSAO_APLICATIVO}`, import.meta.url));
+    return trabalhadorSha;
+  } catch (erro) {
+    trabalhadorShaDesativado =
+      `criação do trabalhador recusada: ${String((erro && erro.message) || erro)}`;
+    return null;
+  }
+}
+export class ResumoShaTrabalhador {
+  constructor(trabalhador) {
+    this.trabalhador = trabalhador;
+    this.id = proximoIdResumoSha++;
+    this.acumulado = new Uint8Array(SHA_TRABALHADOR_BLOCO_BYTES);
+    this.usado = 0;
+    this.emVoo = 0;
+    this.aguardandoAck = [];
+    this.erro = null;
+    this.hexPromessa = null;
+    this.hexResolver = null;
+    this.aoMensagem = (evento) => {
+      const dados = evento.data || {};
+      if (dados.id !== this.id) return;
+      if (dados.tipo === 'ack') {
+        this.emVoo--;
+        const aguardando = this.aguardandoAck.shift();
+        if (aguardando) aguardando();
+      } else if (dados.tipo === 'hex') {
+        if (this.hexResolver) this.hexResolver(dados.hex);
+      } else if (dados.tipo === 'erro') {
+        this.falhar(new Error(dados.mensagem || 'erro no trabalhador'));
+      }
+    };
+    this.aoErro = (evento) => this.falhar(new Error(
+      String((evento && evento.message) || 'erro no trabalhador')));
+    trabalhador.addEventListener('message', this.aoMensagem);
+    trabalhador.addEventListener('error', this.aoErro);
+    trabalhador.postMessage({ tipo: 'inicio', id: this.id });
+  }
+  falhar(erro) {
+    if (this.erro) return;
+    this.erro = erro;
+    trabalhadorShaDesativado =
+      `trabalhador do SHA falhou: ${String((erro && erro.message) || erro)}`;
+    for (const aguardando of this.aguardandoAck.splice(0)) aguardando();
+    if (this.hexResolver) this.hexResolver(null);
+  }
+  async enviarAcumulado() {
+    if (!this.usado) return;
+    while (this.emVoo >= SHA_TRABALHADOR_JANELA && !this.erro) {
+      await new Promise((resolve) => this.aguardandoAck.push(resolve));
+    }
+    if (this.erro) throw this.erro;
+    const bloco = this.acumulado.slice(0, this.usado).buffer;
+    this.usado = 0;
+    this.emVoo++;
+    this.trabalhador.postMessage(
+      { tipo: 'bloco', id: this.id, dados: bloco }, [bloco]);
+  }
+  async atualizar(dados) {
+    if (this.erro) throw this.erro;
+    const bytes = dados instanceof Uint8Array ? dados : new Uint8Array(dados);
+    let pos = 0;
+    while (pos < bytes.length) {
+      const cabe = Math.min(SHA_TRABALHADOR_BLOCO_BYTES - this.usado,
+        bytes.length - pos);
+      this.acumulado.set(bytes.subarray(pos, pos + cabe), this.usado);
+      this.usado += cabe;
+      pos += cabe;
+      if (this.usado === SHA_TRABALHADOR_BLOCO_BYTES) {
+        await this.enviarAcumulado();
+      }
+    }
+  }
+  async hex() {
+    if (this.erro) throw this.erro;
+    await this.enviarAcumulado();
+    while (this.emVoo > 0 && !this.erro) {
+      await new Promise((resolve) => this.aguardandoAck.push(resolve));
+    }
+    if (this.erro) throw this.erro;
+    const promessa = new Promise((resolve) => {
+      this.hexResolver = resolve;
+    });
+    this.trabalhador.postMessage({ tipo: 'fim', id: this.id });
+    const hex = await promessa;
+    this.encerrar();
+    if (!hex || this.erro) throw this.erro ||
+      new Error('trabalhador do SHA não devolveu o hex');
+    return hex;
+  }
+  encerrar() {
+    this.trabalhador.removeEventListener('message', this.aoMensagem);
+    this.trabalhador.removeEventListener('error', this.aoErro);
+  }
+}
+
 export function hashPacote(arquivos) {
   const linhas = [...arquivos].sort((a, b) => (a.caminho < b.caminho ? -1 : a.caminho > b.caminho ? 1 : 0))
     .map((a) => `${a.caminho}:${a.sha256}`);
@@ -1425,11 +1551,15 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
       throw new ErroPacote([defeito(`tamanho de ${entrada.caminho}`, entrada.tamanho, esperadoBytes)]);
     }
     const handle = await handleArquivoArmazenamento(raizPacote, entrada.caminho, true);
-    const resumo = new Sha256();
+    let resumo = null;
+    let hexResumo = null;
     let bytes = 0;
     let contribuicao = 0;
     const extrair = async () => {
-      resumo.reiniciar();
+      const trabalhador = obterTrabalhadorSha();
+      resumo = trabalhador ? new ResumoShaTrabalhador(trabalhador)
+        : new Sha256();
+      hexResumo = null;
       lidos -= contribuicao;
       bytes = 0;
       contribuicao = 0;
@@ -1439,7 +1569,7 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
         for (;;) {
           const { done, value } = await leitor.read();
           if (done) break;
-          resumo.atualizar(value);
+          await resumo.atualizar(value);
           bytes += value.length;
           if (bytes > esperadoBytes) {
             throw new ErroPacote([defeito(`tamanho de ${entrada.caminho}`, bytes, esperadoBytes)]);
@@ -1450,17 +1580,29 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
           avisarExtracao(entrada.caminho);
         }
         await escrita.close();
+        hexResumo = resumo instanceof ResumoShaTrabalhador
+          ? await resumo.hex() : resumo.hex();
       } catch (erro) {
+        if (resumo instanceof ResumoShaTrabalhador) resumo.encerrar();
         try { await escrita.abort(); } catch (_) { /* escrita já encerrada */ }
         throw erro;
       }
     };
-    await comNovasTentativas(extrair, 3);
+    try {
+      await comNovasTentativas(extrair, 3);
+    } catch (erro) {
+      // Rota de reserva nomeada: trabalhador falhou, a rota fica
+      // desativada na sessão e o arquivo recomeça com o SHA no fio
+      // principal, com a mesma conferência.
+      if (!trabalhadorShaDesativado ||
+          !(resumo instanceof ResumoShaTrabalhador)) throw erro;
+      await comNovasTentativas(extrair, 3);
+    }
     if (bytes !== esperadoBytes) {
       throw new ErroPacote([defeito(`tamanho de ${entrada.caminho}`, bytes, esperadoBytes)]);
     }
-    if (registro && resumo.hex() !== registro.sha256) {
-      throw new ErroPacote([defeito(`sha256 de ${entrada.caminho}`, resumo.hex(), registro.sha256)]);
+    if (registro && hexResumo !== registro.sha256) {
+      throw new ErroPacote([defeito(`sha256 de ${entrada.caminho}`, hexResumo, registro.sha256)]);
     }
   };
   const trabalhadorExtracao = async () => {
@@ -1475,6 +1617,7 @@ export async function abrirPacote(arquivoZip, aoProgresso = () => {}) {
   if (erroExtracao) throw erroExtracao;
   avisarExtracao(entradas.length ? entradas[entradas.length - 1].caminho : '', true);
   relatorio.temposMs = { extracaoEConferencia: Math.round(performance.now() - inicioExtracao) };
+  relatorio.sha256Trabalhador = estadoTrabalhadorSha();
   registrar('integridade', 'Integridade',
     `${entradas.length} arquivos · SHA-256 conferido`);
 
@@ -5516,6 +5659,8 @@ export const IDENTIFICACAO_ETAPA2_INICIALIZACAO =
   'otimizacao-desempenho-etapa2-inicializacao';
 export const IDENTIFICACAO_ETAPA5_CALIBRAGEM_ADAPTATIVA =
   'otimizacao-desempenho-etapa5-calibragem-adaptativa';
+// IDENTIFICACAO_ETAPA6A_SHA_TRABALHADOR é declarada junto do
+// trabalhador do SHA, na seção da extração.
 export function criarInstrumentacaoDesempenho(opcoes = {}) {
   const agora = opcoes.agora || (() => performance.now());
   const origemMs = Number.isFinite(opcoes.origemMs) ? opcoes.origemMs : agora();
@@ -5584,6 +5729,7 @@ export function criarInstrumentacaoDesempenho(opcoes = {}) {
       identificacao: IDENTIFICACAO_INSTRUMENTACAO_ETAPA1,
       identificacaoEtapa2: IDENTIFICACAO_ETAPA2_INICIALIZACAO,
       identificacaoEtapa5: IDENTIFICACAO_ETAPA5_CALIBRAGEM_ADAPTATIVA,
+      identificacaoEtapa6a: IDENTIFICACAO_ETAPA6A_SHA_TRABALHADOR,
       versaoOrigem: '0.11.1',
       tempoParedeMs,
       tempoExclusivoMs,
