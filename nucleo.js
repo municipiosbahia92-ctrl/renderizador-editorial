@@ -6,10 +6,10 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-import { CONTRATO_CODEC, TABELA_PARAMETROS_CODEC, validarConsistenciaTabelas, validarNivelH264, analisarSps, sincronizacaoAudioVideo } from './conferencia-codec.js?v=0.12.1';
-import { identidadeAmbienteCodificacao, estatisticaCalibracaoJanelas, preverTaxaEntregueCurva } from './taxa-qualidade.js?v=0.12.1';
+import { CONTRATO_CODEC, TABELA_PARAMETROS_CODEC, validarConsistenciaTabelas, validarNivelH264, analisarSps, sincronizacaoAudioVideo } from './conferencia-codec.js?v=0.12.2';
+import { identidadeAmbienteCodificacao, estatisticaCalibracaoJanelas, preverTaxaEntregueCurva } from './taxa-qualidade.js?v=0.12.2';
 
-export const VERSAO_APLICATIVO = '0.12.1';
+export const VERSAO_APLICATIVO = '0.12.2';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -624,7 +624,7 @@ export async function obterRaizArmazenamento() {
 }
 // SHA-256 incremental: o hash de cada arquivo é medido enquanto ele
 // atravessa a leitura em fluxo, sem guardar o arquivo inteiro na memória.
-const K_SHA256 = new Uint32Array([
+const K_SHA256 = new Int32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
   0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
@@ -641,38 +641,45 @@ export class Sha256 {
     this.total = 0; this.w = novo.w;
   }
   constructor() {
-    this.estado = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    this.estado = new Int32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
       0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
     this.resto = new Uint8Array(0);
     this.total = 0;
-    this.w = new Uint32Array(64);
+    this.w = new Int32Array(64);
   }
   _bloco(bloco, desloc) {
+    // Caminho quente da integridade: variáveis locais e inteiros de
+    // 32 bits com sinal, sem desestruturar o estado a cada bloco.
+    // Os valores são exatamente os do SHA-256; só o custo cai.
     const w = this.w;
     for (let i = 0; i < 16; i++) {
-      const j = desloc + i * 4;
-      w[i] = (bloco[j] << 24) | (bloco[j + 1] << 16) | (bloco[j + 2] << 8) | bloco[j + 3];
+      const j = desloc + (i << 2);
+      w[i] = (bloco[j] << 24) | (bloco[j + 1] << 16) |
+        (bloco[j + 2] << 8) | bloco[j + 3];
     }
     for (let i = 16; i < 64; i++) {
       const x = w[i - 15]; const y = w[i - 2];
-      const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
-      const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+      w[i] = (w[i - 16] +
+        (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) +
+        w[i - 7] +
+        (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^
+          (y >>> 10))) | 0;
     }
-    let [a, b, c, d, e, f, g, h] = this.estado;
+    const estado = this.estado;
+    let a = estado[0]; let b = estado[1]; let c = estado[2];
+    let d = estado[3]; let e = estado[4]; let f = estado[5];
+    let g = estado[6]; let h = estado[7];
     for (let i = 0; i < 64; i++) {
-      const s1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^
-        ((e >>> 25) | (e << 7));
-      const ch = (e & f) ^ (~e & g);
-      const t1 = (h + s1 + ch + K_SHA256[i] + w[i]) | 0;
-      const s0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^
-        ((a >>> 22) | (a << 10));
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const t2 = (s0 + maj) | 0;
+      const t1 = (h +
+        (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^
+          ((e >>> 25) | (e << 7))) +
+        ((e & f) ^ (~e & g)) + K_SHA256[i] + w[i]) | 0;
+      const t2 = ((((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^
+        ((a >>> 22) | (a << 10))) +
+        ((a & b) ^ (a & c) ^ (b & c))) | 0;
       h = g; g = f; f = e; e = (d + t1) | 0;
       d = c; c = b; b = a; a = (t1 + t2) | 0;
     }
-    const estado = this.estado;
     estado[0] = (estado[0] + a) | 0; estado[1] = (estado[1] + b) | 0;
     estado[2] = (estado[2] + c) | 0; estado[3] = (estado[3] + d) | 0;
     estado[4] = (estado[4] + e) | 0; estado[5] = (estado[5] + f) | 0;
@@ -4754,20 +4761,59 @@ export async function conferirArquivoGerado(arquivo, esperado) {
   if (!sps) conferencias.push({ id: 'limites-nivel',
     titulo: 'Limites normativos do nível', ok: false, estado: 'inconclusivo',
     detalhe: `SPS não lido: ${erroSps ? erroSps.message : 'ausente'}; conferência inconclusiva.` });
-  else conferir('limites-nivel', 'Limites normativos do nível',
+  else if (sps.bitsPorAmostra == null || sps.chromaFormatIdc == null) {
+    conferencias.push({ id: 'limites-nivel',
+      titulo: 'Limites normativos do nível', ok: false,
+      estado: 'inconclusivo',
+      detalhe: 'SPS lido sem crominância ou profundidade declarada; ' +
+        'conferência inconclusiva, sem aprovação escondida.' });
+    defeitos.push(defeito('Limites normativos do nível',
+      'crominância/profundidade não medidas no SPS',
+      'evidência completa do SPS', ROTA_SERVIDOR));
+  } else conferir('limites-nivel', 'Limites normativos do nível',
     limites.valido !== false && !(limites.defeitos || []).length,
-    sps ? `SPS lido; crominância ${sps.chromaFormatIdc ?? sps.chroma_format_idc ?? '—'}, ` +
-      `profundidade ${sps.bitDepthLumaMinus8 != null ? sps.bitDepthLumaMinus8 + 8 : '—'} bits.` :
-      `SPS não lido: ${erroSps ? erroSps.message : 'ausente'}.`,
-    JSON.stringify(limites.defeitos || erroSps?.message || 'sem SPS'),
+    `SPS lido; crominância ${sps.chromaFormatIdc}, ` +
+      `profundidade ${sps.bitsPorAmostra} bits.`,
+    JSON.stringify(limites.defeitos || 'dentro dos limites'),
     'fluxo dentro dos limites do nível aceito');
   let sinc = null; let erroSinc = null;
-  try { sinc = sincronizacaoAudioVideo({ video, audio,
+  // Intervalo de apresentação medido das trilhas lidas de volta:
+  // duração da edição quando há elst, senão a duração da mídia;
+  // o priming do AAC já recortado pelo elst entra declarado para
+  // não ser descontado duas vezes.
+  const intervalo = (trilha) => {
+    const duracao = trilha.edicao && trilha.edicao.duracaoMs > 0
+      ? trilha.edicao.duracaoMs / 1000 : trilha.duracaoSegundos;
+    return { duracaoSegundos: duracao, inicioSegundos: 0,
+      fimSegundos: duracao, timescale: trilha.timescale,
+      edicao: trilha.edicao ? { primeiroMediaTime:
+        trilha.edicao.mediaTime } : null };
+  };
+  try { sinc = sincronizacaoAudioVideo({
+    video: intervalo(video), audio: intervalo(audio),
+    primingAmostras: audio.edicao ? audio.edicao.mediaTime : 0,
     quadrosPorSegundo: QUADROS_POR_SEGUNDO }); } catch (e) { erroSinc = e; }
-  conferir('sincronizacao-av', 'Sincronização audiovisual',
-    !!sinc && sinc.valido !== false && sinc.dentroDaTolerancia !== false,
-    sinc ? JSON.stringify(sinc) : `Não medida: ${erroSinc?.message || 'indisponível'}.`,
-    JSON.stringify(sinc || erroSinc?.message || null),
+  // Sincronização só aprova com desvios medidos dentro da
+  // tolerância: resultado sem duração calculável, desvio nulo ou
+  // erro de medição consta inconclusivo nomeado, nunca aprovado.
+  const sincMedida = !!sinc && sinc.sincronizado === true &&
+    Number.isFinite(sinc.desvioInicioMs) &&
+    Number.isFinite(sinc.desvioFimMs);
+  if (!sincMedida && (!sinc || sinc.desvioInicioMs == null ||
+      sinc.desvioFimMs == null)) {
+    conferencias.push({ id: 'sincronizacao-av',
+      titulo: 'Sincronização audiovisual', ok: false,
+      estado: 'inconclusivo',
+      detalhe: sinc ? JSON.stringify(sinc)
+        : `Não medida: ${erroSinc?.message || 'indisponível'}.` });
+    defeitos.push(defeito('Sincronização audiovisual',
+      sinc ? 'trilha sem duração calculável, desvios não medidos'
+        : (erroSinc?.message || 'não medida'),
+      'desvios de início e fim medidos dentro da tolerância',
+      ROTA_SERVIDOR));
+  } else conferir('sincronizacao-av', 'Sincronização audiovisual',
+    sincMedida, JSON.stringify(sinc),
+    JSON.stringify(sinc),
     'áudio e vídeo no mesmo intervalo, tolerância de um quadro');
   const taxaVideoMbps = video.taxaBitsPorSegundo / 1000000;
   conferir('taxa-video', 'Taxa de vídeo',
@@ -6533,6 +6579,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
 
     progresso('conferindo', totalQuadros, 0.99);
     const arquivo = await handleFinal.getFile();
+    const inicioConferencia = performance.now();
     const conferencia = await conferirArquivoGerado(arquivo,
       { duracaoQuadros: totalQuadros, preset,
         metadados: metadadosArquivo });
@@ -6570,16 +6617,31 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     // o arquivo volta com o relatório e o aviso, e o editor decide
     // salvar em Fotos ou renderizar de novo pela rota nomeada.
     relatorio.defeitos = conferencia.defeitos;
-    relatorio.conferenciaAprovada = conferencia.defeitos.length === 0;
+    // Item inconclusivo não aprova: a aprovação geral exige cada
+    // conferência aprovada, sem defeito escondido atrás do resumo.
+    relatorio.conferenciaAprovada = conferencia.defeitos.length === 0 &&
+      conferencia.conferencias.every((c) => c.ok);
+    if (relatorio.renderizacao.desempenho) {
+      relatorio.renderizacao.desempenho.conferenciaMs = Math.round(
+        performance.now() - inicioConferencia);
+    }
     relatorio.esquemaRelatorio = 'relatorio-renderizacao/1.0';
     relatorio.identidades = { pauta: pacote.manifesto.hash_pacote,
       renderizacao: `${pacote.manifesto.hash_pacote}:${preset.id}:${criadoEm}`,
       passagem: opcoes.passagem || 1, operacao: opcoes.operacaoId || null };
+    const inicioHash = performance.now();
     relatorio.integridadeArquivo = { bytes: arquivo.size,
       sha256: await (async () => { const h = new Sha256();
-        for (let d = 0; d < arquivo.size; d += 1048576) {
-          h.atualizar(await lerFatia(arquivo, d, Math.min(arquivo.size, d + 1048576)));
+        // Trechos de 8 MB: oito vezes menos leituras do
+        // armazenamento pela mesma passagem integral do arquivo.
+        for (let d = 0; d < arquivo.size; d += 8388608) {
+          h.atualizar(await lerFatia(arquivo, d,
+            Math.min(arquivo.size, d + 8388608)));
         } return h.hex(); })() };
+    if (relatorio.renderizacao.desempenho) {
+      relatorio.renderizacao.desempenho.integridadeHashMs = Math.round(
+        performance.now() - inicioHash);
+    }
     relatorio.contratoCodec = { versao: CONTRATO_CODEC.versao || null,
       parametrosVersao: TABELA_PARAMETROS_CODEC.versao || null };
     relatorio.renderizacao.aparelho = await monitorAparelho.finalizar(
@@ -6587,7 +6649,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     // Peça entregue: o ponto guardado cumpriu o papel e sai, com
     // as partes, para não pesar no contêiner do aplicativo.
     await descartarRetomada();
-    progresso('concluido', totalQuadros, 1);
+    progresso('finalizando', totalQuadros, 0.99);
     return { arquivo, arquivoHandle: handleFinal, nomeArquivo, relatorio,
       defeitos: conferencia.defeitos };
   } catch (erro) {
@@ -6626,7 +6688,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         anexarTrechosECenasRelatorio();
         relatorio.renderizacao.aparelho = monitorAparelho.encerrar();
         await descartarRetomada();
-        progresso('concluido', totalQuadros, 1);
+        progresso('finalizando', totalQuadros, 0.99);
         return { arquivo, arquivoHandle: handleFinal, nomeArquivo,
           relatorio, defeitos: erro.defeitos };
       } catch (_) { /* sem leitura do arquivo, o erro original segue */ }

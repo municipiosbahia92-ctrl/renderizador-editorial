@@ -21,7 +21,7 @@
 // nível de fluxo: divergir cria um fluxo novo, nunca uma segunda
 // sequência dentro do mesmo fluxo.
 
-import { Sha256, sha256Texto } from './nucleo.js?v=0.12.1';
+import { Sha256, sha256Texto } from './nucleo.js?v=0.12.2';
 
 export const FORMATO_HISTORICO_EVENTOS =
   'historico-acontecimentos-renderizador-editorial';

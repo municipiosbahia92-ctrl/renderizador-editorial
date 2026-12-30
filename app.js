@@ -1,7 +1,7 @@
-import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois, obterRaizArmazenamento, presetSaida } from './nucleo.js?v=0.12.1';
-import { preservarProduto, recuperarProdutos, listarProdutosPreservados } from './preservacao.js?v=0.12.1';
-import { criarEstadoHistorico, anexarAcontecimento, migrarRegistrosLegados, exportarHistoricoEventos, extrairRelatorioBasico } from './historico-eventos.js?v=0.12.1';
-import { decidirSegundaPassagemDoRelatorio } from './taxa-qualidade.js?v=0.12.1';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois, obterRaizArmazenamento, presetSaida } from './nucleo.js?v=0.12.2';
+import { preservarProduto, recuperarProdutos, listarProdutosPreservados } from './preservacao.js?v=0.12.2';
+import { criarEstadoHistorico, anexarAcontecimento, migrarRegistrosLegados, exportarHistoricoEventos, extrairRelatorioBasico } from './historico-eventos.js?v=0.12.2';
+import { decidirSegundaPassagemDoRelatorio } from './taxa-qualidade.js?v=0.12.2';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1374,6 +1374,13 @@ function formatarTempo(ms) {
   if (segundos < 60) return `${segundos} s`;
   return `${Math.floor(segundos / 60)} min ${String(segundos % 60).padStart(2, '0')} s`;
 }
+function estadoFinalizacao(texto) {
+  const caixa = $('caixa-progresso-render');
+  if (caixa) { caixa.hidden = false; caixa.classList.add('finalizando'); }
+  atualizarProgressoRender(0.99);
+  $('quadro-render').hidden = false;
+  $('quadro-render').textContent = texto;
+}
 function statusRender(texto) {
   const estado = $('quadro-render');
   estado.hidden = false;
@@ -1384,8 +1391,12 @@ function statusRender(texto) {
 // carregamento do pacote: o arco avança fechando o círculo ao
 // chegar em cem por cento. O Cancelar fica embaixo, ainda
 // sobrepondo o vídeo, com o nome.
-function atualizarProgressoRender(fracao) {
-  const limitada = Math.min(1, Math.max(0, Number(fracao) || 0));
+function atualizarProgressoRender(fracao, pronto = false) {
+  // Cem por cento só com o vídeo disponibilizado na tela final:
+  // enquanto houver finalização obrigatória, o percentual para
+  // em 99% e o estado nomeia a operação real em andamento.
+  const teto = pronto ? 1 : 0.99;
+  const limitada = Math.min(teto, Math.max(0, Number(fracao) || 0));
   $('progresso-render').value = limitada;
   const arco = $('circulo-render-arco');
   if (arco) arco.style.strokeDashoffset = String(201.06 * (1 - limitada));
@@ -1444,6 +1455,7 @@ async function renderizarUmaVez(opcoes = {}) {
   $('progresso-render').hidden = false;
   $('percentual-render').hidden = false;
   atualizarProgressoRender(0);
+  $('caixa-progresso-render').classList.remove('finalizando');
   $('quadro-render').hidden = false;
   if ($('detalhes-render')) { $('detalhes-render').hidden = true; $('detalhes-render').open = false; }
   $('medidas-render').hidden = false;
@@ -1454,7 +1466,9 @@ async function renderizarUmaVez(opcoes = {}) {
     const etapas = { preparando: 'Preparando…',
       calibrando: 'Preparando…',
       renderizando: 'Renderizando…', finalizando: 'Finalizando…',
-      conferindo: 'Conferindo…', concluido: 'Concluído' };
+      conferindo: 'Conferindo o arquivo…',
+      finalizando: 'Finalizando o arquivo…',
+      concluido: 'Finalizando…' };
     let ultimoStatus = 0;
     if ($('cartao-retomada')) $('cartao-retomada').hidden = true;
     resultadoRender = await renderizarPacote(pacoteAtual, renderizadorAtual, {
@@ -1510,6 +1524,11 @@ async function renderizarUmaVez(opcoes = {}) {
           // aparecem uma vez cada, sem repetição em outro lugar.
           $('quadro-render').textContent =
             etapas[progresso.etapa] || progresso.etapa;
+          const caixaProg = $('caixa-progresso-render');
+          if (caixaProg) caixaProg.classList.toggle('finalizando',
+            progresso.etapa === 'finalizando' ||
+            progresso.etapa === 'conferindo' ||
+            progresso.etapa === 'concluido');
           $('medida-decorrido').textContent = formatarTempo(progresso.decorridoMs);
           $('medida-restante').textContent = calibrando ? 'estimando…'
             : progresso.restanteMs != null
@@ -1519,6 +1538,8 @@ async function renderizarUmaVez(opcoes = {}) {
         }
       },
     });
+    const inicioPosRender = performance.now();
+    estadoFinalizacao('Preparando a tela final…');
     const { arquivo, relatorio } = resultadoRender;
     const urlVideoAnterior = urlVideoPronto;
     urlVideoPronto = URL.createObjectURL(arquivo);
@@ -1548,9 +1569,30 @@ async function renderizarUmaVez(opcoes = {}) {
     if ($('status-copiar-materia')) $('status-copiar-materia').textContent = '';
     if ($('status-copiar-legenda')) $('status-copiar-legenda').textContent = '';
     estadoRetomadaAtual = null;
-    await registrarRenderizacaoHistorico(relatorio, arquivo).catch(() => {});
+    const temposFinalizacao = {};
+    // Histórico e preservação são independentes: o registro no
+    // histórico anda junto com a preservação, e os dois terminam
+    // antes de o vídeo ser declarado pronto.
+    estadoFinalizacao('Preservando o vídeo neste aparelho…');
+    const inicioHistorico = performance.now();
+    const promessaHistorico =
+      registrarRenderizacaoHistorico(relatorio, arquivo)
+        .catch(() => {})
+        .then(() => { temposFinalizacao.historicoMs = Math.round(
+          performance.now() - inicioHistorico); });
+    const inicioPreservacao = performance.now();
     await preservarResultadoAtual().catch(() => {});
+    temposFinalizacao.preservacaoMs = Math.round(
+      performance.now() - inicioPreservacao);
+    await promessaHistorico;
+    estadoFinalizacao('Conferindo a taxa do vídeo…');
+    const inicioDecisao = performance.now();
     const decisao = await avaliarSegundaPassagem(opcoes);
+    temposFinalizacao.decisaoSegundaPassagemMs = Math.round(
+      performance.now() - inicioDecisao);
+    temposFinalizacao.totalPosRenderMs = Math.round(
+      performance.now() - inicioPosRender);
+    relatorio.finalizacao = temposFinalizacao;
     resultadoRender.decisaoSegundaPassagem = decisao;
     if (decisao && decisao.repetir) return resultadoRender;
     if (decisao && decisao.desfecho &&
@@ -1560,6 +1602,9 @@ async function renderizarUmaVez(opcoes = {}) {
         `Segunda passagem: ${decisao.desfecho}.`;
     }
     selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'), 'video');
+    atualizarProgressoRender(1, true);
+    const caixaFim = $('caixa-progresso-render');
+    if (caixaFim) caixaFim.classList.remove('finalizando');
     mostrarEtapa(4);
     $('passo4').focus({ preventScroll: true });
     statusRender(defeitos.length ? 'Concluído, com aviso.' : 'Concluído.');

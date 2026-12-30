@@ -7,7 +7,7 @@
 // ficou pela metade, coloca divergência em quarentena lógica sem
 // apagar arquivo e mantém intacto o legado da pasta saida.
 
-import { Sha256, sha256Texto } from './nucleo.js?v=0.12.1';
+import { Sha256, sha256Texto } from './nucleo.js?v=0.12.2';
 
 export const FORMATO_PRESERVACAO = 'preservacao-renderizador-editorial';
 export const VERSAO_PRESERVACAO = '1.0';
@@ -30,7 +30,7 @@ export const NOME_ARQUIVO_ANCORA = 'ancora-preservacao.json';
 export const CHAVE_ANCORA_METADADOS = 'ancora-preservacao';
 export const NOME_POSSE_PADRAO = 'renderizador-editorial-preservacao';
 
-const TAMANHO_TRECHO = 1024 * 1024;
+const TAMANHO_TRECHO = 4 * 1024 * 1024; // menos operações de leitura/escrita pela mesma passagem
 const HEX64 = /^[0-9a-f]{64}$/;
 
 export class ErroPreservacao extends Error {
