@@ -21,7 +21,7 @@
 </head>
 <body>
 <h1>Prova de conceito — taxa por orçamento</h1>
-<p id="versao-prova" style="font-size:22px;font-weight:700">Versão da prova: 8</p>
+<p id="versao-prova" style="font-size:22px;font-weight:700">Versão da prova: 9</p>
 <p>Compara, no mesmo conteúdo sintético e no mesmo contrato de taxa
 média, duas estratégias: <strong>A</strong> WebCodecs do aparelho
 solicitando a taxa do contrato, e <strong>B</strong> H.264 (x264)
@@ -194,6 +194,11 @@ async function estrategiaWebCodecs(canvas, ctx, preset, conteudo) {
     performance.now() - inicio);
 }
 
+function comLimite(promessa, segundos, etapa) {
+  return Promise.race([promessa, new Promise((_, rejeitar) =>
+    setTimeout(() => rejeitar(new Error(
+      'tempo esgotado em ' + etapa + ' (' + segundos + ' s)')), segundos * 1000))]);
+}
 let ffmpeg = null;
 async function carregarFfmpeg() {
   if (ffmpeg) return ffmpeg;
@@ -225,6 +230,7 @@ async function carregarFfmpeg() {
 async function estrategiaDuasPassagens(canvas, ctx, preset, conteudo) {
   const ff = await carregarFfmpeg();
   registrar('B — gerando quadros e codificando em duas passagens…');
+  progresso(45, 'B — gerando quadros');
   const inicio = performance.now();
   for (let i = 0; i < TOTAL_QUADROS; i++) {
     desenhar(ctx, preset.largura, preset.altura, i, conteudo);
@@ -240,11 +246,13 @@ async function estrategiaDuasPassagens(canvas, ctx, preset, conteudo) {
     '-c:v', 'libx264', '-preset', 'veryfast',
     '-b:v', String(preset.contratoBps),
     '-pix_fmt', 'yuv420p', '-r', String(FPS)];
-  await ff.exec([...comum, '-pass', '1', '-passlogfile', 'passo',
-    '-an', '-f', 'null', '/dev/null']);
+  progresso(55, 'B — primeira passagem do x264');
+  await comLimite(ff.exec([...comum, '-pass', '1', '-passlogfile', 'passo',
+    '-an', '-f', 'null', '/dev/null']), 180, 'primeira passagem');
   registrar('B — primeira passagem concluída; segunda…');
-  await ff.exec([...comum, '-pass', '2', '-passlogfile', 'passo',
-    '-an', 'saida.mp4']);
+  progresso(80, 'B — segunda passagem do x264');
+  await comLimite(ff.exec([...comum, '-pass', '2', '-passlogfile', 'passo',
+    '-an', 'saida.mp4']), 180, 'segunda passagem');
   const dados = await ff.readFile('saida.mp4');
   // Sem áudio: o arquivo é vídeo + contêiner; a medição declara o
   // total e o contêiner entra como ressalva de poucos kilobytes.
@@ -333,7 +341,7 @@ document.getElementById('exportar').addEventListener('click', async () => {
     preset: document.getElementById('preset').selectedOptions[0].textContent,
     linhas, registro: registroEl.textContent,
   }];
-  const texto = 'Prova de conceito — taxa por orçamento (versão da prova: 8)\n' +
+  const texto = 'Prova de conceito — taxa por orçamento (versão da prova: 9)\n' +
     `Execuções nesta sessão: ${blocos.length}\n\n` +
     blocos.map((b, i) => `=== Execução ${i + 1} de ${blocos.length} ===\n` +
       'Conteúdo: ' + b.conteudo + '\nPreset: ' + b.preset + '\n\n' +
