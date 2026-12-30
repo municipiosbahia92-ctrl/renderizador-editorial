@@ -3,9 +3,9 @@
 // A atualização baixa a versão nova completa para a cópia dela e só
 // assume quando o editor confirma fora de uma renderização; até lá, a
 // versão em uso segue inteira, sem mistura de arquivos entre versões.
-const CACHE = 'renderizador-editorial-v0.11.2';
-const ASSETS = ['./index.html', './styles.css?v=0.11.2',
-  './app.js?v=0.11.2', './nucleo.js?v=0.11.2',
+const CACHE = 'renderizador-editorial-v0.11.3';
+const ASSETS = ['./index.html', './styles.css?v=0.11.3',
+  './app.js?v=0.11.3', './nucleo.js?v=0.11.3',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(
@@ -31,7 +31,8 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
   const caminho = './' + url.pathname.slice(new URL(self.registration.scope).pathname.length)
     + url.search;
-  const navegacao = event.request.mode === 'navigate';
+  const navegacao = event.request.mode === 'navigate' &&
+    !url.pathname.endsWith('/poc-taxa.html');
   const ehArquivoDoAplicativo = ASSETS.includes(caminho) || navegacao;
   if (!ehArquivoDoAplicativo) return;
   event.respondWith(cacheAberto().then(async (cache) => {
