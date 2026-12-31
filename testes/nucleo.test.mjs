@@ -978,7 +978,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.12');
+  assert.equal(VERSAO_APLICATIVO, '0.11.13');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2646,17 +2646,17 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.12');
+  assert.equal(VERSAO_APLICATIVO, '0.11.13');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.12' });
+    { versao: '0.11.13' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.12/, nome);
+    assert.match(conteudo, /0\.11\.13/, nome);
     assert.doesNotMatch(conteudo, /0\.11\.6/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.12/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.12/);
+    /renderizador-editorial-v0\.11\.13/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.13/);
 });
 
 
@@ -2678,7 +2678,7 @@ test('instrumentação da etapa 1 separa parede, exclusivo, acumulado e espera',
   assert.equal(resumo.identificacao,
     IDENTIFICACAO_INSTRUMENTACAO_ETAPA1);
   assert.equal(resumo.versaoOrigem, '0.11.1');
-  assert.equal(VERSAO_APLICATIVO, '0.11.12');
+  assert.equal(VERSAO_APLICATIVO, '0.11.13');
   assert.equal(resumo.tempoParedeMs, 700);
   assert.equal(resumo.tempoExclusivoMs, 600);
   assert.equal(resumo.ociosidadeOuOutroMs, 100);
@@ -2855,8 +2855,8 @@ test('portão de prontidão: salvar só com arquivo final pronto', async () => {
   const app = lerArquivoAplicativo('app.js');
   const indice = lerArquivoAplicativo('index.html');
   // Botão nasce desabilitado, com o estado nomeado na tela.
-  assert.match(indice, /id="btn-salvar-fotos"[^>]*disabled/);
-  assert.match(indice, /id="status-salvar"[^>]*>Processando o arquivo final/);
+  assert.match(indice, /id="btn-salvar"[^>]*disabled/);
+  assert.match(indice, /id="status-salvar"[^>]*hidden[^>]*>Processando o arquivo final/);
   // A prontidão é aguardada antes de a tela final abrir.
   const posPreparo = app.indexOf('await prepararArquivoParaSalvar(resultadoRender)');
   const posTelaFinal = app.indexOf('mostrarEtapa(4);', posPreparo);
@@ -2868,15 +2868,15 @@ test('portão de prontidão: salvar só com arquivo final pronto', async () => {
   assert.match(preparo, /aguardarPreviewPronto/);
   assert.ok(preparo.indexOf("definirProntidaoSalvar(true") >
     preparo.indexOf('aguardarPreviewPronto'));
-  // Toque cedo: guarda antes de qualquer compartilhamento, sem perda.
-  const salvar = app.slice(app.indexOf('async function salvarEmFotos'),
-    app.indexOf('async function compartilharRelatorioRender'));
+  // Toque cedo: guarda antes de qualquer salvamento, sem perda.
+  const salvar = app.slice(app.indexOf('async function salvarVideo'),
+    app.indexOf('async function salvarRelatorioRender'));
   assert.ok(salvar.indexOf('if (!arquivoProntoParaSalvar)') <
-    salvar.indexOf('compartilharArquivo'));
+    salvar.indexOf('salvarArquivo'));
   assert.match(salvar, /salvamentoEmCurso/);
-  // Arquivo de compartilhamento preparado uma vez, antes do toque.
-  assert.match(preparo, /resultado\.arquivoCompartilhar =/);
-  assert.match(salvar, /resultadoRender\.arquivoCompartilhar/);
+  // Arquivo de salvamento preparado uma vez, antes do toque.
+  assert.match(preparo, /resultado\.arquivoSalvar =/);
+  assert.match(salvar, /resultadoRender\.arquivoSalvar/);
   // Arquivo grande simulado: pontas de 1 MB provam leitura sem
   // carregar o arquivo inteiro de novo.
   const grande = new Blob([new Uint8Array(64 * 1024 * 1024)]);
@@ -2934,7 +2934,7 @@ test('arquivo inteiro: divergência persistente barra com defeito nomeado', asyn
   assert.match(preparo, /tamanhoMontado/);
   assert.match(preparo, /Leitura truncada do arquivo fechado/);
   assert.ok(preparo.indexOf('Leitura truncada') <
-    preparo.indexOf('resultado.arquivoCompartilhar ='));
+    preparo.indexOf('resultado.arquivoSalvar ='));
   assert.ok(preparo.indexOf("definirProntidaoSalvar(true") >
     preparo.indexOf('aguardarPreviewPronto'));
 });
@@ -3135,12 +3135,12 @@ test('garantia ampla: portões de salvamento provam cada setor', () => {
   const nucleo = lerArquivoAplicativo('nucleo.js');
   const preparo = app.slice(app.indexOf('async function prepararArquivoParaSalvar'),
     app.indexOf('function formatarTempo'));
-  assert.match(preparo, /arquivoCompartilhar\.size !== tamanhoMontado/);
+  assert.match(preparo, /arquivoSalvar\.size !== tamanhoMontado/);
   assert.match(preparo, /inicioLido\.byteLength !== ponta/);
   assert.match(preparo, /duracaoPreviewConfere/);
-  const salvar = app.slice(app.indexOf('async function salvarEmFotos'),
-    app.indexOf('async function compartilharRelatorioRender'));
-  assert.match(salvar, /paraCompartilhar\.size !== tamanhoMontado/);
+  const salvar = app.slice(app.indexOf('async function salvarVideo'),
+    app.indexOf('async function salvarRelatorioRender'));
+  assert.match(salvar, /paraSalvar\.size !== tamanhoMontado/);
   assert.match(nucleo, /parte preservada da renderização/);
   assert.match(nucleo, /áudio codificado/);
   assert.match(nucleo, /conferencia\.defeitos\.length === 0/);
@@ -3172,7 +3172,7 @@ test('histórico com prova: relatório completo, tamanhos e tentativa superada',
   registro = aplicarTentativaHistorico(registro, 'falha',
     new Date('2026-12-30T23:34:05.000Z'), 'full-hd');
   assert.equal(registro.ultimaTentativa.estado, 'falha');
-  const relatorio = { versao: '0.11.12', conferenciaAprovada: true,
+  const relatorio = { versao: '0.11.13', conferenciaAprovada: true,
     defeitos: [],
     arquivo: { nome: 'video.mp4', bytes: 363712682 },
     entregaArquivo: { bytesMontados: 363712682,
@@ -3300,8 +3300,8 @@ test('nível de codec Full HD: contrato verdadeiro 4.1 aprova, abaixo reprova um
     'Vídeo — codec, perfil e nível');
 });
 
-test('memória do salvamento: liberação solta setores e compartilhar não copia', async () => {
-  const { liberarRecursosRenderizacao, arquivoParaCompartilhar } =
+test('memória do salvamento: liberação solta setores e salvar não copia', async () => {
+  const { liberarRecursosRenderizacao, arquivoParaSalvar } =
     await import('../nucleo.js');
   let fechou = false;
   const renderizador = { fechar() { fechou = true; } };
@@ -3321,12 +3321,12 @@ test('memória do salvamento: liberação solta setores e compartilhar não copi
   // referencia as partes entregues, sem ler os bytes.
   const pronto = new File([new Uint8Array(10)], 'video-x.mp4',
     { type: 'video/mp4' });
-  assert.equal(arquivoParaCompartilhar(pronto, 'video-x.mp4'), pronto);
+  assert.equal(arquivoParaSalvar(pronto, 'video-x.mp4'), pronto);
   const entregue = new Blob([new Uint8Array(10)]);
-  const compartilhar = arquivoParaCompartilhar(entregue, 'video-x.mp4');
-  assert.equal(compartilhar.name, 'video-x.mp4');
-  assert.equal(compartilhar.type, 'video/mp4');
-  assert.equal(compartilhar.size, 10);
+  const paraSalvar = arquivoParaSalvar(entregue, 'video-x.mp4');
+  assert.equal(paraSalvar.name, 'video-x.mp4');
+  assert.equal(paraSalvar.type, 'video/mp4');
+  assert.equal(paraSalvar.size, 10);
 });
 
 test('memória do salvamento: peça concluída recuperada sem renderizar de novo', async () => {
@@ -3481,4 +3481,56 @@ test('recuperação estável: queda não vira laço, abertura manual nomeada', a
   await descartarPecaConcluida();
   assert.equal(await lerResumoPecaConcluida(), null);
   assert.equal(decidirAberturaPecaGuardada(null).caminho, 'nenhuma');
+});
+
+test('salvamento único: um botão Salvar, um caminho pelo seletor', () => {
+  const app = lerArquivoAplicativo('app.js');
+  const indice = lerArquivoAplicativo('index.html');
+  // Um botão Salvar na tela final e um no cartão manual estável,
+  // sem rota separada de Fotos nem opção de exportar o vídeo.
+  assert.match(indice, /id="btn-salvar"[^>]*disabled[^>]*>[\s\S]*?<\/svg>Salvar<\/button>/);
+  assert.match(indice,
+    /id="btn-peca-guardada-salvar"[^>]*>Salvar<\/button>/);
+  assert.doesNotMatch(indice, /Salvar em Fotos|Exportar arquivo/);
+  // Tela final limpa: sem resumo nem informação adicional junto ao
+  // botão; estado nomeado oculto quando pronto, aviso só de defeito.
+  assert.doesNotMatch(indice, /resumo-pronto/);
+  assert.match(indice, /id="status-salvar"[^>]*hidden/);
+  assert.match(indice, /id="aviso-pronto"[^>]*hidden/);
+  assert.doesNotMatch(app, /resumo-pronto|Vídeo pronto para salvar/);
+  assert.match(app, /estado\.hidden = pronto/);
+  assert.doesNotMatch(indice,
+    /btn-exportar-video|btn-peca-guardada-exportar/);
+  // Um caminho só: seletor do aparelho pelo download do arquivo,
+  // sem folha de compartilhamento em nenhum salvamento.
+  assert.doesNotMatch(app, /navigator\.share|navigator\.canShare/);
+  assert.doesNotMatch(app,
+    /compartilharArquivo|exportarArquivo|salvarEmFotos|exportarVideoPronto/);
+  const unico = app.slice(app.indexOf('function salvarArquivo'),
+    app.indexOf('// Modo de armazenamento'));
+  assert.match(unico, /URL\.createObjectURL\(arquivo\)/);
+  assert.match(unico, /link\.download = arquivo\.name/);
+  assert.match(unico, /revogarUrlTemporariaDepois\(url\)/);
+  // Vídeo, cartazes, relatório, histórico e diagnóstico pelo mesmo
+  // salvamento.
+  for (const uso of ['salvarArquivo(paraSalvar)', 'salvarArquivo(arquivo)']) {
+    assert.ok(app.includes(uso), uso);
+  }
+  assert.equal((app.match(/salvarArquivo\(/g) || []).length, 6);
+  // Portão, tamanho salvo e desfecho nomeado no caminho único, e o
+  // cartão manual chama o mesmo salvamento da tela final.
+  const salvar = app.slice(app.indexOf('async function salvarVideo'),
+    app.indexOf('async function salvarRelatorioRender'));
+  assert.ok(salvar.indexOf('if (!arquivoProntoParaSalvar)') <
+    salvar.indexOf('salvarArquivo(paraSalvar)'));
+  assert.match(salvar, /paraSalvar\.size !== tamanhoMontado/);
+  assert.match(salvar, /entregaRelatorio\.bytesSalvos = paraSalvar\.size/);
+  assert.match(salvar, /entregaRelatorio\.desfechoSalvamento = desfecho/);
+  assert.match(salvar, /registrarInicioSalvamentoPeca/);
+  assert.match(salvar, /descartarPecaConcluida/);
+  assert.match(app, /\$\('btn-salvar'\)\.addEventListener\('click', salvarVideo\)/);
+  const cartao = app.slice(
+    app.indexOf("$('btn-peca-guardada-salvar')"),
+    app.indexOf("$('btn-peca-guardada-abrir')"));
+  assert.match(cartao, /await salvarVideo\(\)/);
 });

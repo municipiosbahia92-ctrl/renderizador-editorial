@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>html{background:#F2F4F7}body{background:#F2F4F7;color:#06132B}</style>
-<link rel="stylesheet" href="styles.css?v=0.11.12">
-<link rel="modulepreload" href="nucleo.js?v=0.11.12">
+<link rel="stylesheet" href="styles.css?v=0.11.13">
+<link rel="modulepreload" href="nucleo.js?v=0.11.13">
 </head>
 <body>
 <a class="pular" href="#passo1">Adicionar pacote</a>
@@ -44,8 +44,7 @@
     <h2 id="titulo-peca-guardada">Peça concluída guardada</h2>
     <p id="texto-peca-guardada"></p>
     <div class="barra-icones">
-    <button id="btn-peca-guardada-salvar" class="primary" type="button">Salvar em Fotos</button>
-    <button id="btn-peca-guardada-exportar" class="secondary" type="button">Exportar arquivo</button>
+    <button id="btn-peca-guardada-salvar" class="primary" type="button">Salvar</button>
     <button id="btn-peca-guardada-abrir" class="secondary" type="button">Abrir tela final</button>
     <button id="btn-peca-guardada-relatorio" class="secondary" type="button">Relatório</button>
     <button id="btn-peca-guardada-descartar" class="secondary perigo" type="button">Descartar peça guardada</button>
@@ -159,10 +158,8 @@
       </div>
       <div id="painel-postagem-video" role="tabpanel" data-painel-aba="video" aria-labelledby="aba-postagem-video" tabindex="0">
     <div class="moldura"><video id="video-pronto" controls playsinline preload="metadata" aria-label="Vídeo renderizado, pronto para assistir e salvar"></video></div>
-    <button id="btn-salvar-fotos" class="primary" disabled aria-disabled="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 7l4-4 4 4"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>Salvar em Fotos</button>
-    <button id="btn-exportar-video" class="secondary" type="button">Exportar arquivo</button>
-    <p id="status-salvar" role="status" aria-live="polite">Processando o arquivo final…</p>
-    <p id="resumo-pronto"></p>
+    <button id="btn-salvar" class="primary" disabled aria-disabled="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 7l4-4 4 4"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>Salvar</button>
+    <p id="status-salvar" role="status" aria-live="polite" hidden>Processando o arquivo final…</p>
     <p id="aviso-pronto" role="alert" hidden></p>
       </div>
       <div id="cartazes-salvar" role="tabpanel" data-painel-aba="cartazes" aria-labelledby="aba-postagem-cartazes" tabindex="0" hidden>
@@ -214,7 +211,7 @@
   </div>
   <section class="menu-estado" aria-label="Estado e atualização do aplicativo">
     <div class="linha-estado">
-      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.11.12</span>
+      <span class="pilula"><span class="ponto" aria-hidden="true"></span><span id="offline" role="status" aria-live="polite">Offline: conferindo…</span></span><span aria-hidden="true">, </span><span id="status-atualizacao" role="status" aria-live="polite">Versão 0.11.13</span>
       <button id="btn-buscar-atualizacao" class="secondary btn-icone" aria-label="Buscar atualização" title="Buscar atualização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v5h-5"/></svg><span>Atualizar</span></button>
     </div>
   </section>
@@ -298,7 +295,7 @@
         </div>
     <div id="painel-ajuda-5" role="tabpanel" data-painel-aba="tema-5" aria-labelledby="aba-ajuda-5" tabindex="0" hidden>
       <h3>Salvar vídeo, cartazes e copiar textos</h3>
-      <p><strong>Salvar em Fotos → Salvar Vídeo</strong> na folha. Cartazes: <strong>Salvar</strong> sob cada um, depois <strong>Salvar Imagem</strong>. Matéria e legenda têm <strong>Copiar</strong> na tela final.</p>
+      <p><strong>Salvar</strong> entrega o arquivo pelo seletor do aparelho: escolha o destino na hora de salvar, inclusive a galeria. Cartazes têm <strong>Salvar</strong> sob cada um, pelo mesmo caminho. Matéria e legenda têm <strong>Copiar</strong> na tela final.</p>
         </div>
     <div id="painel-ajuda-6" role="tabpanel" data-painel-aba="tema-6" aria-labelledby="aba-ajuda-6" tabindex="0" hidden>
       <h3>Histórico</h3>
@@ -306,14 +303,14 @@
         </div>
     <div id="painel-ajuda-7" role="tabpanel" data-painel-aba="tema-7" aria-labelledby="aba-ajuda-7" tabindex="0" hidden>
       <h3>Temporários</h3>
-      <p>Pacote extraído e vídeo em formação saem na pauta seguinte. ZIP original e vídeo em Fotos ficam.</p>
+      <p>Pacote extraído e vídeo em formação saem na pauta seguinte. ZIP original e vídeo salvo ficam.</p>
         </div>
     </div>
   </section>
   <section class="painel-aba" id="cartao-diagnostico" role="tabpanel" data-painel-aba="diagnostico" aria-labelledby="aba-menu-diagnostico" tabindex="0" hidden>
       <ul id="diagnostico-entrada" class="resultados"></ul>
       <div class="barra-icones">
-      <button id="btn-diagnostico-entrada" class="secondary btn-icone" type="button" aria-label="Compartilhar diagnóstico" title="Compartilhar diagnóstico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 7l4-4 4 4"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg><span>Compartilhar</span></button>
+      <button id="btn-diagnostico-entrada" class="secondary btn-icone" type="button" aria-label="Salvar diagnóstico" title="Salvar diagnóstico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 7l4-4 4 4"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg><span>Salvar</span></button>
       <button id="btn-limpar-diagnostico-entrada" class="secondary discreto btn-icone" type="button" aria-label="Limpar diagnóstico" title="Limpar diagnóstico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6"/></svg><span>Limpar</span></button>
       </div>
   </section>
@@ -389,6 +386,6 @@ window.__renderizadorPronto = false;
   });
 })();
 </script>
-<script type="module" src="app.js?v=0.11.12"></script>
+<script type="module" src="app.js?v=0.11.13"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.11.12';
+export const VERSAO_APLICATIVO = '0.11.13';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -6540,12 +6540,12 @@ export function liberarRecursosRenderizacao({ renderizador = null,
   return liberados;
 }
 
-// Arquivo de compartilhamento sem duplicar o conteúdo em memória:
-// o arquivo fechado já nomeado e tipado vai como está; nos demais
+// Arquivo de salvamento sem duplicar o conteúdo em memória: o
+// arquivo fechado já nomeado e tipado vai como está; nos demais
 // casos o File novo referencia as partes do arquivo entregue, sem
-// ler nem copiar os bytes — o pico de memória do salvamento é o da
-// folha do aparelho, não o de uma cópia nossa.
-export function arquivoParaCompartilhar(arquivo, nomeArquivo) {
+// ler nem copiar os bytes — o pico de memória do salvamento é o do
+// seletor do aparelho, não o de uma cópia nossa.
+export function arquivoParaSalvar(arquivo, nomeArquivo) {
   if (arquivo && arquivo.name === nomeArquivo &&
       arquivo.type === 'video/mp4') return arquivo;
   return new File([arquivo], nomeArquivo, { type: 'video/mp4' });
