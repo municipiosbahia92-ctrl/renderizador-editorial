@@ -1,4 +1,5 @@
-import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.11.9';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, aplicarSalvamentoHistorico,
+  normalizarRegistroHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.11.10';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1136,6 +1137,15 @@ async function registrarTentativaHistorico(estado) {
   return guardarRegistroHistorico(
     aplicarTentativaHistorico(registro, estado, new Date(), qualidadeAtual));
 }
+async function registrarSalvamentoHistorico(bytesSalvos, desfecho) {
+  if (!pacoteAtual) return null;
+  if (!historicoCarregado) await carregarHistorico();
+  const registro = registrosHistorico.find(
+    (r) => r.id === pacoteAtual.manifesto.hash_pacote);
+  if (!registro) return null;
+  return guardarRegistroHistorico(aplicarSalvamentoHistorico(registro,
+    { bytesSalvos, bytesParaSalvar: bytesSalvos, desfecho }));
+}
 function formatarDataHora(iso) {
   if (!iso) return '—';
   const data = new Date(iso);
@@ -1202,8 +1212,9 @@ function desenharHistorico() {
   }
 }
 function abrirRegistroHistorico(id) {
-  const registro = registrosHistorico.find((r) => r.id === id);
-  if (!registro) return;
+  const registroBruto = registrosHistorico.find((r) => r.id === id);
+  if (!registroBruto) return;
+  const registro = normalizarRegistroHistorico(registroBruto);
   registroHistoricoAberto = registro;
   const pauta = registro.pauta || {};
   const render = registro.ultimaRenderizacao;
@@ -1218,6 +1229,16 @@ function abrirRegistroHistorico(id) {
     ['Estado', render
       ? (render.estado === 'concluida' ? 'concluída' : 'com defeito')
       : (registro.ultimaTentativa ? `${registro.ultimaTentativa.estado}, ${formatarDataHora(registro.ultimaTentativa.em)}` : '—')],
+    ['Tentativa anterior superada', registro.tentativaAnteriorSuperada
+      ? `${registro.tentativaAnteriorSuperada.estado}, ` +
+        formatarDataHora(registro.tentativaAnteriorSuperada.em)
+      : '—'],
+    ['Tamanhos (montado · entregue · salvo)', render && render.tamanhos
+      ? [render.tamanhos.montado, render.tamanhos.entregue,
+          render.tamanhos.salvo]
+          .map((n) => n == null ? '—' : n.toLocaleString('pt-BR'))
+          .join(' · ') + ' bytes'
+      : '—'],
     ['Duração', pauta.duracaoSegundos != null
       ? formatarTempo(Number(pauta.duracaoSegundos) * 1000) : '—'],
     ['Exportado', registro.exportadoEm
@@ -1414,6 +1435,10 @@ async function prepararArquivoParaSalvar(resultado) {
   // toque de salvar: o toque só abre a folha com ele já pronto.
   resultado.arquivoCompartilhar =
     new File([arquivo], nomeArquivo, { type: 'video/mp4' });
+  if (resultado.relatorio && resultado.relatorio.entregaArquivo) {
+    resultado.relatorio.entregaArquivo.bytesParaSalvar =
+      resultado.arquivoCompartilhar.size;
+  }
   if (resultado.arquivoCompartilhar.size !== tamanhoMontado) {
     definirProntidaoSalvar(false,
       'Arquivo de salvamento divergente: ' +
@@ -1685,6 +1710,18 @@ async function salvarEmFotos() {
     }
     const desfecho = await compartilharArquivo(paraCompartilhar,
       resultadoRender.relatorio.pacote.manchete);
+    if (desfecho === 'compartilhado' || desfecho === 'download') {
+      // Tamanho salvo registrado no relatório e no histórico, com o
+      // desfecho nomeado como aconteceu na folha do aparelho.
+      const entregaRelatorio = resultadoRender.relatorio.entregaArquivo ||
+        (resultadoRender.relatorio.entregaArquivo = {});
+      entregaRelatorio.bytesParaSalvar = paraCompartilhar.size;
+      entregaRelatorio.bytesSalvos = paraCompartilhar.size;
+      entregaRelatorio.desfechoSalvamento = desfecho;
+      entregaRelatorio.salvoEm = new Date().toISOString();
+      await registrarSalvamentoHistorico(paraCompartilhar.size,
+        desfecho).catch(() => {});
+    }
     $('status-salvar').textContent = desfecho === 'compartilhado'
       ? 'Confira em Fotos.'
       : desfecho === 'cancelado' ? 'Cancelado. O vídeo continua aqui.'

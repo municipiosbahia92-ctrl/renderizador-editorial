@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.11.9';
+export const VERSAO_APLICATIVO = '0.11.10';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -99,9 +99,18 @@ export const PRESETS_SAIDA = {
     taxaVideoMinimaMbps: 10, taxaVideoMaximaMbps: 12,
     taxaVideoAlvoMbps: 11, taxaSolicitadaPadraoBps: 29000000,
     calibracaoTaxasSolicitadasBps: [16000000, 48000000],
-    codecsVideo: ['avc1.640034', 'avc1.640033', 'avc1.640032',
-      'avc1.4d0034', 'avc1.420034'],
-    nivelMinimoCodec: 5.0,
+    // Contrato verdadeiro do Full HD: 1080 × 1920 a 30 fps cabe no
+    // H.264 High nível 4.1 (8.160 macroblocos por quadro, 244.800
+    // por segundo, teto de 62,5 Mbps no perfil High), que é o nível
+    // que o codificador do aparelho entrega e o de maior
+    // compatibilidade: o arquivo roda em qualquer dispositivo. O
+    // pedido nasce no nível do contrato e sobe só como reserva.
+    codecsVideo: ['avc1.640029', 'avc1.64002a', 'avc1.640032',
+      'avc1.640033', 'avc1.640034'],
+    nivelMinimoCodec: 4.1,
+    contratoNivelCodec: 'H.264 High nível 4.1 ou acima ' +
+      '(contrato Full HD: 1080×1920 a 30 fps cabe no nível 4.1, ' +
+      'compatibilidade máxima)',
   },
   '4k': {
     id: '4k', nome: '4K', largura: 2160, altura: 3840,
@@ -111,6 +120,8 @@ export const PRESETS_SAIDA = {
     calibracaoTaxasSolicitadasBps: [58000000, 175000000],
     codecsVideo: ['avc1.640034', 'avc1.640033', 'avc1.4d0034'],
     nivelMinimoCodec: 5.1,
+    contratoNivelCodec: 'H.264 High ou Main, nível 5.1 ou acima ' +
+      '(contrato 4K: 2160×3840 a 30 fps pede o nível 5.1)',
   },
 };
 export const PRESET_PADRAO = 'full-hd';
@@ -201,6 +212,50 @@ export class ErroPacote extends Error {
     super(defeitos.map((d) => `${d.item}: medido ${JSON.stringify(d.medido)}, vigente ${JSON.stringify(d.vigente)}`).join('; '));
     this.defeitos = defeitos;
   }
+}
+// Defeito único: o mesmo fato reprovado aparece uma única vez no
+// relatório e no histórico, mesmo quando a conferência geral e o
+// item de setor nomeiam o mesmo fato com títulos diferentes. A
+// chave canônica junta os títulos equivalentes e também fatos com
+// medido e vigente idênticos; fica a nomeação de setor, a mais
+// específica, quando as duas existem.
+const TITULOS_EQUIVALENTES_DEFEITO = {
+  'perfil e nível do codec': 'vídeo — codec, perfil e nível',
+  'vídeo h.264': 'vídeo — formato e dimensões',
+  'taxa de vídeo': 'vídeo — taxa entregue',
+  'taxa de áudio': 'áudio — taxa entregue',
+  'áudio aac': 'áudio — formato, canais e amostragem',
+  'idioma do áudio': 'áudio — idioma',
+  'cor': 'vídeo — cor e pixel',
+  'rotação': 'vídeo — rotação e quadro da trilha',
+  'estrutura': 'estrutura — caixas de topo',
+  'duração': 'duração do filme',
+  'taxa declarada no arquivo': 'taxa declarada',
+  'áudio em amostras reais': 'áudio — amostras reais medidas',
+  'canais idênticos': 'áudio — canais idênticos',
+};
+export function chaveDefeito(defeitoNomeado) {
+  const item = String((defeitoNomeado && defeitoNomeado.item) || '')
+    .toLowerCase().trim();
+  return TITULOS_EQUIVALENTES_DEFEITO[item] || item;
+}
+export function deduplicarDefeitos(defeitos) {
+  const porChave = new Map();
+  for (const d of defeitos || []) {
+    if (!d) continue;
+    const chave = chaveDefeito(d) + '|' +
+      JSON.stringify(d.medido ?? null) + '|' +
+      JSON.stringify(d.vigente ?? null);
+    const chaveFato = chaveDefeito(d);
+    const existente = porChave.get(chaveFato) || porChave.get(chave);
+    if (!existente) { porChave.set(chaveFato, d); porChave.set(chave, d); continue; }
+    // Nomeação de setor (com prefixo) vence a geral do mesmo fato.
+    if (String(d.item).includes(' — ') &&
+        !String(existente.item).includes(' — ')) {
+      for (const [k, v] of porChave) if (v === existente) porChave.set(k, d);
+    }
+  }
+  return [...new Set(porChave.values())];
 }
 const inteiro = (v) => Number.isInteger(v);
 const numero = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -5294,9 +5349,20 @@ export async function conferirArquivoGerado(arquivo, esperado) {
   };
   const igual = (a, b) => JSON.stringify(a ?? null) ===
     JSON.stringify(b ?? null);
+  // A conferência geral resume o setor na tela; o defeito nomeado
+  // nasce uma única vez, no item de setor do inventário que prova o
+  // mesmo fato. Só fato sem item correspondente nasce aqui.
+  const COBERTOS_POR_ITEM = new Set(['estrutura', 'video',
+    'nivel-codec', 'taxa-video', 'cor', 'rotacao', 'audio',
+    'taxa-audio', 'idioma-audio', 'duracao', 'taxa-declarada',
+    'leitura-truncada-amostras', 'audio-amostras', 'dual-mono']);
   const conferir = (id, titulo, ok, detalhe, medido, vigente) => {
     conferencias.push({ id, titulo, ok, detalhe });
-    if (!ok) defeitos.push(defeito(titulo, medido, vigente, ROTA_SERVIDOR));
+    const coberto = COBERTOS_POR_ITEM.has(id) ||
+      (id === 'metadados' && !!metadadosEsperados);
+    if (!ok && !coberto) {
+      defeitos.push(defeito(titulo, medido, vigente, ROTA_SERVIDOR));
+    }
   };
   const estruturaOk =
     analise.caixasTopo.map((c) => c.tipo).join(',') === 'ftyp,moov,mdat' &&
@@ -5354,9 +5420,7 @@ export async function conferirArquivoGerado(arquivo, esperado) {
     `${perfisAceitos[video.perfilCodec] || 'perfil desconhecido'} ` +
       `nível ${video.nivelCodec ? video.nivelCodec.toFixed(1) : '—'}`,
     video.codec || 'sem descrição',
-    preset.id === '4k'
-      ? 'H.264 High ou Main, nível 5.1 ou acima'
-      : 'H.264 em perfil e nível do preset');
+    preset.contratoNivelCodec);
   const taxaVideoMbps = video.taxaBitsPorSegundo / 1000000;
   conferir('taxa-video', 'Taxa de vídeo',
     taxaVideoMbps >= preset.taxaVideoMinimaMbps &&
@@ -5641,8 +5705,7 @@ export async function conferirArquivoGerado(arquivo, esperado) {
       `${video.quadrosChave} quadros-chave`,
     sequenciaIntegra && fpsConstantes && video.quadrosChave > 0);
   item('tecnico.codec', 'Vídeo — codec, perfil e nível',
-    preset.id === '4k' ? 'H.264 High ou Main, nível 5.1 ou acima'
-      : 'H.264 em perfil e nível do preset',
+    preset.contratoNivelCodec,
     `${video.codec || 'sem descrição'}, ` +
       `${perfisAceitos[video.perfilCodec] || 'perfil desconhecido'} ` +
       `nível ${video.nivelCodec || '—'}`,
@@ -5933,6 +5996,8 @@ export async function conferirArquivoGerado(arquivo, esperado) {
       'medição não realizada', 'medição dos dois canais');
     item('audio.amostras-reais', 'Áudio — amostras reais medidas',
       'início, meio e fim medidos com sinal', null, false);
+    item('audio.canais-identicos', 'Áudio — canais idênticos',
+      'diferença RMS até 1% sobre amostras reais', null, false);
   }
   if (typeof AudioDecoder !== 'undefined') {
     identidade = await medirIdentidadeCanais(arquivo, audio).catch((erro) => ({ erro: String(erro.message || erro) }));
@@ -5955,6 +6020,20 @@ export async function conferirArquivoGerado(arquivo, esperado) {
           ? `sem amostras medidas com sinal em: ${trechosSemAmostras.join(', ')}`
           : `${identidade.amostrasMedidas} amostras medidas`,
         'amostras reais com sinal no início, no meio e no fim da trilha');
+      item('audio.amostras-reais', 'Áudio — amostras reais medidas',
+        'início, meio e fim medidos com sinal',
+        trechos.map((trecho) => `${trecho.nome}: ` +
+          `${trecho.amostrasMedidas} amostras, RMS ` +
+          `${trecho.rmsSinal.toFixed(4)}`).join(' · '),
+        trechos.length === 3 && trechosSemAmostras.length === 0);
+      item('audio.canais-identicos', 'Áudio — canais idênticos',
+        'diferença RMS até 1% sobre amostras reais',
+        identidade.amostrasMedidas > 0
+          ? `${(identidade.diferencaRmsRelativa * 100).toFixed(3)}% em ` +
+            `${identidade.amostrasMedidas} amostras`
+          : '0 amostras medidas',
+        identidade.amostrasMedidas > 0 &&
+          identidade.diferencaRmsRelativa <= 0.01);
       conferir('dual-mono', 'Canais idênticos',
         identidade.amostrasMedidas > 0 &&
           identidade.diferencaRmsRelativa <= 0.01,
@@ -5965,6 +6044,12 @@ export async function conferirArquivoGerado(arquivo, esperado) {
           : '0 amostras medidas',
         'até 1% medido sobre amostras reais');
     } else {
+      item('audio.amostras-reais', 'Áudio — amostras reais medidas',
+        'início, meio e fim medidos com sinal',
+        identidade ? identidade.erro : 'indisponível', false);
+      item('audio.canais-identicos', 'Áudio — canais idênticos',
+        'diferença RMS até 1% sobre amostras reais',
+        identidade ? identidade.erro : 'indisponível', false);
       conferir('audio-amostras', 'Áudio em amostras reais', false,
         `Medição não concluída: ${identidade ? identidade.erro : 'indisponível'}.`,
         identidade ? identidade.erro : 'indisponível',
@@ -5974,7 +6059,8 @@ export async function conferirArquivoGerado(arquivo, esperado) {
         identidade ? identidade.erro : 'indisponível', 'medição dos dois canais');
     }
   }
-  return { analise, conferencias, itensConferidos, defeitos, identidade,
+  return { analise, conferencias, itensConferidos,
+    defeitos: deduplicarDefeitos(defeitos), identidade,
     especificacoes: {
       bytesArquivo: arquivo.size,
       duracaoSegundos: duracaoEsperada,
@@ -7824,6 +7910,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     relatorio.entregaArquivo = {
       bytesMontados: entrega.bytesMontados,
       tamanhoEntregue: entrega.tamanhoEntregue,
+      bytesParaSalvar: null,
+      bytesSalvos: null,
       leituras: entrega.leituras,
       remontagens: entrega.remontagens,
       tamanhoFechado: entrega.tamanhoFechado };
@@ -8006,7 +8094,7 @@ export async function limparSaidasAnteriores() {
 // dos cartazes entrarem no pacote.
 // ---------------------------------------------------------------------
 export const FORMATO_HISTORICO = 'historico-renderizador-editorial';
-export const VERSAO_HISTORICO = '1.0';
+export const VERSAO_HISTORICO = '1.1';
 
 function textoOuVazio(v) { return typeof v === 'string' ? v : ''; }
 function numeroOuNulo(v) { return numero(v) ? v : null; }
@@ -8026,6 +8114,48 @@ function declararCartazesHistorico(manifesto) {
       sha256: textoOuVazio(registro.sha256) || null };
   }
   return declaracao;
+}
+
+// Tentativa anterior superada: havendo renderização concluída
+// posterior à tentativa registrada, a tentativa é anterior superada
+// nomeada como tal, e a última tentativa corrente é a renderização
+// mais recente — nunca a falha antiga ao lado do sucesso.
+export function normalizarRegistroHistorico(registro) {
+  if (!registro) return registro;
+  const tentativa = registro.ultimaTentativa;
+  const renderizacao = registro.ultimaRenderizacao;
+  if (tentativa && renderizacao &&
+      String(tentativa.em || '') < String(renderizacao.em || '')) {
+    return { ...registro, ultimaTentativa: null,
+      tentativaAnteriorSuperada: { ...tentativa,
+        superadaEm: renderizacao.em } };
+  }
+  return registro;
+}
+
+// Relatório completo guardado com a renderização: a conferência
+// aprovada sempre com a evidência anexada — inventário declarado ×
+// lido item a item, amostras de áudio medidas e tamanhos montado,
+// entregue e salvo. Cópia profunda só de dados, sem bytes de mídia.
+function relatorioCompletoHistorico(relatorio, arquivo) {
+  if (!relatorio) return null;
+  let copia;
+  try { copia = JSON.parse(JSON.stringify(relatorio)); }
+  catch (_) { return null; }
+  copia.defeitos = deduplicarDefeitos(copia.defeitos || []);
+  const entrega = copia.entregaArquivo || {};
+  copia.entregaArquivo = {
+    bytesMontados: numeroOuNulo(entrega.bytesMontados) ??
+      numeroOuNulo(copia.arquivo && copia.arquivo.bytes),
+    tamanhoEntregue: numeroOuNulo(entrega.tamanhoEntregue) ??
+      numeroOuNulo(arquivo && arquivo.size),
+    bytesParaSalvar: numeroOuNulo(entrega.bytesParaSalvar),
+    bytesSalvos: numeroOuNulo(entrega.bytesSalvos),
+    leituras: numeroOuNulo(entrega.leituras),
+    remontagens: numeroOuNulo(entrega.remontagens),
+    tamanhoFechado: entrega.tamanhoFechado ?? null,
+  };
+  return copia;
 }
 
 // Registro de uma pauta no histórico, a partir do manifesto conferido e
@@ -8060,6 +8190,8 @@ export function montarRegistroHistorico({ manifesto, textos, arquivoPacote = nul
     leituras: 1,
     renderizacoes: 0,
     ultimaRenderizacao: null,
+    ultimaTentativa: null,
+    tentativaAnteriorSuperada: null,
     criadoEm: quando,
     atualizadoEm: quando,
     exportadoEm: null,
@@ -8093,13 +8225,24 @@ export function aplicarRenderizacaoHistorico(registro, relatorio, arquivo = null
   const video = esp.video || {};
   const audio = esp.audio || {};
   const renderizacao = (relatorio && relatorio.renderizacao) || {};
-  const defeitos = (relatorio && relatorio.defeitos) || [];
+  const defeitos = deduplicarDefeitos((relatorio && relatorio.defeitos) || []);
+  const relatorioCompleto = relatorioCompletoHistorico(relatorio, arquivo);
+  const entrega = (relatorioCompleto && relatorioCompleto.entregaArquivo) || {};
+  const tentativaAnterior = registro.ultimaTentativa &&
+      String(registro.ultimaTentativa.em || '') < quando
+    ? { ...registro.ultimaTentativa, superadaEm: quando }
+    : (registro.tentativaAnteriorSuperada || null);
   const qualidade = (relatorio && relatorio.preset) ||
     esp.preset || (renderizacao.preset
       ? { id: renderizacao.preset, nome: renderizacao.presetNome }
       : null);
   return {
     ...registro,
+    ultimaTentativa: tentativaAnterior &&
+        registro.ultimaTentativa &&
+        String(registro.ultimaTentativa.em || '') < quando
+      ? null : (registro.ultimaTentativa || null),
+    tentativaAnteriorSuperada: tentativaAnterior,
     renderizacoes: (registro.renderizacoes || 0) + 1,
     ultimaRenderizacao: {
       estado: defeitos.length ? 'concluida-com-defeito' : 'concluida',
@@ -8126,7 +8269,15 @@ export function aplicarRenderizacaoHistorico(registro, relatorio, arquivo = null
       },
       conferenciaAprovada: !!(relatorio && relatorio.conferenciaAprovada),
       defeitos: defeitos.map((d) => ({ item: textoOuVazio(d.item),
-        medido: d.medido ?? null, vigente: d.vigente ?? null })),
+        medido: d.medido ?? null, vigente: d.vigente ?? null,
+        rota: textoOuVazio(d.rota) || null })),
+      tamanhos: {
+        montado: numeroOuNulo(entrega.bytesMontados),
+        entregue: numeroOuNulo(entrega.tamanhoEntregue),
+        paraSalvar: numeroOuNulo(entrega.bytesParaSalvar),
+        salvo: numeroOuNulo(entrega.bytesSalvos),
+      },
+      relatorioCompleto,
     },
     atualizadoEm: quando,
   };
@@ -8146,6 +8297,40 @@ export function aplicarTentativaHistorico(registro, estado, agora = new Date(),
     atualizadoEm: quando };
 }
 
+// Salvamento entregue pela folha do aparelho: o tamanho salvo entra
+// no registro e no relatório completo guardado, com o desfecho
+// nomeado como aconteceu, sem presumir além da folha.
+export function aplicarSalvamentoHistorico(registro,
+    { bytesSalvos = null, bytesParaSalvar = null, desfecho = null,
+      agora = new Date() } = {}) {
+  if (!registro || !registro.ultimaRenderizacao) return registro;
+  const quando = agora instanceof Date ? agora.toISOString() : String(agora);
+  const ultima = registro.ultimaRenderizacao;
+  const relatorioCompleto = ultima.relatorioCompleto
+    ? JSON.parse(JSON.stringify(ultima.relatorioCompleto)) : null;
+  if (relatorioCompleto) {
+    relatorioCompleto.entregaArquivo = {
+      ...(relatorioCompleto.entregaArquivo || {}),
+      bytesParaSalvar: numeroOuNulo(bytesParaSalvar) ??
+        numeroOuNulo(relatorioCompleto.entregaArquivo &&
+          relatorioCompleto.entregaArquivo.bytesParaSalvar),
+      bytesSalvos: numeroOuNulo(bytesSalvos),
+      desfechoSalvamento: desfecho || null,
+      salvoEm: quando,
+    };
+  }
+  return { ...registro,
+    ultimaRenderizacao: { ...ultima,
+      tamanhos: { ...(ultima.tamanhos || {}),
+        paraSalvar: numeroOuNulo(bytesParaSalvar) ??
+          numeroOuNulo(ultima.tamanhos && ultima.tamanhos.paraSalvar),
+        salvo: numeroOuNulo(bytesSalvos) },
+      desfechoSalvamento: desfecho || null,
+      salvoEm: quando,
+      relatorioCompleto },
+    atualizadoEm: quando };
+}
+
 function normalizarBusca(texto) {
   return String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
@@ -8156,7 +8341,8 @@ export function ordenarHistorico(registros) {
 }
 export function filtrarHistorico(registros, termo = '') {
   const busca = normalizarBusca(termo).trim();
-  const ordenados = ordenarHistorico(registros || []);
+  const ordenados = ordenarHistorico((registros || [])
+    .map(normalizarRegistroHistorico));
   if (!busca) return ordenados;
   return ordenados.filter((r) => normalizarBusca([
     r.titulo, r.materia, r.legenda,
@@ -8187,10 +8373,14 @@ export function mesclarHistorico(existentes, importados) {
       leituras: Math.max(atual.leituras || 0, registro.leituras || 0),
       renderizacoes: Math.max(atual.renderizacoes || 0, registro.renderizacoes || 0),
       ultimaRenderizacao: maisNovo.ultimaRenderizacao || maisVelho.ultimaRenderizacao,
+      ultimaTentativa: maisNovo.ultimaTentativa ?? maisVelho.ultimaTentativa ?? null,
+      tentativaAnteriorSuperada: maisNovo.tentativaAnteriorSuperada ??
+        maisVelho.tentativaAnteriorSuperada ?? null,
       exportadoEm: maisNovo.exportadoEm || maisVelho.exportadoEm || null,
     });
   }
-  return ordenarHistorico([...porId.values()]);
+  return ordenarHistorico([...porId.values()]
+    .map(normalizarRegistroHistorico));
 }
 
 // CRC-32 do ZIP, tabela gerada uma vez.
@@ -8297,6 +8487,15 @@ export function historicoParaZip(registros, agora = new Date()) {
       { caminho: `${pasta}/registro.json`,
         conteudo: JSON.stringify(registro, null, 2) },
     );
+    // Prova anexada: o relatório completo da última renderização,
+    // com o inventário declarado × lido item a item, as amostras de
+    // áudio medidas e os tamanhos montado, entregue e salvo.
+    const relatorioCompleto = registro.ultimaRenderizacao &&
+      registro.ultimaRenderizacao.relatorioCompleto;
+    if (relatorioCompleto) {
+      arquivos.push({ caminho: `${pasta}/relatorio-renderizacao.json`,
+        conteudo: JSON.stringify(relatorioCompleto, null, 2) });
+    }
   }
   return criarZip(arquivos, agora instanceof Date ? agora : new Date(quando));
 }
@@ -8327,5 +8526,5 @@ export async function lerHistoricoZip(arquivo) {
   }
   return dados.registros.filter((r) => r && r.id &&
     typeof r.titulo === 'string' && typeof r.materia === 'string' &&
-    typeof r.legenda === 'string');
+    typeof r.legenda === 'string').map(normalizarRegistroHistorico);
 }

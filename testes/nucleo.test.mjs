@@ -313,7 +313,7 @@ test('defeito na conferência final preserva e devolve o arquivo', async () => {
     assert.ok(resultado.arquivo.size > 1000000);
     assert.equal(resultado.nomeArquivo, 'video-teste-preservado.mp4');
     assert.equal(resultado.relatorio.conferenciaAprovada, false);
-    assert.ok(resultado.defeitos.some((d) => d.item === 'Taxa de áudio'));
+    assert.ok(resultado.defeitos.some((d) => d.item === 'Áudio — taxa entregue'));
     assert.ok(resultado.relatorio.conferencias.some(
       (c) => c.id === 'taxa-audio' && !c.ok));
     assert.equal(resultado.relatorio.renderizacao.configuracaoAudio.bitrateMode,
@@ -978,7 +978,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.9');
+  assert.equal(VERSAO_APLICATIVO, '0.11.10');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2104,7 +2104,7 @@ test('MP4 em 4K fecha na faixa, com metadados verdadeiros lidos de volta', async
   const trocada = await conferirArquivoGerado(
     new Blob([bytes], { type: 'video/mp4' }),
     { duracaoQuadros: 90, preset: 'full-hd', metadados });
-  assert.ok(trocada.defeitos.some((d) => d.item === 'Taxa de vídeo'));
+  assert.ok(trocada.defeitos.some((d) => d.item === 'Vídeo — taxa entregue'));
 });
 
 test('composição em 4K desenha no dobro, estáticas no tamanho do destino', async () => {
@@ -2646,17 +2646,17 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.9');
+  assert.equal(VERSAO_APLICATIVO, '0.11.10');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.9' });
+    { versao: '0.11.10' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.9/, nome);
+    assert.match(conteudo, /0\.11\.10/, nome);
     assert.doesNotMatch(conteudo, /0\.11\.6/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.9/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.9/);
+    /renderizador-editorial-v0\.11\.10/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.10/);
 });
 
 
@@ -2678,7 +2678,7 @@ test('instrumentação da etapa 1 separa parede, exclusivo, acumulado e espera',
   assert.equal(resumo.identificacao,
     IDENTIFICACAO_INSTRUMENTACAO_ETAPA1);
   assert.equal(resumo.versaoOrigem, '0.11.1');
-  assert.equal(VERSAO_APLICATIVO, '0.11.9');
+  assert.equal(VERSAO_APLICATIVO, '0.11.10');
   assert.equal(resumo.tempoParedeMs, 700);
   assert.equal(resumo.tempoExclusivoMs, 600);
   assert.equal(resumo.ociosidadeOuOutroMs, 100);
@@ -2979,7 +2979,7 @@ test('áudio conferido em amostras reais de início, meio e fim', async () => {
       .find((c) => c.id === 'audio-amostras');
     assert.equal(reprovada.ok, false);
     assert.ok(semAmostras.defeitos
-      .some((d) => d.item === 'Áudio em amostras reais'));
+      .some((d) => d.item === 'Áudio — amostras reais medidas'));
     assert.equal(semAmostras.conferencias
       .find((c) => c.id === 'dual-mono').ok, false);
   } finally {
@@ -3159,4 +3159,143 @@ test('áudio codificado: excedente de fecho do codificador confere, ausência e 
     1000 * 1024), false);
   assert.equal(duracaoAudioCodificadaConfere(1526 * 1600, 3000,
     3000 * 1024), false);
+});
+
+
+import { deduplicarDefeitos, aplicarTentativaHistorico,
+  aplicarSalvamentoHistorico, normalizarRegistroHistorico }
+  from '../nucleo.js';
+
+test('histórico com prova: relatório completo, tamanhos e tentativa superada', async () => {
+  let registro = montarRegistroHistorico({ manifesto: manifestoHistorico,
+    textos: textosHistorico, agora: new Date('2026-12-30T23:30:00.000Z') });
+  registro = aplicarTentativaHistorico(registro, 'falha',
+    new Date('2026-12-30T23:34:05.000Z'), 'full-hd');
+  assert.equal(registro.ultimaTentativa.estado, 'falha');
+  const relatorio = { versao: '0.11.10', conferenciaAprovada: true,
+    defeitos: [],
+    arquivo: { nome: 'video.mp4', bytes: 363712682 },
+    entregaArquivo: { bytesMontados: 363712682,
+      tamanhoEntregue: 363712682, bytesParaSalvar: null,
+      bytesSalvos: null, tamanhoFechado: true },
+    itensConferidos: [
+      { id: 'tecnico.codec', titulo: 'Vídeo — codec, perfil e nível',
+        ok: true, declarado: 'H.264 High nível 4.1 ou acima',
+        lido: 'avc1.640029, High nível 4.1' },
+      { id: 'audio.amostras-reais',
+        titulo: 'Áudio — amostras reais medidas', ok: true,
+        declarado: 'início, meio e fim medidos com sinal',
+        lido: 'início: 96256 amostras, RMS 0.1200' }],
+    identidadeCanais: { amostrasMedidas: 96256,
+      trechos: [{ nome: 'início', amostrasMedidas: 96256,
+        rmsSinal: 0.12 }] },
+    renderizacao: { tempoMs: 109700, quadrosPorSegundo: 66 },
+    especificacoes: { duracaoSegundos: 241.1,
+      video: { largura: 1080, altura: 1920, quadros: 7233,
+        taxaMbps: 11.913 },
+      audio: { canais: 2, amostragemHz: 48000, taxaKbps: 128 } } };
+  registro = aplicarRenderizacaoHistorico(registro, relatorio,
+    { size: 363712682 }, new Date('2026-12-30T23:38:28.000Z'));
+  // A falha antiga vira tentativa anterior superada nomeada; a última
+  // tentativa corrente é a renderização concluída.
+  assert.equal(registro.ultimaTentativa, null);
+  assert.equal(registro.tentativaAnteriorSuperada.estado, 'falha');
+  assert.equal(registro.tentativaAnteriorSuperada.superadaEm,
+    '2026-12-30T23:38:28.000Z');
+  assert.deepEqual(registro.ultimaRenderizacao.tamanhos,
+    { montado: 363712682, entregue: 363712682, paraSalvar: null,
+      salvo: null });
+  assert.equal(registro.ultimaRenderizacao.relatorioCompleto
+    .itensConferidos.length, 2);
+  registro = aplicarSalvamentoHistorico(registro,
+    { bytesSalvos: 363712682, bytesParaSalvar: 363712682,
+      desfecho: 'compartilhado',
+      agora: new Date('2026-12-30T23:40:00.000Z') });
+  assert.equal(registro.ultimaRenderizacao.tamanhos.salvo, 363712682);
+  assert.equal(registro.ultimaRenderizacao.relatorioCompleto
+    .entregaArquivo.bytesSalvos, 363712682);
+  const zip = historicoParaZip([registro],
+    new Date('2026-12-30T23:52:30.000Z'));
+  const arquivo = new Blob([zip], { type: 'application/zip' });
+  const entradas = (await listarZip(arquivo)).map((e) => e.caminho);
+  assert.ok(entradas.some((c) =>
+    c.endsWith('/relatorio-renderizacao.json')));
+  const restaurados = await lerHistoricoZip(arquivo);
+  const prova = restaurados[0].ultimaRenderizacao.relatorioCompleto;
+  assert.equal(prova.itensConferidos[0].lido,
+    'avc1.640029, High nível 4.1');
+  assert.equal(prova.identidadeCanais.trechos[0].amostrasMedidas, 96256);
+  assert.equal(prova.entregaArquivo.bytesMontados, 363712682);
+  assert.equal(prova.entregaArquivo.tamanhoEntregue, 363712682);
+  assert.equal(prova.entregaArquivo.bytesSalvos, 363712682);
+  assert.equal(restaurados[0].ultimaTentativa, null);
+  assert.equal(restaurados[0].tentativaAnteriorSuperada.estado, 'falha');
+  // Registro antigo importado, com falha ao lado do sucesso, normaliza.
+  const antigo = normalizarRegistroHistorico({ ...registro,
+    ultimaTentativa: { estado: 'falha',
+      em: '2026-12-30T23:34:05.000Z', qualidade: null },
+    tentativaAnteriorSuperada: null });
+  assert.equal(antigo.ultimaTentativa, null);
+  assert.equal(antigo.tentativaAnteriorSuperada.estado, 'falha');
+});
+
+test('defeito único: mesmo fato nomeado uma vez, setor vence geral', () => {
+  const defeitos = deduplicarDefeitos([
+    { item: 'Perfil e nível do codec', medido: 'avc1.640029',
+      vigente: 'nível do preset', rota: 'x' },
+    { item: 'Vídeo — codec, perfil e nível',
+      medido: 'avc1.640029, High nível 4.1',
+      vigente: 'H.264 High nível 4.1 ou acima', rota: 'x' },
+    { item: 'Vídeo — taxa entregue', medido: '9 Mbps',
+      vigente: '10–12', rota: 'x' },
+    { item: 'Áudio — taxa entregue', medido: '90 kbps',
+      vigente: '110–145', rota: 'x' },
+    { item: 'Vídeo — taxa entregue', medido: '9 Mbps',
+      vigente: '10–12', rota: 'x' },
+  ]);
+  assert.equal(defeitos.length, 3);
+  assert.ok(defeitos.some((d) =>
+    d.item === 'Vídeo — codec, perfil e nível'));
+  assert.ok(!defeitos.some((d) =>
+    d.item === 'Perfil e nível do codec'));
+});
+
+test('nível de codec Full HD: contrato verdadeiro 4.1 aprova, abaixo reprova uma vez', async () => {
+  const preset = presetSaida('full-hd');
+  assert.equal(preset.nivelMinimoCodec, 4.1);
+  assert.equal(preset.codecsVideo[0], 'avc1.640029');
+  assert.match(preset.contratoNivelCodec, /nível 4\.1/);
+  assert.equal(presetSaida('4k').nivelMinimoCodec, 5.1);
+  const { bytes, montagem, metadados } =
+    await montarMp4MetadadosCompletos('full-hd');
+  const comNivel = (nivel) => {
+    const copia = new Uint8Array(bytes);
+    for (let i = 0; i + 3 < copia.length; i++) {
+      if (copia[i] === 1 && copia[i + 1] === 0x64 &&
+          copia[i + 2] === 0 && copia[i + 3] === 0x34) {
+        copia[i + 3] = nivel;
+        return copia;
+      }
+    }
+    throw new Error('avcC não encontrado');
+  };
+  const aprovado = await conferirArquivoGerado(
+    new Blob([comNivel(0x29)], { type: 'video/mp4' }),
+    { duracaoQuadros: 90, preset: 'full-hd', metadados,
+      bytesMontados: montagem.bytesArquivo });
+  assert.deepEqual(aprovado.defeitos, []);
+  const itemCodec = aprovado.itensConferidos
+    .find((i) => i.id === 'tecnico.codec');
+  assert.equal(itemCodec.ok, true);
+  assert.match(itemCodec.declarado, /nível 4\.1/);
+  assert.match(itemCodec.lido, /avc1\.640029/);
+  const reprovado = await conferirArquivoGerado(
+    new Blob([comNivel(0x28)], { type: 'video/mp4' }),
+    { duracaoQuadros: 90, preset: 'full-hd', metadados,
+      bytesMontados: montagem.bytesArquivo });
+  const defeitosCodec = reprovado.defeitos
+    .filter((d) => d.item.includes('codec'));
+  assert.equal(defeitosCodec.length, 1);
+  assert.equal(defeitosCodec[0].item,
+    'Vídeo — codec, perfil e nível');
 });
