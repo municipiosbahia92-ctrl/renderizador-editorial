@@ -978,7 +978,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.10');
+  assert.equal(VERSAO_APLICATIVO, '0.11.11');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2646,17 +2646,17 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.10');
+  assert.equal(VERSAO_APLICATIVO, '0.11.11');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.10' });
+    { versao: '0.11.11' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.10/, nome);
+    assert.match(conteudo, /0\.11\.11/, nome);
     assert.doesNotMatch(conteudo, /0\.11\.6/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.10/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.10/);
+    /renderizador-editorial-v0\.11\.11/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.11/);
 });
 
 
@@ -2678,7 +2678,7 @@ test('instrumentação da etapa 1 separa parede, exclusivo, acumulado e espera',
   assert.equal(resumo.identificacao,
     IDENTIFICACAO_INSTRUMENTACAO_ETAPA1);
   assert.equal(resumo.versaoOrigem, '0.11.1');
-  assert.equal(VERSAO_APLICATIVO, '0.11.10');
+  assert.equal(VERSAO_APLICATIVO, '0.11.11');
   assert.equal(resumo.tempoParedeMs, 700);
   assert.equal(resumo.tempoExclusivoMs, 600);
   assert.equal(resumo.ociosidadeOuOutroMs, 100);
@@ -3172,7 +3172,7 @@ test('histórico com prova: relatório completo, tamanhos e tentativa superada',
   registro = aplicarTentativaHistorico(registro, 'falha',
     new Date('2026-12-30T23:34:05.000Z'), 'full-hd');
   assert.equal(registro.ultimaTentativa.estado, 'falha');
-  const relatorio = { versao: '0.11.10', conferenciaAprovada: true,
+  const relatorio = { versao: '0.11.11', conferenciaAprovada: true,
     defeitos: [],
     arquivo: { nome: 'video.mp4', bytes: 363712682 },
     entregaArquivo: { bytesMontados: 363712682,
@@ -3298,4 +3298,77 @@ test('nível de codec Full HD: contrato verdadeiro 4.1 aprova, abaixo reprova um
   assert.equal(defeitosCodec.length, 1);
   assert.equal(defeitosCodec[0].item,
     'Vídeo — codec, perfil e nível');
+});
+
+test('memória do salvamento: liberação solta setores e compartilhar não copia', async () => {
+  const { liberarRecursosRenderizacao, arquivoParaCompartilhar } =
+    await import('../nucleo.js');
+  let fechou = false;
+  const renderizador = { fechar() { fechou = true; } };
+  const pacote = { videos: new Map([['a', {}]]),
+    imagens: new Map([['b', {}]]), fontes: new Map() };
+  const canvas = { width: 2160, height: 3840,
+    getContext: () => ({ clearRect() {} }) };
+  const liberados = liberarRecursosRenderizacao(
+    { renderizador, pacote, canvases: [canvas, null] });
+  assert.equal(fechou, true);
+  assert.equal(pacote.videos.size, 0);
+  assert.equal(pacote.imagens.size, 0);
+  assert.equal(canvas.width, 1);
+  assert.equal(canvas.height, 1);
+  assert.ok(liberados.length >= 3);
+  // Arquivo já nomeado e tipado vai como está, sem cópia; o demais
+  // referencia as partes entregues, sem ler os bytes.
+  const pronto = new File([new Uint8Array(10)], 'video-x.mp4',
+    { type: 'video/mp4' });
+  assert.equal(arquivoParaCompartilhar(pronto, 'video-x.mp4'), pronto);
+  const entregue = new Blob([new Uint8Array(10)]);
+  const compartilhar = arquivoParaCompartilhar(entregue, 'video-x.mp4');
+  assert.equal(compartilhar.name, 'video-x.mp4');
+  assert.equal(compartilhar.type, 'video/mp4');
+  assert.equal(compartilhar.size, 10);
+});
+
+test('memória do salvamento: peça concluída recuperada sem renderizar de novo', async () => {
+  const { obterRaizArmazenamento, guardarPecaConcluida,
+    lerPecaConcluida, descartarPecaConcluida,
+    limparSaidasAnteriores } = await import('../nucleo.js');
+  const raiz = await obterRaizArmazenamento();
+  const saida = await raiz.getDirectoryHandle('saida', { create: true });
+  const relatorio = { versao: VERSAO_APLICATIVO, defeitos: [],
+    pacote: { manchete: 'Peça de prova', slug: 'peca-de-prova',
+      hashPacote: 'hash-prova' },
+    entregaArquivo: { bytesMontados: 5, tamanhoEntregue: 5,
+      tamanhoFechado: true } };
+  const handle = await saida.getFileHandle('video-peca-de-prova.mp4',
+    { create: true });
+  const escrita = await handle.createWritable();
+  await escrita.write(new Uint8Array([1, 2, 3, 4, 5]));
+  await escrita.close();
+  await guardarPecaConcluida({ nomeArquivo: 'video-peca-de-prova.mp4',
+    tamanhoMontado: 5, relatorio });
+  const recuperada = await lerPecaConcluida();
+  assert.equal(recuperada.recuperada, true);
+  assert.equal(recuperada.recuperacaoFalhou, false);
+  assert.equal(recuperada.arquivo.size, 5);
+  assert.equal(recuperada.tamanhoMontado, 5);
+  assert.equal(recuperada.defeitoLeituraTruncada, null);
+  assert.equal(recuperada.relatorio.pacote.manchete, 'Peça de prova');
+  // A limpeza da abertura preserva a saída com a peça guardada.
+  assert.equal(await limparSaidasAnteriores(), false);
+  assert.ok(await lerPecaConcluida());
+  // Tamanho divergente volta nomeado como leitura truncada.
+  await guardarPecaConcluida({ nomeArquivo: 'video-peca-de-prova.mp4',
+    tamanhoMontado: 9, relatorio });
+  const truncada = await lerPecaConcluida();
+  assert.match(truncada.defeitoLeituraTruncada.item,
+    /leitura truncada/);
+  // Marcador sem arquivo é defeito nomeado, nunca perda silenciosa.
+  await guardarPecaConcluida({ nomeArquivo: 'video-ausente.mp4',
+    tamanhoMontado: 9, relatorio });
+  const ausente = await lerPecaConcluida();
+  assert.equal(ausente.recuperacaoFalhou, true);
+  assert.match(ausente.defeitos[0].item, /recuperação/);
+  await descartarPecaConcluida();
+  assert.equal(await lerPecaConcluida(), null);
 });

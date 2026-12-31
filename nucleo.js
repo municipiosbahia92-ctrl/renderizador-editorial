@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.11.10';
+export const VERSAO_APLICATIVO = '0.11.11';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -791,6 +791,16 @@ function obterTrabalhadorSha() {
       `criação do trabalhador recusada: ${String((erro && erro.message) || erro)}`;
     return null;
   }
+}
+// Trabalhador do SHA encerrado na liberação de memória para o
+// salvamento: a próxima extração cria outro, sem custo para a peça
+// concluída, e nenhum trabalhador fica segurando memória na tela
+// final.
+export function encerrarTrabalhadorSha() {
+  if (!trabalhadorSha) return false;
+  try { trabalhadorSha.terminate(); } catch (_) { /* já encerrado */ }
+  trabalhadorSha = null;
+  return true;
 }
 export class ResumoShaTrabalhador {
   constructor(trabalhador) {
@@ -6246,6 +6256,140 @@ export async function descartarRetomada() {
     return true;
   } catch (_) { return false; }
 }
+// Peça concluída guardada no armazenamento privado: o arquivo
+// fechado e o relatório completo ficam na saída com um marcador
+// próprio, para a página recarregada por pressão de memória —
+// sobretudo no salvamento em 4K, quando o aplicativo trabalha no
+// teto do aparelho — recuperar a peça concluída com o relatório e
+// o salvamento disponível, sem renderizar de novo. O marcador só
+// sai com o salvamento confirmado ou com uma renderização nova; a
+// limpeza da abertura preserva a saída enquanto ele existir.
+export const NOME_PECA_CONCLUIDA = 'peca-concluida.json';
+export async function guardarPecaConcluida({ nomeArquivo,
+  tamanhoMontado, relatorio } = {}) {
+  const pasta = await pastaSaidaArmazenamento(true);
+  const handle = await comNovasTentativas(
+    () => pasta.getFileHandle(NOME_PECA_CONCLUIDA, { create: true }));
+  const escrita = await comNovasTentativas(() => handle.createWritable());
+  try {
+    await escrita.write(JSON.stringify({ versao: 1, nomeArquivo,
+      tamanhoMontado, guardadaEm: new Date().toISOString(),
+      relatorio }));
+    await escrita.close();
+  } catch (erro) {
+    try { await escrita.abort(); } catch (_) { /* já encerrada */ }
+    throw erro;
+  }
+  return true;
+}
+async function lerMarcadorPecaConcluida() {
+  try {
+    const pasta = await pastaSaidaArmazenamento(false);
+    const handle = await pasta.getFileHandle(NOME_PECA_CONCLUIDA);
+    const marcador = JSON.parse(await (await handle.getFile()).text());
+    if (!marcador || marcador.versao !== 1 ||
+        !marcador.nomeArquivo ||
+        !Number.isInteger(marcador.tamanhoMontado) ||
+        !marcador.relatorio) return null;
+    return marcador;
+  } catch (_) { return null; }
+}
+export async function lerPecaConcluida() {
+  const marcador = await lerMarcadorPecaConcluida();
+  if (!marcador) return null;
+  const relatorio = marcador.relatorio;
+  let arquivo = null;
+  try {
+    const pasta = await pastaSaidaArmazenamento(false);
+    arquivo = await (await pasta.getFileHandle(
+      marcador.nomeArquivo)).getFile();
+  } catch (_) { arquivo = null; }
+  if (!arquivo) {
+    // Marcador sem arquivo é defeito nomeado, nunca perda
+    // silenciosa: o relatório volta e a tela nomeia o que falta.
+    return { recuperada: true, recuperacaoFalhou: true,
+      arquivo: null, nomeArquivo: marcador.nomeArquivo, relatorio,
+      defeitos: [defeito('recuperação da peça concluída',
+        'arquivo fechado ausente do armazenamento',
+        `${marcador.tamanhoMontado} bytes montados guardados`,
+        'renderizar a peça de novo')],
+      tamanhoMontado: marcador.tamanhoMontado,
+      entregaArquivo: relatorio.entregaArquivo || null,
+      defeitoLeituraTruncada: null, guardadaEm: marcador.guardadaEm };
+  }
+  const truncada = arquivo.size !== marcador.tamanhoMontado;
+  return { recuperada: true, recuperacaoFalhou: false,
+    arquivo, nomeArquivo: marcador.nomeArquivo, relatorio,
+    defeitos: relatorio.defeitos || [],
+    tamanhoMontado: marcador.tamanhoMontado,
+    entregaArquivo: relatorio.entregaArquivo || null,
+    defeitoLeituraTruncada: truncada
+      ? defeito('leitura truncada do arquivo fechado',
+          `${arquivo.size} bytes entregues`,
+          `${marcador.tamanhoMontado} bytes montados`, ROTA_SERVIDOR)
+      : null,
+    guardadaEm: marcador.guardadaEm };
+}
+export async function descartarPecaConcluida() {
+  try {
+    const pasta = await pastaSaidaArmazenamento(false);
+    try { await pasta.removeEntry(NOME_PECA_CONCLUIDA); }
+    catch (_) { /* sem marcador */ }
+    return true;
+  } catch (_) { return false; }
+}
+
+// Liberação de memória para a atividade seguinte, o salvamento: a
+// renderização trabalha no teto do aparelho, e a tela final fica
+// só com o arquivo fechado entregue, o relatório e o estado mínimo
+// — quadros, texturas, canvases, decodificadores, bitmaps, caches
+// de desenho, mapas do pacote e trabalhadores saem antes do
+// preview e da folha de salvamento, em qualquer tamanho e preset,
+// sem segunda renderização e sem perder a peça. Devolve os setores
+// liberados, para a tela e o registro nomearem o que saiu.
+export function liberarRecursosRenderizacao({ renderizador = null,
+  pacote = null, canvases = [] } = {}) {
+  const liberados = [];
+  if (renderizador) {
+    try { renderizador.fechar(); } catch (_) { /* já fechado */ }
+    liberados.push('decodificadores, bitmaps e caches de desenho');
+  }
+  if (pacote) {
+    for (const mapa of ['videos', 'imagens', 'fontes']) {
+      const valor = pacote[mapa];
+      if (valor && typeof valor.clear === 'function' && valor.size) {
+        valor.clear();
+        liberados.push(`mapa ${mapa} do pacote`);
+      }
+    }
+  }
+  for (const canvas of canvases) {
+    if (!canvas) continue;
+    try {
+      const ctx = canvas.getContext && canvas.getContext('2d');
+      if (ctx && ctx.clearRect) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      canvas.width = 1;
+      canvas.height = 1;
+      liberados.push('canvas de prévia');
+    } catch (_) { /* canvas já liberado */ }
+  }
+  if (encerrarTrabalhadorSha()) liberados.push('trabalhador do SHA');
+  return liberados;
+}
+
+// Arquivo de compartilhamento sem duplicar o conteúdo em memória:
+// o arquivo fechado já nomeado e tipado vai como está; nos demais
+// casos o File novo referencia as partes do arquivo entregue, sem
+// ler nem copiar os bytes — o pico de memória do salvamento é o da
+// folha do aparelho, não o de uma cópia nossa.
+export function arquivoParaCompartilhar(arquivo, nomeArquivo) {
+  if (arquivo && arquivo.name === nomeArquivo &&
+      arquivo.type === 'video/mp4') return arquivo;
+  return new File([arquivo], nomeArquivo, { type: 'video/mp4' });
+}
+
 // Pacote já extraído e conferido numa sessão anterior, relido do
 // armazenamento privado: é o que permite retomar ao reabrir o
 // aplicativo sem adicionar o ZIP de novo. A integridade foi
@@ -7079,6 +7223,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     // aberta depois da limpeza, para o identificador valer para a
     // pasta vigente, não para a removida.
     await descartarRetomada();
+    await descartarPecaConcluida();
     try { await pastaSaida.removeEntry(nomeInterno); } catch (_) { /* primeira renderização */ }
   }
   const pastaPartes = await comNovasTentativas(
@@ -7985,6 +8130,20 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     relatorio.conferenciaAprovada = conferencia.defeitos.length === 0;
     relatorio.renderizacao.aparelho = await monitorAparelho.finalizar(
       totalQuadros, relatorio.renderizacao.tempoMs);
+    // Peça concluída guardada com o relatório antes de qualquer
+    // limpeza: recarregada a página por memória no salvamento, a
+    // peça volta do armazenamento sem renderizar de novo. Falha ao
+    // guardar é nomeada no relatório, nunca silenciosa.
+    relatorio.recuperacaoPeca = { guardada: true,
+      arquivo: nomeArquivo, bytesMontados: montagem.bytesArquivo };
+    try {
+      await guardarPecaConcluida({ nomeArquivo,
+        tamanhoMontado: montagem.bytesArquivo, relatorio });
+    } catch (erro) {
+      relatorio.recuperacaoPeca = { guardada: false,
+        arquivo: nomeArquivo, bytesMontados: montagem.bytesArquivo,
+        motivo: String((erro && erro.message) || erro) };
+    }
     // Peça entregue com o tamanho fechado: o ponto guardado cumpriu
     // o papel e sai, com as partes, para não pesar no contêiner do
     // aplicativo. Leitura truncada preserva ponto e partes.
@@ -8033,6 +8192,17 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         relatorio.renderizacao.aparelho = monitorAparelho.encerrar();
         const tamanhoMontado = montagemFinal
           ? montagemFinal.bytesArquivo : arquivo.size;
+        relatorio.recuperacaoPeca = { guardada: true,
+          arquivo: nomeArquivo, bytesMontados: tamanhoMontado };
+        try {
+          await guardarPecaConcluida({ nomeArquivo,
+            tamanhoMontado, relatorio });
+        } catch (erroGuardar) {
+          relatorio.recuperacaoPeca = { guardada: false,
+            arquivo: nomeArquivo, bytesMontados: tamanhoMontado,
+            motivo: String((erroGuardar && erroGuardar.message) ||
+              erroGuardar) };
+        }
         if (arquivo.size === tamanhoMontado) await descartarRetomada();
         progresso('concluido', totalQuadros, 1);
         return { arquivo, nomeArquivo, relatorio, defeitos: erro.defeitos,
@@ -8071,6 +8241,10 @@ export async function limparSaidasAnteriores() {
     // Ponto de retomada guardado preserva a saída inteira: é dele
     // que o botão Retomar continua ao reabrir o aplicativo.
     if (await lerEstadoRetomada()) return false;
+    // Peça concluída guardada também preserva a saída: é dela que
+    // a tela final é recuperada ao reabrir, com o salvamento
+    // disponível sem renderizar de novo.
+    if (await lerMarcadorPecaConcluida()) return false;
     const raiz = await obterRaizArmazenamento();
     await comNovasTentativas(
       () => raiz.removeEntry('saida', { recursive: true }), 2);
