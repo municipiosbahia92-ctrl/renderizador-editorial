@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.11.8';
+export const VERSAO_APLICATIVO = '0.11.9';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -6677,6 +6677,19 @@ export function criarMonitorAparelhoRelatorio(ambiente = globalThis) {
 // solicitação calibrada — desenho quadro a quadro, codificação
 // H.264 e AAC com contrafluxo, montagem em fluxo no armazenamento
 // privado, progresso por quadro, cancelamento pelo sinal e
+// Duração do áudio codificado conferida na origem: o codificador
+// AAC entrega a duração alimentada arredondada para cima em quadros
+// de 1.024 amostras, com o atraso próprio do codificador — nos
+// relatórios reais do aparelho o excedente medido fica entre 2.112
+// e 2.816 amostras. A conferência aceita esse excedente de fecho e
+// reprova nomeado áudio ausente ou curto de verdade.
+export function duracaoAudioCodificadaConfere(totalAmostras,
+    amostrasCodificadas, duracaoCodificada) {
+  if (!amostrasCodificadas || !duracaoCodificada) return false;
+  const diferenca = duracaoCodificada - totalAmostras;
+  return diferenca >= -1024 && diferenca <= 4096;
+}
+
 // conferência do arquivo gerado com relatório. Retomada pula a
 // calibragem: a solicitação guardada no ponto já nasceu calibrada.
 export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
@@ -7694,8 +7707,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       ? Math.round(-primeiroTimestampAudio * AMOSTRAGEM_AUDIO / 1000000) : 0;
     const duracaoAudioCodificada = montador.audio.amostras
       .reduce((soma, a) => soma + a.duracaoAmostras, 0);
-    if (!montador.audio.amostras.length ||
-        Math.abs(duracaoAudioCodificada - totalAmostrasAudio) > 2048) {
+    if (!duracaoAudioCodificadaConfere(totalAmostrasAudio,
+        montador.audio.amostras.length, duracaoAudioCodificada)) {
       throw new ErroPacote([defeito('áudio codificado',
         `${montador.audio.amostras.length} amostras AAC, ` +
           `${duracaoAudioCodificada} amostras de duração`,
@@ -7887,9 +7900,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     // Peça entregue com o tamanho fechado: o ponto guardado cumpriu
     // o papel e sai, com as partes, para não pesar no contêiner do
     // aplicativo. Leitura truncada preserva ponto e partes.
-    if (entrega.tamanhoFechado && conferencia.defeitos.length === 0) {
-      await descartarRetomada();
-    }
+    if (entrega.tamanhoFechado) await descartarRetomada();
     progresso('concluido', totalQuadros, 1);
     return { arquivo, nomeArquivo, relatorio,
       defeitos: conferencia.defeitos,
@@ -7934,8 +7945,7 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         relatorio.renderizacao.aparelho = monitorAparelho.encerrar();
         const tamanhoMontado = montagemFinal
           ? montagemFinal.bytesArquivo : arquivo.size;
-        // Defeito nomeado preserva partes e ponto para remontagem.
-        if (false) await descartarRetomada();
+        if (arquivo.size === tamanhoMontado) await descartarRetomada();
         progresso('concluido', totalQuadros, 1);
         return { arquivo, nomeArquivo, relatorio, defeitos: erro.defeitos,
           tamanhoMontado,

@@ -9,6 +9,7 @@ import {
   TEXTOS_PACOTE, montarMetadadosArquivo, sha256Texto,
   validarLinhaDoTempo, validarManifesto,
   criarInstrumentacaoDesempenho, IDENTIFICACAO_INSTRUMENTACAO_ETAPA1,
+  duracaoAudioCodificadaConfere,
 } from '../nucleo.js';
 
 // Ambiente de aparelho simulado: decodificador de áudio presente,
@@ -977,7 +978,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.8');
+  assert.equal(VERSAO_APLICATIVO, '0.11.9');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -1450,10 +1451,10 @@ test('interrupção retoma do ponto guardado, sem recodificar o feito', async ()
     assert.equal(resultado.relatorio.renderizacao.retomada.retomouDoQuadro,
       QUADROS_POR_PONTO_RETOMADA);
     assert.equal(resultado.relatorio.especificacoes.video.quadros, totalQuadros);
-    // Conferência não aprovada preserva partes e ponto: nada sai
-    // enquanto houver defeito nomeado a corrigir ou remontar.
+    // Arquivo fechado entregue com defeito nomeado no relatório: o
+    // ponto sai, sem cartão de interrupção sobre peça concluída.
     assert.ok(resultado.relatorio.defeitos.length > 0);
-    assert.ok(await lerEstadoRetomada());
+    assert.equal(await lerEstadoRetomada(), null);
   } finally {
     for (const [nome, valor] of Object.entries(anteriores)) {
       if (valor === undefined) delete globalThis[nome];
@@ -2645,17 +2646,17 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.8');
+  assert.equal(VERSAO_APLICATIVO, '0.11.9');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.8' });
+    { versao: '0.11.9' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.8/, nome);
+    assert.match(conteudo, /0\.11\.9/, nome);
     assert.doesNotMatch(conteudo, /0\.11\.6/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.8/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.8/);
+    /renderizador-editorial-v0\.11\.9/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.9/);
 });
 
 
@@ -2677,7 +2678,7 @@ test('instrumentação da etapa 1 separa parede, exclusivo, acumulado e espera',
   assert.equal(resumo.identificacao,
     IDENTIFICACAO_INSTRUMENTACAO_ETAPA1);
   assert.equal(resumo.versaoOrigem, '0.11.1');
-  assert.equal(VERSAO_APLICATIVO, '0.11.8');
+  assert.equal(VERSAO_APLICATIVO, '0.11.9');
   assert.equal(resumo.tempoParedeMs, 700);
   assert.equal(resumo.tempoExclusivoMs, 600);
   assert.equal(resumo.ociosidadeOuOutroMs, 100);
@@ -3144,4 +3145,18 @@ test('garantia ampla: portões de salvamento provam cada setor', () => {
   assert.match(nucleo, /áudio codificado/);
   assert.match(nucleo, /conferencia\.defeitos\.length === 0/);
   assert.match(nucleo, /itensConferidos/);
+});
+
+test('áudio codificado: excedente de fecho do codificador confere, ausência e falta reprovam', () => {
+  // Excedentes medidos nos relatórios reais do aparelho.
+  for (const [quadros, amostrasAac] of [[4716, 7371], [1526, 2387],
+      [1485, 2323], [4774, 7462], [3143, 4913]]) {
+    assert.equal(duracaoAudioCodificadaConfere(quadros * 1600,
+      amostrasAac, amostrasAac * 1024), true);
+  }
+  assert.equal(duracaoAudioCodificadaConfere(1526 * 1600, 0, 0), false);
+  assert.equal(duracaoAudioCodificadaConfere(1526 * 1600, 1000,
+    1000 * 1024), false);
+  assert.equal(duracaoAudioCodificadaConfere(1526 * 1600, 3000,
+    3000 * 1024), false);
 });
