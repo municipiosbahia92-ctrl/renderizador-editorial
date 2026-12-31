@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.11.5';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.11.6';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1341,6 +1341,83 @@ let sinalRender = null;
 let travaTelaRender = null;
 let resultadoRender = null;
 let urlVideoPronto = null;
+// Portão de prontidão do salvamento: o vídeo só é entregue para
+// salvar quando o arquivo final está fechado, conferido e carregado
+// pelo preview no aparelho. Enquanto processa, o botão fica
+// desabilitado e o estado aparece nomeado; tocar cedo não abre a
+// folha de compartilhamento nem perde a renderização.
+let arquivoProntoParaSalvar = false;
+let salvamentoEmCurso = false;
+function definirProntidaoSalvar(pronto, mensagem) {
+  arquivoProntoParaSalvar = pronto;
+  const botao = $('btn-salvar-fotos');
+  if (botao) {
+    botao.disabled = !pronto || salvamentoEmCurso;
+    botao.setAttribute('aria-disabled', String(botao.disabled));
+  }
+  if (mensagem != null && $('status-salvar')) {
+    $('status-salvar').textContent = mensagem;
+  }
+}
+function aguardarPreviewPronto(video, limiteMs) {
+  if (!video || video.readyState >= 3) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let feito = false;
+    const terminar = (pronto) => {
+      if (feito) return;
+      feito = true;
+      clearTimeout(temporizador);
+      for (const evento of ['canplay', 'loadeddata', 'error']) {
+        video.removeEventListener(evento, aoEvento);
+      }
+      resolve(pronto);
+    };
+    const aoEvento = (evento) => terminar(evento.type !== 'error');
+    const temporizador = setTimeout(() => terminar(false), limiteMs);
+    for (const evento of ['canplay', 'loadeddata', 'error']) {
+      video.addEventListener(evento, aoEvento);
+    }
+    if (video.readyState >= 3) terminar(true);
+  });
+}
+async function prepararArquivoParaSalvar(resultado) {
+  definirProntidaoSalvar(false,
+    'Processando o arquivo final… o salvamento libera quando ' +
+    'o vídeo estiver pronto no aparelho.');
+  statusRender('Processando o arquivo final…');
+  const { arquivo, nomeArquivo } = resultado;
+  // O arquivo de compartilhamento nasce uma vez, aqui, e não no
+  // toque de salvar: o toque só abre a folha com ele já pronto.
+  resultado.arquivoCompartilhar =
+    new File([arquivo], nomeArquivo, { type: 'video/mp4' });
+  // Leitura das pontas do arquivo fechado: prova que ele está
+  // legível no armazenamento do aparelho sem carregar o arquivo
+  // inteiro de novo na memória.
+  const ponta = Math.min(arquivo.size, 1024 * 1024);
+  await arquivo.slice(0, ponta).arrayBuffer();
+  if (arquivo.size > ponta) {
+    await arquivo.slice(arquivo.size - ponta).arrayBuffer();
+  }
+  const previewPronto =
+    await aguardarPreviewPronto($('video-pronto'), 60000);
+  if (resultadoRender !== resultado) return false;
+  if (!previewPronto) {
+    // Preview lento não prende o editor: o arquivo está fechado e
+    // conferido; o botão segue desabilitado e a espera continua em
+    // segundo plano até o preview carregar.
+    definirProntidaoSalvar(false,
+      'Processando o arquivo final… o salvamento libera quando ' +
+      'o vídeo estiver pronto no aparelho.');
+    aguardarPreviewPronto($('video-pronto'), 600000).then((pronto) => {
+      if (pronto && resultadoRender === resultado) {
+        definirProntidaoSalvar(true, 'Vídeo pronto para salvar.');
+      }
+    });
+    return false;
+  }
+  definirProntidaoSalvar(true, 'Vídeo pronto para salvar.');
+  return true;
+}
 function formatarTempo(ms) {
   if (ms == null) return 'estimando…';
   const segundos = Math.round(ms / 1000);
@@ -1385,6 +1462,7 @@ async function renderizar(opcoes = {}) {
   if (!pacoteAtual || !renderizadorAtual || sinalRender) return null;
   sinalRender = { cancelado: false };
   resultadoRender = null;
+  definirProntidaoSalvar(false, 'Processando o arquivo final…');
   document.body.classList.add('renderizando');
   mostrarEtapa(3);
   $('btn-renderizar').hidden = true;
@@ -1498,6 +1576,7 @@ async function renderizar(opcoes = {}) {
     estadoRetomadaAtual = null;
     await registrarRenderizacaoHistorico(relatorio, arquivo).catch(() => {});
     selecionarAba($('cartao-pronto')?.querySelector('[data-abas]'), 'video');
+    await prepararArquivoParaSalvar(resultadoRender);
     mostrarEtapa(4);
     $('passo4').focus({ preventScroll: true });
     statusRender(defeitos.length ? 'Concluído, com aviso.' : 'Concluído.');
@@ -1538,15 +1617,29 @@ async function renderizar(opcoes = {}) {
   }
 }
 async function salvarEmFotos() {
-  if (!resultadoRender) return;
-  const { arquivo, nomeArquivo } = resultadoRender;
-  const paraCompartilhar = new File([arquivo], nomeArquivo, { type: 'video/mp4' });
-  const desfecho = await compartilharArquivo(paraCompartilhar,
-    resultadoRender.relatorio.pacote.manchete);
-  $('status-salvar').textContent = desfecho === 'compartilhado'
-    ? 'Confira em Fotos.'
-    : desfecho === 'cancelado' ? 'Cancelado. O vídeo continua aqui.'
-    : 'Download iniciado.';
+  if (!resultadoRender || salvamentoEmCurso) return;
+  if (!arquivoProntoParaSalvar) {
+    $('status-salvar').textContent =
+      'Processando o arquivo final… o salvamento libera quando ' +
+      'o vídeo estiver pronto no aparelho.';
+    return;
+  }
+  salvamentoEmCurso = true;
+  definirProntidaoSalvar(true, 'Abrindo o salvamento…');
+  try {
+    const { arquivo, nomeArquivo } = resultadoRender;
+    const paraCompartilhar = resultadoRender.arquivoCompartilhar ||
+      new File([arquivo], nomeArquivo, { type: 'video/mp4' });
+    const desfecho = await compartilharArquivo(paraCompartilhar,
+      resultadoRender.relatorio.pacote.manchete);
+    $('status-salvar').textContent = desfecho === 'compartilhado'
+      ? 'Confira em Fotos.'
+      : desfecho === 'cancelado' ? 'Cancelado. O vídeo continua aqui.'
+      : 'Download iniciado.';
+  } finally {
+    salvamentoEmCurso = false;
+    definirProntidaoSalvar(true);
+  }
 }
 async function compartilharRelatorioRender() {
   if (!resultadoRender) return;

@@ -1,9 +1,9 @@
 {
-  "gerado_em": "2026-12-30T20:18:48.701942-03:00",
+  "gerado_em": "2026-12-30T21:52:43.168584-03:00",
   "aplicativo": "Renderizador Editorial",
-  "versao": "0.11.5",
+  "versao": "0.11.6",
   "total_arquivos": 13,
-  "total_bytes": 682868,
+  "total_bytes": 689451,
   "arquivos": [
     {
       "caminho": "renderizador-editorial/INVESTIGACAO-ENTRADA.md",
@@ -12,18 +12,18 @@
     },
     {
       "caminho": "renderizador-editorial/README.md",
-      "bytes": 36410,
-      "sha256": "63194460f962d48fddf5d025adfd06e6da832a3be25adc99a4bfd37131d8c20a"
+      "bytes": 37117,
+      "sha256": "f7fc1e60531c50bc0bfc05e2c45de68189fc5a5f03f905ffb4153880982804da"
     },
     {
       "caminho": "renderizador-editorial/app.js",
-      "bytes": 78109,
-      "sha256": "92296c2b012154f3f91fba2db4dbad0110ae8c994e3db8e51aae2ebdcc77f1ef"
+      "bytes": 81890,
+      "sha256": "41ca12038b23f13370ee97110410ec0acb6f550e90bf7420039a7973591a7fd7"
     },
     {
       "caminho": "renderizador-editorial/index.html",
-      "bytes": 35162,
-      "sha256": "f7e0b024144fb2e83faee84f5bd1ca839ae3d67532153cd328432056f6b11ae0"
+      "bytes": 35222,
+      "sha256": "ad7955bcad7bec65991c923a69b525a7b3ff51f5c296096b6c37cf43eb4be83b"
     },
     {
       "caminho": "renderizador-editorial/manifest.webmanifest",
@@ -33,7 +33,7 @@
     {
       "caminho": "renderizador-editorial/nucleo.js",
       "bytes": 358613,
-      "sha256": "22013eddda45948a1f6564d0e9de5ef147488182f4a6a52ec579aa4223902ac3"
+      "sha256": "61ab333fe1fb266ae3e0d03f4b8479d439765a6d8f8f6b6db96a160bcfa46460"
     },
     {
       "caminho": "renderizador-editorial/styles.css",
@@ -43,7 +43,7 @@
     {
       "caminho": "renderizador-editorial/sw.js",
       "bytes": 2469,
-      "sha256": "b5a6f38623134c8c582999aa100a92773c4763cee809407abce0947cad1dc0ce"
+      "sha256": "1f6132ccb8fe6a216e957e33b6c1069fb539567573fab0e6c4560dee0b080ceb"
     },
     {
       "caminho": "renderizador-editorial/trabalhador-sha.js",
@@ -53,7 +53,7 @@
     {
       "caminho": "renderizador-editorial/versao.json",
       "bytes": 20,
-      "sha256": "8964623921c00703f800e7be492b849952212c3b1cbdc87c3dbd2f75ea8d310c"
+      "sha256": "af1826e78493ed00d862382dc3c23cc0d08c6356614147ea74ada5182eb66139"
     },
     {
       "caminho": "renderizador-editorial/icons/icon-192.png",
@@ -67,8 +67,8 @@
     },
     {
       "caminho": "renderizador-editorial/testes/nucleo.test.mjs",
-      "bytes": 134326,
-      "sha256": "d77b40a9cd590765333bf9f381fb217be50838c7e27fcd05b93c5c7a6251dfe0"
+      "bytes": 136361,
+      "sha256": "e8bc50c21b589398c1db52f4106e5e5f5ca3337a11c44fa44f5fd21ced473e45"
     }
   ]
 }

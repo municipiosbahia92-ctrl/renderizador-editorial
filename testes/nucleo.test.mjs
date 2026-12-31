@@ -956,7 +956,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.5');
+  assert.equal(VERSAO_APLICATIVO, '0.11.6');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2621,17 +2621,17 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.5');
+  assert.equal(VERSAO_APLICATIVO, '0.11.6');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.5' });
+    { versao: '0.11.6' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.5/, nome);
+    assert.match(conteudo, /0\.11\.6/, nome);
     assert.doesNotMatch(conteudo, /0\.11\.4/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.5/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.5/);
+    /renderizador-editorial-v0\.11\.6/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.6/);
 });
 
 
@@ -2653,7 +2653,7 @@ test('instrumentação da etapa 1 separa parede, exclusivo, acumulado e espera',
   assert.equal(resumo.identificacao,
     IDENTIFICACAO_INSTRUMENTACAO_ETAPA1);
   assert.equal(resumo.versaoOrigem, '0.11.1');
-  assert.equal(VERSAO_APLICATIVO, '0.11.5');
+  assert.equal(VERSAO_APLICATIVO, '0.11.6');
   assert.equal(resumo.tempoParedeMs, 700);
   assert.equal(resumo.tempoExclusivoMs, 600);
   assert.equal(resumo.ociosidadeOuOutroMs, 100);
@@ -2823,4 +2823,39 @@ test('etapa 6A trabalhador do SHA confere o mesmo hex coalescido', async () => {
   const arquivo = lerArquivoAplicativo('trabalhador-sha.js');
   assert.match(arquivo, /class Sha256/);
   assert.match(lerArquivoAplicativo('sw.js'), /trabalhador-sha\.js/);
+});
+
+
+test('portão de prontidão: salvar só com arquivo final pronto', async () => {
+  const app = lerArquivoAplicativo('app.js');
+  const indice = lerArquivoAplicativo('index.html');
+  // Botão nasce desabilitado, com o estado nomeado na tela.
+  assert.match(indice, /id="btn-salvar-fotos"[^>]*disabled/);
+  assert.match(indice, /id="status-salvar"[^>]*>Processando o arquivo final/);
+  // A prontidão é aguardada antes de a tela final abrir.
+  const posPreparo = app.indexOf('await prepararArquivoParaSalvar(resultadoRender)');
+  const posTelaFinal = app.indexOf('mostrarEtapa(4);', posPreparo);
+  assert.ok(posPreparo > 0 && posTelaFinal > posPreparo);
+  // Liberação só depois das pontas legíveis e do preview carregado.
+  const preparo = app.slice(app.indexOf('async function prepararArquivoParaSalvar'),
+    app.indexOf('function formatarTempo'));
+  assert.match(preparo, /arquivo\.slice\(0, ponta\)\.arrayBuffer\(\)/);
+  assert.match(preparo, /aguardarPreviewPronto/);
+  assert.ok(preparo.indexOf("definirProntidaoSalvar(true") >
+    preparo.indexOf('aguardarPreviewPronto'));
+  // Toque cedo: guarda antes de qualquer compartilhamento, sem perda.
+  const salvar = app.slice(app.indexOf('async function salvarEmFotos'),
+    app.indexOf('async function compartilharRelatorioRender'));
+  assert.ok(salvar.indexOf('if (!arquivoProntoParaSalvar)') <
+    salvar.indexOf('compartilharArquivo'));
+  assert.match(salvar, /salvamentoEmCurso/);
+  // Arquivo de compartilhamento preparado uma vez, antes do toque.
+  assert.match(preparo, /resultado\.arquivoCompartilhar =/);
+  assert.match(salvar, /resultadoRender\.arquivoCompartilhar/);
+  // Arquivo grande simulado: pontas de 1 MB provam leitura sem
+  // carregar o arquivo inteiro de novo.
+  const grande = new Blob([new Uint8Array(64 * 1024 * 1024)]);
+  const ponta = Math.min(grande.size, 1024 * 1024);
+  assert.equal((await grande.slice(0, ponta).arrayBuffer()).byteLength, ponta);
+  assert.equal((await grande.slice(grande.size - ponta).arrayBuffer()).byteLength, ponta);
 });
