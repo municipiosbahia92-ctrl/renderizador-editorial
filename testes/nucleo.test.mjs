@@ -11,6 +11,23 @@ import {
   criarInstrumentacaoDesempenho, IDENTIFICACAO_INSTRUMENTACAO_ETAPA1,
 } from '../nucleo.js';
 
+// Ambiente de aparelho simulado: decodificador de áudio presente,
+// como no navegador do editor, devolvendo amostras com sinal para
+// a conferência medir início, meio e fim de verdade.
+globalThis.EncodedAudioChunk = class {
+  constructor(opcoes) { Object.assign(this, opcoes); }
+};
+globalThis.AudioDecoder = class {
+  constructor(retornos) { this.retornos = retornos; this.decodeQueueSize = 0; }
+  configure() {}
+  decode() {}
+  async flush() {
+    this.retornos.output({ numberOfFrames: 1024,
+      copyTo(destino) { destino.fill(0.1); }, close() {} });
+  }
+  close() {}
+};
+
 test('SHA-256 incremental confere com o valor conhecido', () => {
   assert.equal(sha256Texto('abc'),
     'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
@@ -960,7 +977,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.7');
+  assert.equal(VERSAO_APLICATIVO, '0.11.8');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -1433,7 +1450,10 @@ test('interrupção retoma do ponto guardado, sem recodificar o feito', async ()
     assert.equal(resultado.relatorio.renderizacao.retomada.retomouDoQuadro,
       QUADROS_POR_PONTO_RETOMADA);
     assert.equal(resultado.relatorio.especificacoes.video.quadros, totalQuadros);
-    assert.equal(await lerEstadoRetomada(), null);
+    // Conferência não aprovada preserva partes e ponto: nada sai
+    // enquanto houver defeito nomeado a corrigir ou remontar.
+    assert.ok(resultado.relatorio.defeitos.length > 0);
+    assert.ok(await lerEstadoRetomada());
   } finally {
     for (const [nome, valor] of Object.entries(anteriores)) {
       if (valor === undefined) delete globalThis[nome];
@@ -2625,17 +2645,17 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.7');
+  assert.equal(VERSAO_APLICATIVO, '0.11.8');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.7' });
+    { versao: '0.11.8' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.7/, nome);
+    assert.match(conteudo, /0\.11\.8/, nome);
     assert.doesNotMatch(conteudo, /0\.11\.6/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.7/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.7/);
+    /renderizador-editorial-v0\.11\.8/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.8/);
 });
 
 
@@ -2657,7 +2677,7 @@ test('instrumentação da etapa 1 separa parede, exclusivo, acumulado e espera',
   assert.equal(resumo.identificacao,
     IDENTIFICACAO_INSTRUMENTACAO_ETAPA1);
   assert.equal(resumo.versaoOrigem, '0.11.1');
-  assert.equal(VERSAO_APLICATIVO, '0.11.7');
+  assert.equal(VERSAO_APLICATIVO, '0.11.8');
   assert.equal(resumo.tempoParedeMs, 700);
   assert.equal(resumo.tempoExclusivoMs, 600);
   assert.equal(resumo.ociosidadeOuOutroMs, 100);
@@ -2978,4 +2998,150 @@ test('deslocamento de texto além do arquivo é leitura truncada nomeada', async
     .flatMap((trilha) => trilha.deslocamentosForaDoArquivo || []);
   assert.ok(fora.length > 0);
   assert.ok(fora.every((d) => d.deslocamento + d.tamanho > d.bytesArquivo));
+});
+
+
+test('garantia ampla: inventário inteiro declarado × lido, item a item', async () => {
+  for (const preset of ['full-hd', '4k']) {
+    const { bytes, montagem, metadados } =
+      await montarMp4MetadadosCompletos(preset);
+    const conferencia = await conferirArquivoGerado(
+      new Blob([bytes], { type: 'video/mp4' }),
+      { duracaoQuadros: 90, preset, metadados,
+        bytesMontados: montagem.bytesArquivo });
+    assert.deepEqual(conferencia.defeitos, [], preset);
+    const itens = conferencia.itensConferidos;
+    assert.ok(itens.length >= 80, `${preset}: ${itens.length} itens`);
+    assert.ok(itens.every((i) => i.ok && i.titulo &&
+      'declarado' in i && 'lido' in i));
+    for (const id of ['estrutura.caixas', 'estrutura.ftyp',
+      'estrutura.tamanho', 'trilha.vídeo.deslocamentos',
+      'trilha.áudio.deslocamentos', 'trilha.legenda.deslocamentos',
+      'trilha.capítulos.deslocamentos', 'tecnico.codec',
+      'tecnico.cor', 'tecnico.rotacao', 'tecnico.taxa-video-declarada',
+      'tecnico.taxa-audio-declarada', 'tecnico.priming',
+      'metadado.titulo.itunes', 'metadado.titulo.quicktime',
+      'metadado.titulo.3gpp', 'metadado.editoria.itunes',
+      'metadado.descricao-longa.itunes', 'metadado.url.itunes',
+      'metadado.local-do-fato.quicktime',
+      'metadado.palavras-chave.3gpp', 'metadado.capa-1',
+      'metadado.capa-2', 'legenda.frase-1', 'legenda.frase-2',
+      'capitulos.tx3g-1', 'capitulos.chpl-2',
+      'capitulos.chpl-idioma']) {
+      assert.ok(itens.some((i) => i.id === id && i.ok),
+        `${preset} sem item ${id}`);
+    }
+  }
+});
+
+test('garantia ampla: divergência ou ausência em qualquer setor reprova nomeando', async () => {
+  const { bytes, montagem, metadados } =
+    await montarMp4MetadadosCompletos('full-hd');
+  const conferirCom = (meta) => conferirArquivoGerado(
+    new Blob([bytes], { type: 'video/mp4' }),
+    { duracaoQuadros: 90, preset: 'full-hd', metadados: meta,
+      bytesMontados: montagem.bytesArquivo });
+  const casos = [
+    [{ ...metadados, titulo: 'Outro título' }, 'Metadado — Título'],
+    [{ ...metadados, editoria: null }, 'Metadado — Editoria'],
+    [{ ...metadados, url: null }, 'Metadado — URL'],
+    [{ ...metadados, palavrasChave: ['#outra'] },
+      'Metadado — palavras-chave'],
+    [{ ...metadados, capas: metadados.capas.map((c, i) => i
+        ? c : { ...c, bytes: new Uint8Array(c.bytes.length).fill(7) }) },
+      'Capa 1'],
+    [{ ...metadados, capasDeclaradasTotal: 3 },
+      'Capas — declaradas × preparadas'],
+    [{ ...metadados, legendaEmbutida: { idioma: 'pt-BR', frases: [
+        { inicio: 0.5, fim: 1.5, texto: 'Frase trocada.' },
+        ...metadados.legendaEmbutida.frases.slice(1)] } },
+      'Legenda — frase 1'],
+    [{ ...metadados, capitulos: [
+        { inicio: 0, fim: 1.5, nome: 'Abertura trocada' },
+        metadados.capitulos[1]] }, 'Capítulo 1'],
+    [{ ...metadados, criadoEm: '2026-12-24T20:00:00.000Z' },
+      'Metadado — Data de criação'],
+  ];
+  for (const [meta, trecho] of casos) {
+    const conferencia = await conferirCom(meta);
+    assert.ok(conferencia.defeitos.some((d) =>
+      d.item.includes(trecho)), trecho);
+    assert.ok(conferencia.itensConferidos.some((i) =>
+      !i.ok && i.titulo.includes(trecho)), trecho);
+  }
+});
+
+test('garantia ampla: truncamento em qualquer ponto nomeia os setores', async () => {
+  const { bytes, montagem, metadados } =
+    await montarMp4MetadadosCompletos('full-hd');
+  const pontos = [
+    montagem.inicioMoov + montagem.bytesMoov,
+    Math.floor(bytes.length / 2),
+    bytes.length - 10,
+  ];
+  for (const ponto of pontos) {
+    const conferencia = await conferirArquivoGerado(
+      new Blob([bytes.subarray(0, ponto)], { type: 'video/mp4' }),
+      { duracaoQuadros: 90, preset: 'full-hd', metadados,
+        bytesMontados: montagem.bytesArquivo });
+    assert.ok(conferencia.defeitos.length > 0, `ponto ${ponto}`);
+    assert.ok(conferencia.itensConferidos.some((i) =>
+      i.id === 'estrutura.tamanho' && !i.ok));
+    assert.ok(conferencia.conferencias.some((c) =>
+      c.id === 'leitura-truncada-amostras' && !c.ok) ||
+      conferencia.itensConferidos.some((i) => !i.ok &&
+        i.id.endsWith('.deslocamentos')));
+  }
+});
+
+test('garantia ampla: entrega fecha em arquivo pequeno, médio e grande', async () => {
+  for (const bytesMontados of [1024, 50 * 1024 * 1024, 825352208]) {
+    const parcial = Math.floor(bytesMontados / 3);
+    const tamanhos = [parcial, bytesMontados];
+    const entrega = await entregarArquivoFechado(
+      async () => ({ size: tamanhos.shift() }), bytesMontados,
+      { esperar: async () => {} });
+    assert.equal(entrega.tamanhoFechado, true);
+    const barrada = await entregarArquivoFechado(
+      async () => ({ size: parcial }), bytesMontados,
+      { esperar: async () => {}, limiteLeituras: 2 });
+    assert.equal(barrada.tamanhoFechado, false);
+    assert.equal(barrada.defeitoLeituraTruncada.item,
+      'leitura truncada do arquivo fechado');
+  }
+});
+
+test('garantia ampla: áudio sem medição real não aprova no vazio', async () => {
+  const { bytes, metadados } = await montarMp4Sintetico();
+  const anterior = globalThis.AudioDecoder;
+  delete globalThis.AudioDecoder;
+  try {
+    const conferencia = await conferirArquivoGerado(
+      new Blob([bytes], { type: 'video/mp4' }),
+      { duracaoQuadros: 90, preset: 'full-hd', metadados,
+        amostrasAudioReais: true });
+    assert.equal(conferencia.conferencias
+      .find((c) => c.id === 'audio-amostras').ok, false);
+    assert.equal(conferencia.conferencias
+      .find((c) => c.id === 'dual-mono').ok, false);
+  } finally {
+    if (anterior !== undefined) globalThis.AudioDecoder = anterior;
+  }
+});
+
+test('garantia ampla: portões de salvamento provam cada setor', () => {
+  const app = lerArquivoAplicativo('app.js');
+  const nucleo = lerArquivoAplicativo('nucleo.js');
+  const preparo = app.slice(app.indexOf('async function prepararArquivoParaSalvar'),
+    app.indexOf('function formatarTempo'));
+  assert.match(preparo, /arquivoCompartilhar\.size !== tamanhoMontado/);
+  assert.match(preparo, /inicioLido\.byteLength !== ponta/);
+  assert.match(preparo, /duracaoPreviewConfere/);
+  const salvar = app.slice(app.indexOf('async function salvarEmFotos'),
+    app.indexOf('async function compartilharRelatorioRender'));
+  assert.match(salvar, /paraCompartilhar\.size !== tamanhoMontado/);
+  assert.match(nucleo, /parte preservada da renderização/);
+  assert.match(nucleo, /áudio codificado/);
+  assert.match(nucleo, /conferencia\.defeitos\.length === 0/);
+  assert.match(nucleo, /itensConferidos/);
 });

@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.11.7';
+export const VERSAO_APLICATIVO = '0.11.8';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -4176,6 +4176,8 @@ export function montarMetadadosArquivo(descritivos, preset = null,
     perfisECreditos: base.perfisECreditos || null,
     formato: base.formato || null,
     capas,
+    capasDeclaradasTotal: (base.capasDeclaradas || []).length ||
+      capas.length,
     legendaEmbutida: base.legendaEmbutida || null,
     capitulos: Array.isArray(base.capitulos) ? base.capitulos : [],
     tipoMidia: 'filme curto',
@@ -4586,7 +4588,8 @@ export function analisarMoovCompleto(bytes) {
           .map((dados) => ({
             tipo: vista.getUint32(dados.dados) === 14
               ? 'image/png' : 'image/jpeg',
-            bytes: dados.fim - dados.dados - 8 }));
+            bytes: dados.fim - dados.dados - 8,
+            conteudo: bytes.slice(dados.dados + 8, dados.fim) }));
         continue;
       }
       if (item.tipo === '----') {
@@ -4652,7 +4655,15 @@ export function analisarMoovCompleto(bytes) {
   const nomes3gpp = { titl: 'titulo', dscp: 'descricao', auth: 'autor',
     perf: 'realizador', gnre: 'genero', cprt: 'copyright',
     albm: 'colecao', coll: 'colecaoNomeada' };
+  const idioma3gpp = (caixa) => {
+    const codigo = vista.getUint16(caixa.dados + 4);
+    return [10, 5, 0].map((d) =>
+      String.fromCharCode(((codigo >> d) & 0x1f) + 0x60)).join('');
+  };
   for (const caixa of filhasUdta) {
+    if (caixa.tipo === 'kywd' || nomes3gpp[caixa.tipo]) {
+      tresGpp.idioma = idioma3gpp(caixa);
+    }
     if (caixa.tipo === 'kywd') {
       (tresGpp.palavrasChave = tresGpp.palavrasChave || [])
         .push(decodificar(caixa.dados + 6, caixa.fim));
@@ -4676,6 +4687,9 @@ export function analisarMoovCompleto(bytes) {
       pos += 9 + tamanhoNome;
     }
     descritivos.capitulosChpl = capitulos;
+    const codigoChpl = vista.getUint16(caixaChpl.dados + 5);
+    descritivos.capitulosChplIdioma = [10, 5, 0].map((d) =>
+      String.fromCharCode(((codigoChpl >> d) & 0x1f) + 0x60)).join('');
   }
   const trilhas = [];
   for (const trak of caixasMp4(bytes, moov.dados, moov.fim).filter((c) => c.tipo === 'trak')) {
@@ -4766,6 +4780,8 @@ export function analisarMoovCompleto(bytes) {
       idioma, cabecalhoTrilha,
       criadoEm: isoDoInstanteMac(
         vista.getUint32(mdhd.dados + (versaoMdhd === 1 ? 4 : 4))),
+      modificadoEm: isoDoInstanteMac(
+        vista.getUint32(mdhd.dados + (versaoMdhd === 1 ? 12 : 8))),
       totalAmostras, bytesAmostras: tamanhos.reduce((s, t) => s + t, 0),
       tamanhos, deslocamentos, duracoes, edicao,
       duracaoSegundos: timescale ? duracaoMedia / timescale : 0 };
@@ -4863,6 +4879,8 @@ export function analisarMoovCompleto(bytes) {
 export async function analisarMp4CompletoArquivo(arquivo) {
   let pos = 0;
   let moov = null;
+  let ftyp = null;
+  let caudaIncompleta = null;
   const caixasTopo = [];
   while (pos + 8 <= arquivo.size) {
     const cabecalho = await lerFatia(arquivo, pos, Math.min(arquivo.size, pos + 16));
@@ -4871,10 +4889,30 @@ export async function analisarMp4CompletoArquivo(arquivo) {
     const tipo = new TextDecoder('latin1').decode(cabecalho.subarray(4, 8));
     if (tamanho === 1) tamanho = Number(vista.getBigUint64(8));
     else if (tamanho === 0) tamanho = arquivo.size - pos;
-    if (tamanho < 8 || pos + tamanho > arquivo.size) break;
+    if (tamanho < 8 || pos + tamanho > arquivo.size) {
+      caudaIncompleta = { tipo, inicio: pos, tamanhoDeclarado: tamanho,
+        bytesArquivo: arquivo.size };
+      break;
+    }
     caixasTopo.push({ tipo, inicio: pos, tamanho });
+    if (tipo === 'ftyp') {
+      const conteudo = await lerFatia(arquivo, pos + 8, pos + tamanho);
+      ftyp = { marcaPrincipal: new TextDecoder('latin1')
+          .decode(conteudo.subarray(0, 4)),
+        versaoMenor: conteudo.length >= 8
+          ? new DataView(conteudo.buffer, conteudo.byteOffset,
+              conteudo.byteLength).getUint32(4) : null,
+        marcasCompativeis: Array.from(
+          { length: Math.max(0, (conteudo.length - 8) / 4) },
+          (_, i) => new TextDecoder('latin1')
+            .decode(conteudo.subarray(8 + i * 4, 12 + i * 4))) };
+    }
     if (tipo === 'moov') moov = await lerFatia(arquivo, pos, pos + tamanho);
     pos += tamanho;
+  }
+  if (!caudaIncompleta && pos !== arquivo.size) {
+    caudaIncompleta = { tipo: null, inicio: pos,
+      tamanhoDeclarado: arquivo.size - pos, bytesArquivo: arquivo.size };
   }
   if (!moov) throw new ErroPacote([defeito('estrutura do MP4 gerado', 'moov ausente',
     'MP4 com moov e tabelas de amostras', ROTA_SERVIDOR)]);
@@ -4882,21 +4920,28 @@ export async function analisarMp4CompletoArquivo(arquivo) {
   // Amostras das faixas de texto lidas do arquivo fechado: legenda e
   // capítulos voltam com tempos e texto para a conferência item a
   // item contra o declarado no pacote.
+  // Toda trilha, em qualquer tamanho de arquivo: deslocamento
+  // declarado de cada amostra dentro do arquivo e amostra com
+  // tamanho positivo. Amostra não alcançada é leitura truncada
+  // nomeada na frente dela, nunca aprovação no vazio.
   for (const trilha of analise.trilhas) {
-    if (trilha.manipulador !== 'text') continue;
-    trilha.amostrasTexto = [];
     trilha.deslocamentosForaDoArquivo = [];
-    let cursor = 0;
+    trilha.amostrasVazias = 0;
     for (let i = 0; i < trilha.totalAmostras; i++) {
       const inicio = trilha.deslocamentos[i];
-      // Deslocamento declarado além do tamanho do arquivo é leitura
-      // truncada nomeada: a amostra não alcançada nunca reprova o
-      // conteúdo da legenda ou dos capítulos.
-      if (inicio < 0 || inicio + trilha.tamanhos[i] > arquivo.size) {
+      if (!(trilha.tamanhos[i] > 0)) trilha.amostrasVazias++;
+      if (inicio == null || inicio < 0 ||
+          inicio + trilha.tamanhos[i] > arquivo.size) {
         trilha.deslocamentosForaDoArquivo.push(
           { indice: i, deslocamento: inicio,
             tamanho: trilha.tamanhos[i], bytesArquivo: arquivo.size });
       }
+    }
+    if (trilha.manipulador !== 'text') continue;
+    trilha.amostrasTexto = [];
+    let cursor = 0;
+    for (let i = 0; i < trilha.totalAmostras; i++) {
+      const inicio = trilha.deslocamentos[i];
       const bytes = await lerFatia(arquivo, inicio,
         inicio + trilha.tamanhos[i]);
       const comprimento = bytes.length >= 2
@@ -4912,7 +4957,8 @@ export async function analisarMp4CompletoArquivo(arquivo) {
       cursor += trilha.duracoes[i] || 0;
     }
   }
-  return { ...analise, caixasTopo, bytesArquivo: arquivo.size };
+  return { ...analise, caixasTopo, ftyp, caudaIncompleta,
+    bytesArquivo: arquivo.size };
 }
 
 // Montador em fluxo: grava ftyp, reserva o espaço do moov antes dos
@@ -5221,12 +5267,62 @@ export async function conferirArquivoGerado(arquivo, esperado) {
   const metadadosEsperados = esperado && esperado.metadados;
   const conferencias = [];
   const defeitos = [];
+  // Garantia ampla, item a item: tudo que o pacote declara e o
+  // arquivo deve conter é relido do arquivo e comparado com o
+  // declarado — metadados nas três famílias, capas, legenda,
+  // capítulos nas duas formas e dados técnicos. Nenhum item
+  // declarado sem conferência correspondente, nenhum item conferido
+  // só pela declaração, nenhuma aprovação no vazio: divergência,
+  // ausência ou leitura não alcançada é defeito nomeado do item.
+  const itensConferidos = [];
+  const resumirValor = (valor) => {
+    if (valor == null) return null;
+    if (valor instanceof Uint8Array) return `${valor.length} bytes`;
+    const texto = Array.isArray(valor) ? valor.join(' ') : String(valor);
+    return texto.length > 300 ? `${texto.slice(0, 300)}…` : texto;
+  };
+  const item = (id, titulo, declarado, lido, ok) => {
+    itensConferidos.push({ id, titulo, ok: !!ok,
+      declarado: resumirValor(declarado), lido: resumirValor(lido) });
+    if (!ok) {
+      defeitos.push(defeito(titulo,
+        lido == null ? 'ausente no arquivo' : resumirValor(lido),
+        declarado == null ? 'ausente, como declarado'
+          : resumirValor(declarado), ROTA_SERVIDOR));
+    }
+    return !!ok;
+  };
+  const igual = (a, b) => JSON.stringify(a ?? null) ===
+    JSON.stringify(b ?? null);
   const conferir = (id, titulo, ok, detalhe, medido, vigente) => {
     conferencias.push({ id, titulo, ok, detalhe });
     if (!ok) defeitos.push(defeito(titulo, medido, vigente, ROTA_SERVIDOR));
   };
-  conferir('estrutura', 'Estrutura',
-    analise.caixasTopo.map((c) => c.tipo).join(',') === 'ftyp,moov,mdat',
+  const estruturaOk =
+    analise.caixasTopo.map((c) => c.tipo).join(',') === 'ftyp,moov,mdat' &&
+    !analise.caudaIncompleta;
+  item('estrutura.caixas', 'Estrutura — caixas de topo',
+    'ftyp,moov,mdat',
+    analise.caixasTopo.map((c) => c.tipo).join(',') +
+      (analise.caudaIncompleta
+        ? ` + cauda incompleta em ${analise.caudaIncompleta.inicio}` : ''),
+    estruturaOk);
+  item('estrutura.ftyp', 'Estrutura — marcas do arquivo',
+    'isom, versão menor 512, compatíveis isom iso2 avc1 mp41',
+    analise.ftyp ? `${analise.ftyp.marcaPrincipal}, versão menor ` +
+      `${analise.ftyp.versaoMenor}, compatíveis ` +
+      analise.ftyp.marcasCompativeis.join(' ') : null,
+    !!analise.ftyp && analise.ftyp.marcaPrincipal === 'isom' &&
+      analise.ftyp.versaoMenor === 512 &&
+      igual(analise.ftyp.marcasCompativeis,
+        ['isom', 'iso2', 'avc1', 'mp41']));
+  if (esperado && esperado.bytesMontados != null) {
+    item('estrutura.tamanho', 'Arquivo inteiro — tamanho',
+      `${esperado.bytesMontados} bytes montados`,
+      `${arquivo.size} bytes no arquivo`,
+      arquivo.size === esperado.bytesMontados);
+  }
+  conferir('estrutura', 'Estrutura', estruturaOk,
     `índice antes dos dados · ${arquivo.size.toLocaleString('pt-BR')} bytes`,
     analise.caixasTopo.map((c) => c.tipo).join(','), 'ftyp,moov,mdat');
   if (!video || !audio) {
@@ -5464,22 +5560,380 @@ export async function conferirArquivoGerado(arquivo, esperado) {
         'criação e codificador real'
       : 'autor, título, descrição, data única e codificador gravados');
 
-  // Deslocamento declarado de legenda e capítulos dentro do
-  // tamanho do arquivo: além do tamanho, o defeito nomeado é a
-  // leitura truncada do arquivo fechado.
-  const deslocamentosFora = [analise.legenda, analise.capitulos]
-    .filter(Boolean)
+  // Inventário completo conferido item a item, declarado × lido.
+  // Dados técnicos de cada trilha e do filme.
+  const duracaoFilme = analise.cabecalhoFilme
+    ? analise.cabecalhoFilme.duracaoSegundos : null;
+  item('tecnico.duracao-filme', 'Duração do filme',
+    `${duracaoEsperada.toFixed(2)} s`,
+    duracaoFilme == null ? null : `${duracaoFilme.toFixed(2)} s`,
+    duracaoFilme != null &&
+      Math.abs(duracaoFilme - duracaoEsperada) <= 0.05);
+  const trilhasEsperadas = [
+    { trilha: video, nome: 'Vídeo', manipulador: 'vide', id: 1 },
+    { trilha: audio, nome: 'Áudio', manipulador: 'soun', id: 2 },
+    ...(frasesEsperadas.length
+      ? [{ trilha: analise.legenda, nome: 'Legenda',
+          manipulador: 'text', id: 3 }] : []),
+    ...(capitulosEsperados.length
+      ? [{ trilha: analise.capitulos, nome: 'Capítulos',
+          manipulador: 'text', id: 4 }] : []),
+  ];
+  for (const esperada of trilhasEsperadas) {
+    const t = esperada.trilha;
+    const base = `trilha.${esperada.nome.toLowerCase()}`;
+    item(`${base}.presenca`, `Trilha ${esperada.nome} — presença e nome`,
+      `${esperada.manipulador} “${esperada.nome}”, id ${esperada.id}`,
+      t ? `${t.manipulador} “${t.nome}”, id ${t.id}` : null,
+      !!t && t.manipulador === esperada.manipulador &&
+        t.nome === esperada.nome && t.id === esperada.id);
+    if (!t) continue;
+    item(`${base}.amostras`, `Trilha ${esperada.nome} — amostras`,
+      'amostras declaradas, todas com tamanho positivo',
+      `${t.totalAmostras} amostras, ${t.amostrasVazias || 0} vazias`,
+      t.totalAmostras > 0 && !(t.amostrasVazias > 0));
+    item(`${base}.deslocamentos`,
+      `Trilha ${esperada.nome} — amostras dentro do arquivo`,
+      `todas dentro dos ${arquivo.size} bytes`,
+      (t.deslocamentosForaDoArquivo || []).length
+        ? `${t.deslocamentosForaDoArquivo.length} fora do arquivo, ` +
+          `primeira no deslocamento ` +
+          `${t.deslocamentosForaDoArquivo[0].deslocamento}`
+        : `todas dentro dos ${arquivo.size} bytes`,
+      !(t.deslocamentosForaDoArquivo || []).length);
+    item(`${base}.duracao`, `Trilha ${esperada.nome} — duração`,
+      `${duracaoEsperada.toFixed(2)} s`,
+      `${(t.edicao ? t.edicao.duracaoMs / 1000
+        : t.duracaoSegundos).toFixed(2)} s`,
+      Math.abs((t.edicao ? t.edicao.duracaoMs / 1000
+        : t.duracaoSegundos) - duracaoEsperada) <= 0.05);
+    if (metadadosEsperados) {
+      item(`${base}.datas`, `Trilha ${esperada.nome} — datas`,
+        esperadoMeta.criadoEm,
+        `cabeçalho ${t.cabecalhoTrilha
+          ? t.cabecalhoTrilha.criadoEm : 'ausente'}, mídia ` +
+          `${t.criadoEm}, modificada ${t.modificadoEm}`,
+        !!t.cabecalhoTrilha &&
+          t.cabecalhoTrilha.criadoEm === esperadoMeta.criadoEm &&
+          t.cabecalhoTrilha.modificadoEm === esperadoMeta.criadoEm &&
+          t.criadoEm === esperadoMeta.criadoEm &&
+          t.modificadoEm === esperadoMeta.criadoEm);
+    }
+  }
+  // Trilha não declarada presente no arquivo também é divergência.
+  const nomesDeclarados = new Set(trilhasEsperadas.map((e) => e.nome));
+  for (const t of analise.trilhas) {
+    if (!nomesDeclarados.has(t.nome)) {
+      item(`trilha.extra.${t.id}`, `Trilha não declarada “${t.nome}”`,
+        null, `${t.manipulador} “${t.nome}”, id ${t.id}`, false);
+    }
+  }
+  item('tecnico.video-formato', 'Vídeo — formato e dimensões',
+    `avc1 ${preset.largura}×${preset.altura}`,
+    `${video.formato} ${video.largura}×${video.altura}`,
+    video.formato === 'avc1' && video.largura === preset.largura &&
+      video.altura === preset.altura);
+  item('tecnico.video-quadros', 'Vídeo — quadros e apresentação',
+    `${esperado.duracaoQuadros} quadros a ${QUADROS_POR_SEGUNDO} fps, ` +
+      'apresentação íntegra',
+    `${video.totalAmostras} quadros, apresentação ` +
+      `${sequenciaIntegra ? 'íntegra' : 'com falha'}, ` +
+      `${video.quadrosChave} quadros-chave`,
+    sequenciaIntegra && fpsConstantes && video.quadrosChave > 0);
+  item('tecnico.codec', 'Vídeo — codec, perfil e nível',
+    preset.id === '4k' ? 'H.264 High ou Main, nível 5.1 ou acima'
+      : 'H.264 em perfil e nível do preset',
+    `${video.codec || 'sem descrição'}, ` +
+      `${perfisAceitos[video.perfilCodec] || 'perfil desconhecido'} ` +
+      `nível ${video.nivelCodec || '—'}`,
+    !!perfisAceitos[video.perfilCodec] &&
+      video.nivelCodec >= preset.nivelMinimoCodec &&
+      (preset.id !== '4k' || video.perfilCodec !== 0x42));
+  item('tecnico.taxa-video', 'Vídeo — taxa entregue',
+    `entre ${preset.taxaVideoMinimaMbps} e ` +
+      `${preset.taxaVideoMaximaMbps} Mbps`,
+    `${taxaVideoMbps.toFixed(2)} Mbps`,
+    taxaVideoMbps >= preset.taxaVideoMinimaMbps &&
+      taxaVideoMbps <= preset.taxaVideoMaximaMbps);
+  item('tecnico.taxa-video-declarada', 'Vídeo — taxa declarada',
+    'média igual à medida, máxima ao menos a média',
+    video.taxaDeclarada
+      ? `média ${(video.taxaDeclarada.mediaBps / 1000000).toFixed(2)} ` +
+        `Mbps, máxima ` +
+        `${(video.taxaDeclarada.maximaBps / 1000000).toFixed(2)} Mbps`
+      : null,
+    taxaDeclaradaConfere(video));
+  item('tecnico.cor', 'Vídeo — cor e pixel',
+    'BT.709 limitado, pixel quadrado',
+    video.cor ? `primárias ${video.cor.primarias}, transferência ` +
+      `${video.cor.transferencia}, matriz ${video.cor.matriz}, faixa ` +
+      `${video.cor.faixaCompleta ? 'completa' : 'limitada'}, pixel ` +
+      `${video.pixel ? `${video.pixel.largura}×${video.pixel.altura}`
+        : 'ausente'}` : null,
+    !!video.cor && video.cor.primarias === 1 &&
+      video.cor.transferencia === 1 && video.cor.matriz === 1 &&
+      !video.cor.faixaCompleta && !!video.pixel &&
+      video.pixel.largura === 1 && video.pixel.altura === 1);
+  item('tecnico.rotacao', 'Vídeo — rotação e quadro da trilha',
+    `rotação neutra em ${preset.largura}×${preset.altura}`,
+    video.cabecalhoTrilha
+      ? `${video.cabecalhoTrilha.largura}×` +
+        `${video.cabecalhoTrilha.altura}, matriz ` +
+        video.cabecalhoTrilha.matriz.join(',')
+      : null,
+    !!matrizNeutra);
+  item('tecnico.audio-formato', 'Áudio — formato, canais e amostragem',
+    `mp4a, 2 canais, ${AMOSTRAGEM_AUDIO} Hz`,
+    `${audio.formato}, ${audio.canais} canais, ` +
+      `${audio.amostragemHz} Hz`,
+    audio.formato === 'mp4a' && audio.canais === 2 &&
+      audio.amostragemHz === AMOSTRAGEM_AUDIO);
+  item('tecnico.taxa-audio', 'Áudio — taxa entregue',
+    'entre 110 e 145 kbps', `${taxaAudioKbps.toFixed(1)} kbps`,
+    taxaAudioKbps >= TAXA_AUDIO_MINIMA_KBPS &&
+      taxaAudioKbps <= TAXA_AUDIO_MAXIMA_KBPS);
+  item('tecnico.taxa-audio-declarada',
+    'Áudio — taxa declarada e descritor',
+    'média declarada igual à medida, descritor presente',
+    audio.taxaDeclarada
+      ? `média ${(audio.taxaDeclarada.mediaBps / 1000).toFixed(1)} ` +
+        `kbps, descritor ${audio.taxaDescritor
+          ? `${(audio.taxaDescritor.mediaBps / 1000).toFixed(1)} kbps`
+          : 'ausente'}`
+      : null,
+    taxaDeclaradaConfere(audio) && !!audio.taxaDescritor &&
+      audio.taxaDescritor.mediaBps > 0);
+  item('tecnico.idioma-audio', 'Áudio — idioma', 'por', audio.idioma,
+    audio.idioma === 'por');
+  item('tecnico.priming', 'Áudio — edição e priming',
+    'lista de edição presente cobrindo a duração',
+    audio.edicao
+      ? `duração ${audio.edicao.duracaoMs} ms, priming ` +
+        `${audio.edicao.mediaTime} amostras` : null,
+    !!audio.edicao &&
+      Math.abs(audio.edicao.duracaoMs / 1000 - duracaoEsperada) <= 0.05);
+  if (metadadosEsperados) {
+    // Cada campo declarado, nas três famílias, item a item; campo
+    // sem fonte verdadeira confere ausente em todas.
+    const campos = [
+      ['titulo', 'Título', esperadoMeta.titulo, lidos.titulo,
+        qt.title, tres.titulo],
+      ['titulo-ordenacao', 'Título de ordenação',
+        esperadoMeta.tituloOrdenacao, lidos.tituloOrdenacao, null, null],
+      ['autor', 'Autor', esperadoMeta.autor, lidos.autor, qt.author,
+        tres.autor],
+      ['autor-colecao', 'Autor da coleção', esperadoMeta.autorColecao,
+        lidos.autorColecao, null, null],
+      ['autor-ordenacao', 'Autor de ordenação',
+        esperadoMeta.autorOrdenacao, lidos.autorOrdenacao, null, null],
+      ['autor-ordenacao-album', 'Autor de ordenação do álbum',
+        esperadoMeta.autorOrdenacao, lidos.autorOrdenacaoAlbum,
+        null, null],
+      ['colecao', 'Coleção', esperadoMeta.colecao, lidos.colecao,
+        qt.album, tres.colecao],
+      ['colecao-nomeada', 'Coleção nomeada (3GPP)', esperadoMeta.colecao,
+        tres.colecaoNomeada, null, null],
+      ['rede', 'Rede', esperadoMeta.autor, lidos.rede, null, null],
+      ['programa', 'Programa', esperadoMeta.colecao, lidos.programa,
+        null, null],
+      ['artista-qt', 'Artista (QuickTime)', esperadoMeta.autor, null,
+        qt.artist, null],
+      ['realizador', 'Realizador (3GPP)', esperadoMeta.autor, null,
+        null, tres.realizador],
+      ['editoria', 'Editoria', esperadoMeta.editoria || null,
+        lidos.editoria || null, null, null],
+      ['categoria', 'Categoria', esperadoMeta.categoria,
+        lidos.categoria, null, null],
+      ['genero', 'Gênero', esperadoMeta.genero, lidos.genero, qt.genre,
+        tres.genero],
+      ['descricao', 'Descrição', esperadoMeta.descricao,
+        lidos.descricao, qt.description, tres.descricao],
+      ['descricao-longa', 'Descrição longa',
+        esperadoMeta.descricaoLonga || null,
+        lidos.descricaoLonga || null, null, null],
+      ['criado-em', 'Data de criação', esperadoMeta.criadoEm,
+        lidos.criadoEm, qt.creationdate, null],
+      ['codificador', 'Codificador', esperadoMeta.codificador,
+        lidos.codificador, qt.software, null],
+      ['copyright', 'Copyright', esperadoMeta.copyright, lidos.copyright,
+        qt.copyright, tres.copyright],
+      ['comentario', 'Comentário (preset)', preset.nome, lidos.comentario,
+        qt.comment, null],
+      ['identificador', 'Identificador',
+        esperadoMeta.identificador || null,
+        lidos.identificador || null, null, null],
+      ['identificador-episodio', 'Identificador de episódio',
+        esperadoMeta.identificador || null,
+        lidos.identificadorEpisodio || null, null, null],
+      ['url', 'URL', esperadoMeta.url || null, lidos.url || null,
+        null, null],
+      ['local-do-fato', 'Local do fato',
+        esperadoMeta.localDoFato || null, lidos.localDoFato || null,
+        qt['location.name'] || null, null],
+      ['perfis-e-creditos', 'Perfis e créditos',
+        esperadoMeta.perfisECreditos || null,
+        lidos.perfisECreditos || null, null, null],
+      ['formato', 'Formato da peça', esperadoMeta.formato || null,
+        lidos.formato || null, null, null],
+      ['tipo-midia', 'Tipo de mídia (filme curto)', 9,
+        lidos.tipoMidiaCodigo ?? null, null, null],
+      ['alta-definicao', 'Sinal de alta definição', 1,
+        lidos.altaDefinicao ?? null, null, null],
+    ];
+    for (const [id, titulo, declarado, lidoItunes, lidoQt, lido3gpp]
+        of campos) {
+      const leituras = [['iTunes', lidoItunes], ['QuickTime', lidoQt],
+        ['3GPP', lido3gpp]].filter(([, v]) => v !== null &&
+          v !== undefined || declarado == null);
+      // Família sem o campo por desenho não entra; campo declarado
+      // ausente confere ausente onde a família o gravaria.
+      const relevantes = leituras.filter(([familia]) =>
+        id === 'colecao-nomeada' ? familia === '3GPP'
+        : id === 'artista-qt' ? familia === 'QuickTime'
+        : id === 'realizador' ? familia === '3GPP'
+        : true);
+      for (const [familia, lido] of relevantes) {
+        if (lido === null && declarado !== null &&
+            ((familia === 'QuickTime' &&
+              !['titulo', 'autor', 'colecao', 'genero', 'descricao',
+                'criado-em', 'codificador', 'copyright', 'comentario',
+                'local-do-fato', 'artista-qt'].includes(id)) ||
+             (familia === '3GPP' &&
+              !['titulo', 'autor', 'colecao', 'colecao-nomeada',
+                'genero', 'descricao', 'copyright', 'realizador']
+                .includes(id)))) continue;
+        item(`metadado.${id}.${familia.toLowerCase()}`,
+          `Metadado — ${titulo} (${familia})`, declarado, lido ?? null,
+          igual(declarado ?? null, lido ?? null));
+      }
+    }
+    item('metadado.palavras-chave.itunes',
+      'Metadado — palavras-chave (iTunes)', hashtagsEsperadas,
+      lidos.palavrasChave || null,
+      igual(hashtagsEsperadas, lidos.palavrasChave || []));
+    item('metadado.palavras-chave.quicktime',
+      'Metadado — palavras-chave (QuickTime)',
+      hashtagsEsperadas.join(' ') || null, qt.keywords || null,
+      igual(hashtagsEsperadas.join(' ') || null, qt.keywords || null));
+    item('metadado.palavras-chave.3gpp',
+      'Metadado — palavras-chave (3GPP)', hashtagsEsperadas,
+      tres.palavrasChave || null,
+      igual(hashtagsEsperadas, tres.palavrasChave || []));
+    if (hashtagsEsperadas.length || esperadoMeta.titulo) {
+      item('metadado.idioma-3gpp', 'Metadado — idioma das caixas 3GPP',
+        'por', tres.idioma || null, tres.idioma === 'por');
+    }
+    item('metadado.data-unica', 'Metadado — data única em todo o arquivo',
+      esperadoMeta.criadoEm,
+      analise.cabecalhoFilme
+        ? `filme ${analise.cabecalhoFilme.criadoEm}` : null,
+      dataUnica);
+    // Capas: quantidade, tipo, tamanho e conteúdo byte a byte.
+    item('metadado.capas.declaradas', 'Capas — declaradas × preparadas',
+      esperadoMeta.capasDeclaradasTotal ?? capasEsperadas.length,
+      capasEsperadas.length,
+      (esperadoMeta.capasDeclaradasTotal ?? capasEsperadas.length) ===
+        capasEsperadas.length);
+    item('metadado.capas.quantidade', 'Capas — quantidade',
+      capasEsperadas.length, lidos.capas ? lidos.capas.length : 0,
+      (lidos.capas ? lidos.capas.length : 0) === capasEsperadas.length);
+    capasEsperadas.forEach((capa, i) => {
+      const lida = lidos.capas && lidos.capas[i];
+      const conteudoIgual = !!lida && !!lida.conteudo &&
+        lida.conteudo.length === capa.bytes.length &&
+        lida.conteudo.every((b, j) => b === capa.bytes[j]);
+      item(`metadado.capa-${i + 1}`,
+        `Capa ${i + 1} (${capa.campo || capa.caminho || 'declarada'})`,
+        `${capa.tipo}, ${capa.bytes.length} bytes`,
+        lida ? `${lida.tipo}, ${lida.bytes} bytes` : null,
+        !!lida && lida.tipo === capa.tipo &&
+          lida.bytes === capa.bytes.length && conteudoIgual);
+    });
+    // Legenda: trilha, formato, idioma e cada frase com tempos.
+    item('legenda.trilha', 'Legenda — trilha',
+      frasesEsperadas.length ? 'tx3g “Legenda”, idioma por' : null,
+      analise.legenda
+        ? `${analise.legenda.formato} “${analise.legenda.nome}”, ` +
+          `idioma ${analise.legenda.idioma}` : null,
+      frasesEsperadas.length
+        ? !!analise.legenda && analise.legenda.formato === 'tx3g' &&
+          analise.legenda.idioma === 'por'
+        : !analise.legenda);
+    frasesEsperadas.forEach((frase, i) => {
+      const lida = amostrasLegenda[i];
+      item(`legenda.frase-${i + 1}`, `Legenda — frase ${i + 1}`,
+        `${frase.inicio.toFixed(3)}–${frase.fim.toFixed(3)} s: ` +
+          frase.texto,
+        lida ? `${lida.inicio.toFixed(3)}–${lida.fim.toFixed(3)} s: ` +
+          lida.texto : null,
+        !!lida && lida.texto === frase.texto &&
+          Math.abs(lida.inicio - frase.inicio) <= 0.001 &&
+          Math.abs(lida.fim - frase.fim) <= 0.001);
+    });
+    // Capítulos nas duas formas, referência e idioma.
+    item('capitulos.trilha', 'Capítulos — trilha e referência',
+      capitulosEsperados.length
+        ? 'tx3g “Capítulos”, referenciada pelo vídeo' : null,
+      analise.capitulos
+        ? `${analise.capitulos.formato} “${analise.capitulos.nome}”, ` +
+          `referência ${JSON.stringify(video.referenciaCapitulos)}`
+        : null,
+      capitulosEsperados.length
+        ? !!analise.capitulos &&
+          analise.capitulos.formato === 'tx3g' &&
+          igualLista(video.referenciaCapitulos, [analise.capitulos.id])
+        : !analise.capitulos);
+    capitulosEsperados.forEach((capitulo, i) => {
+      const lido = amostrasCapitulos[i];
+      item(`capitulos.tx3g-${i + 1}`, `Capítulo ${i + 1} (trilha)`,
+        `${capitulo.inicio.toFixed(3)}–${capitulo.fim.toFixed(3)} s: ` +
+          capitulo.nome,
+        lido ? `${lido.inicio.toFixed(3)}–${lido.fim.toFixed(3)} s: ` +
+          lido.texto : null,
+        !!lido && lido.texto === capitulo.nome &&
+          Math.abs(lido.inicio - capitulo.inicio) <= 0.001 &&
+          Math.abs(lido.fim - capitulo.fim) <= 0.001);
+      const chpl = lidos.capitulosChpl && lidos.capitulosChpl[i];
+      item(`capitulos.chpl-${i + 1}`, `Capítulo ${i + 1} (caixa chpl)`,
+        `${capitulo.inicio.toFixed(3)} s: ${capitulo.nome}`,
+        chpl ? `${chpl.inicio.toFixed(3)} s: ${chpl.nome}` : null,
+        !!chpl && chpl.nome === capitulo.nome &&
+          Math.abs(chpl.inicio - capitulo.inicio) <= 0.001);
+    });
+    if (capitulosEsperados.length) {
+      item('capitulos.chpl-idioma', 'Capítulos — idioma da caixa chpl',
+        'por', lidos.capitulosChplIdioma || null,
+        lidos.capitulosChplIdioma === 'por');
+    }
+  }
+  // Deslocamento declarado além do tamanho, em qualquer trilha, é
+  // leitura truncada nomeada com a frente — nunca aprovação.
+  const deslocamentosFora = analise.trilhas
     .flatMap((trilha) => (trilha.deslocamentosForaDoArquivo || [])
       .map((d) => ({ trilha: trilha.nome, ...d })));
   if (deslocamentosFora.length) {
-    conferir('leitura-truncada-texto',
+    conferir('leitura-truncada-amostras',
       'leitura truncada do arquivo fechado', false,
-      `Deslocamento declarado de legenda/capítulos além dos ` +
-        `${arquivo.size.toLocaleString('pt-BR')} bytes do arquivo.`,
-      JSON.stringify(deslocamentosFora),
-      'deslocamentos declarados dentro do tamanho do arquivo');
+      `Amostras declaradas além dos ` +
+        `${arquivo.size.toLocaleString('pt-BR')} bytes do arquivo em: ` +
+        [...new Set(deslocamentosFora.map((d) => d.trilha))].join(', ') +
+        '.',
+      JSON.stringify(deslocamentosFora.slice(0, 5)),
+      'todas as amostras declaradas dentro do tamanho do arquivo');
   }
   let identidade = null;
+  if (typeof AudioDecoder === 'undefined' &&
+      esperado && esperado.amostrasAudioReais) {
+    conferir('audio-amostras', 'Áudio em amostras reais', false,
+      'Decodificador de áudio indisponível para medir amostras.',
+      'medição não realizada',
+      'amostras reais com sinal no início, no meio e no fim da trilha');
+    conferir('dual-mono', 'Canais idênticos', false,
+      'Decodificador de áudio indisponível para medir os canais.',
+      'medição não realizada', 'medição dos dois canais');
+    item('audio.amostras-reais', 'Áudio — amostras reais medidas',
+      'início, meio e fim medidos com sinal', null, false);
+  }
   if (typeof AudioDecoder !== 'undefined') {
     identidade = await medirIdentidadeCanais(arquivo, audio).catch((erro) => ({ erro: String(erro.message || erro) }));
     if (identidade && !identidade.erro) {
@@ -5520,7 +5974,7 @@ export async function conferirArquivoGerado(arquivo, esperado) {
         identidade ? identidade.erro : 'indisponível', 'medição dos dois canais');
     }
   }
-  return { analise, conferencias, defeitos, identidade,
+  return { analise, conferencias, itensConferidos, defeitos, identidade,
     especificacoes: {
       bytesArquivo: arquivo.size,
       duracaoSegundos: duracaoEsperada,
@@ -7238,6 +7692,15 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     montador.video.avcC = descricaoAvcC;
     montador.audio.primingAmostras = primeiroTimestampAudio !== null && primeiroTimestampAudio < 0
       ? Math.round(-primeiroTimestampAudio * AMOSTRAGEM_AUDIO / 1000000) : 0;
+    const duracaoAudioCodificada = montador.audio.amostras
+      .reduce((soma, a) => soma + a.duracaoAmostras, 0);
+    if (!montador.audio.amostras.length ||
+        Math.abs(duracaoAudioCodificada - totalAmostrasAudio) > 2048) {
+      throw new ErroPacote([defeito('áudio codificado',
+        `${montador.audio.amostras.length} amostras AAC, ` +
+          `${duracaoAudioCodificada} amostras de duração`,
+        `${totalAmostrasAudio} amostras de duração`, ROTA_SERVIDOR)]);
+    }
     if (montador.video.amostras.length !== totalQuadros) {
       throw new ErroPacote([defeito('quadros codificados', montador.video.amostras.length,
         totalQuadros, ROTA_SERVIDOR)]);
@@ -7271,6 +7734,11 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       let posicaoFinal = 0;
       for (const parte of partes) {
         const arquivoParte = await (await pastaPartes.getFileHandle(parte.nome)).getFile();
+        if (arquivoParte.size !== parte.bytes) {
+          throw new ErroPacote([defeito('parte preservada da renderização',
+            `${parte.nome}: ${arquivoParte.size} bytes entregues`,
+            `${parte.bytes} bytes gravados`, ROTA_SERVIDOR)]);
+        }
         for (let desloc = 0; desloc < arquivoParte.size; desloc += 1024 * 1024) {
           const trecho = await lerFatia(arquivoParte, desloc,
             Math.min(arquivoParte.size, desloc + 1024 * 1024));
@@ -7374,10 +7842,12 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
               primingAmostras: 0 } } }
       : await conferirArquivoGerado(arquivo,
           { duracaoQuadros: totalQuadros, preset,
+            bytesMontados: montagem.bytesArquivo, amostrasAudioReais: true,
             metadados: metadadosArquivo });
     encerrarFaseConferencia();
     anexarInstrumentacaoEtapa1();
     relatorio.conferencias = conferencia.conferencias;
+    relatorio.itensConferidos = conferencia.itensConferidos || [];
     relatorio.especificacoes = conferencia.especificacoes;
     relatorio.metadados = {
       descritivos: { ...metadadosArquivo,
@@ -7417,7 +7887,9 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     // Peça entregue com o tamanho fechado: o ponto guardado cumpriu
     // o papel e sai, com as partes, para não pesar no contêiner do
     // aplicativo. Leitura truncada preserva ponto e partes.
-    if (entrega.tamanhoFechado) await descartarRetomada();
+    if (entrega.tamanhoFechado && conferencia.defeitos.length === 0) {
+      await descartarRetomada();
+    }
     progresso('concluido', totalQuadros, 1);
     return { arquivo, nomeArquivo, relatorio,
       defeitos: conferencia.defeitos,
@@ -7462,7 +7934,8 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         relatorio.renderizacao.aparelho = monitorAparelho.encerrar();
         const tamanhoMontado = montagemFinal
           ? montagemFinal.bytesArquivo : arquivo.size;
-        if (arquivo.size === tamanhoMontado) await descartarRetomada();
+        // Defeito nomeado preserva partes e ponto para remontagem.
+        if (false) await descartarRetomada();
         progresso('concluido', totalQuadros, 1);
         return { arquivo, nomeArquivo, relatorio, defeitos: erro.defeitos,
           tamanhoMontado,

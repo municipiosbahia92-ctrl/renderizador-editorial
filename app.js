@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.11.7';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.11.8';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1380,6 +1380,14 @@ function aguardarPreviewPronto(video, limiteMs) {
     if (video.readyState >= 3) terminar(true);
   });
 }
+function duracaoPreviewConfere(resultado) {
+  const video = $('video-pronto');
+  const esperada = resultado.relatorio && resultado.relatorio.especificacoes
+    ? resultado.relatorio.especificacoes.duracaoSegundos : null;
+  if (!video || !esperada) return true;
+  return Number.isFinite(video.duration) &&
+    Math.abs(video.duration - esperada) <= 0.5;
+}
 async function prepararArquivoParaSalvar(resultado) {
   definirProntidaoSalvar(false,
     'Processando o arquivo final… o salvamento libera quando ' +
@@ -1406,16 +1414,34 @@ async function prepararArquivoParaSalvar(resultado) {
   // toque de salvar: o toque só abre a folha com ele já pronto.
   resultado.arquivoCompartilhar =
     new File([arquivo], nomeArquivo, { type: 'video/mp4' });
+  if (resultado.arquivoCompartilhar.size !== tamanhoMontado) {
+    definirProntidaoSalvar(false,
+      'Arquivo de salvamento divergente: ' +
+      `${resultado.arquivoCompartilhar.size.toLocaleString('pt-BR')} ` +
+      `bytes para salvar, ${tamanhoMontado.toLocaleString('pt-BR')} ` +
+      'bytes montados. O salvamento permanece bloqueado; ' +
+      'exporte o relatório.');
+    statusRender('Arquivo de salvamento divergente.');
+    return false;
+  }
   // Leitura das pontas do arquivo fechado: prova que ele está
   // legível no armazenamento do aparelho sem carregar o arquivo
   // inteiro de novo na memória.
   const ponta = Math.min(arquivo.size, 1024 * 1024);
-  await arquivo.slice(0, ponta).arrayBuffer();
-  if (arquivo.size > ponta) {
-    await arquivo.slice(arquivo.size - ponta).arrayBuffer();
+  const inicioLido = await arquivo.slice(0, ponta).arrayBuffer();
+  const fimLido = arquivo.size > ponta
+    ? await arquivo.slice(arquivo.size - ponta).arrayBuffer()
+    : inicioLido;
+  if (inicioLido.byteLength !== ponta || fimLido.byteLength !== ponta) {
+    definirProntidaoSalvar(false,
+      'Leitura parcial do arquivo final nas pontas. ' +
+      'O salvamento permanece bloqueado; exporte o relatório.');
+    statusRender('Leitura parcial do arquivo final.');
+    return false;
   }
   const previewPronto =
-    await aguardarPreviewPronto($('video-pronto'), 60000);
+    await aguardarPreviewPronto($('video-pronto'), 60000) &&
+    duracaoPreviewConfere(resultado);
   if (resultadoRender !== resultado) return false;
   if (!previewPronto) {
     // Preview lento não prende o editor: o arquivo está fechado e
@@ -1425,7 +1451,8 @@ async function prepararArquivoParaSalvar(resultado) {
       'Processando o arquivo final… o salvamento libera quando ' +
       'o vídeo estiver pronto no aparelho.');
     aguardarPreviewPronto($('video-pronto'), 600000).then((pronto) => {
-      if (pronto && resultadoRender === resultado) {
+      if (pronto && duracaoPreviewConfere(resultado) &&
+          resultadoRender === resultado) {
         definirProntidaoSalvar(true, 'Vídeo pronto para salvar.');
       }
     });
@@ -1646,6 +1673,16 @@ async function salvarEmFotos() {
     const { arquivo, nomeArquivo } = resultadoRender;
     const paraCompartilhar = resultadoRender.arquivoCompartilhar ||
       new File([arquivo], nomeArquivo, { type: 'video/mp4' });
+    const tamanhoMontado = resultadoRender.tamanhoMontado ||
+      (resultadoRender.entregaArquivo &&
+        resultadoRender.entregaArquivo.bytesMontados) || arquivo.size;
+    if (paraCompartilhar.size !== tamanhoMontado ||
+        arquivo.size !== tamanhoMontado) {
+      $('status-salvar').textContent =
+        'Leitura truncada do arquivo fechado: salvamento bloqueado. ' +
+        'Exporte o relatório.';
+      return;
+    }
     const desfecho = await compartilharArquivo(paraCompartilhar,
       resultadoRender.relatorio.pacote.manchete);
     $('status-salvar').textContent = desfecho === 'compartilhado'
