@@ -1,5 +1,5 @@
 import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, aplicarSalvamentoHistorico,
-  normalizarRegistroHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois, lerPecaConcluida, descartarPecaConcluida, liberarRecursosRenderizacao, arquivoParaCompartilhar } from './nucleo.js?v=0.11.11';
+  normalizarRegistroHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois, lerPecaConcluida, lerResumoPecaConcluida, decidirAberturaPecaGuardada, registrarInicioApresentacaoPeca, registrarApresentacaoEstavelPeca, registrarInicioSalvamentoPeca, registrarFimSalvamentoPeca, descartarPecaConcluida, liberarRecursosRenderizacao, arquivoParaCompartilhar, enxugarRelatorio } from './nucleo.js?v=0.11.12';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -9,26 +9,41 @@ function comportamentoRolagem() {
 // Compartilhar arquivo pela folha do iPhone, com download como rota
 // reserva: uma só implementação para vídeo, relatório, histórico e
 // diagnóstico.
+// Arquivo grande vai direto à folha, sem a sondagem prévia de
+// compartilhamento: sondar um vídeo de mais de um gigabyte faz o
+// navegador materializar o arquivo antes da folha, e o pico de
+// memória do salvamento é o que derruba a página em 4K.
+const BYTES_SEM_SONDAGEM_COMPARTILHAR = 256 * 1024 * 1024;
 async function compartilharArquivo(arquivo, titulo) {
   try {
-    if (navigator.canShare && navigator.canShare({ files: [arquivo] })) {
+    const sondar = arquivo.size <= BYTES_SEM_SONDAGEM_COMPARTILHAR;
+    if (navigator.share &&
+        (!sondar || !navigator.canShare ||
+         navigator.canShare({ files: [arquivo] }))) {
       await navigator.share({ files: [arquivo], title: titulo });
       return 'compartilhado';
     }
     throw new Error('sem compartilhamento de arquivo');
   } catch (erro) {
     if (erro && erro.name === 'AbortError') return 'cancelado';
-    const url = URL.createObjectURL(arquivo);
-    const link = document.createElement('a');
-    link.href = url; link.download = arquivo.name;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    // O endereço permanece válido até o navegador concluir a
-    // entrega do arquivo; a revogação é agendada para depois dela.
-    revogarUrlTemporariaDepois(url);
-    return 'baixado';
+    return exportarArquivo(arquivo);
   }
+}
+// Exportação leve: o navegador entrega o arquivo aos Arquivos sem a
+// folha de compartilhamento nem a extensão de Fotos no caminho —
+// rota manual de salvamento para a peça grande, com o menor pico de
+// memória. De lá, o editor salva em Fotos pelo próprio aparelho.
+function exportarArquivo(arquivo) {
+  const url = URL.createObjectURL(arquivo);
+  const link = document.createElement('a');
+  link.href = url; link.download = arquivo.name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // O endereço permanece válido até o navegador concluir a
+  // entrega do arquivo; a revogação é agendada para depois dela.
+  revogarUrlTemporariaDepois(url);
+  return 'baixado';
 }
 
 // Modo de armazenamento em memória declarado na tela, nos pontos em
@@ -986,6 +1001,50 @@ $('btn-limpar-diagnostico-entrada').addEventListener('click', () => {
 // recém-renderizada — resumo, conferência, textos e cartazes
 // quando o pacote guardado confere, memória leve e portão de
 // prontidão provando arquivo inteiro antes do salvamento.
+// Cartão manual estável da peça guardada: estado nomeado, peça
+// preservada no armazenamento e caminhos pelo toque do editor —
+// salvar em Fotos, exportar o arquivo, abrir a tela final completa,
+// exportar o relatório ou descartar a peça guardada. Nada pesado
+// carrega antes do toque.
+let resumoPecaGuardada = null;
+function apresentarPecaGuardadaManual(resumo, motivo) {
+  resumoPecaGuardada = resumo;
+  const cartao = $('cartao-peca-guardada');
+  if (!cartao) return;
+  const tamanhoMb = (resumo.tamanhoMontado / 1048576)
+    .toFixed(1).replace('.', ',');
+  $('texto-peca-guardada').textContent =
+    `Peça concluída guardada neste aparelho: ` +
+    `${resumo.manchete || resumo.nomeArquivo}` +
+    `${resumo.presetNome ? ', ' + resumo.presetNome : ''}, ` +
+    `${tamanhoMb} MB, conferência ` +
+    `${resumo.conferenciaAprovada ? 'aprovada' : 'com aviso'}. ` +
+    `Abertura manual porque ${motivo}. A peça está preservada, ` +
+    `sem renderizar de novo: salve ou exporte pelo toque.`;
+  $('status-peca-guardada').textContent = '';
+  cartao.hidden = false;
+  mostrarEtapa(1);
+  cartao.scrollIntoView({ behavior: comportamentoRolagem(),
+    block: 'start' });
+}
+async function carregarPecaGuardadaParaAcao() {
+  const peca = await lerPecaConcluida().catch(() => null);
+  if (!peca || peca.recuperacaoFalhou) {
+    $('status-peca-guardada').textContent =
+      'Arquivo fechado ausente do armazenamento. ' +
+      'Renderize a peça de novo.';
+    return null;
+  }
+  resultadoRender = peca;
+  pacoteAtual = { manifesto: { hash_pacote:
+        peca.relatorio.pacote && peca.relatorio.pacote.hashPacote,
+        producao: { slug: peca.relatorio.pacote &&
+            peca.relatorio.pacote.slug,
+          manchete: peca.relatorio.pacote &&
+            peca.relatorio.pacote.manchete } },
+      textos: {}, cartazes: {}, memoriaLiberada: true };
+  return peca;
+}
 async function apresentarPecaRecuperada(peca) {
   const relatorio = peca.relatorio;
   resultadoRender = peca;
@@ -1047,15 +1106,33 @@ async function apresentarPecaRecuperada(peca) {
   // Peça concluída guardada volta primeiro: página recarregada
   // por memória no salvamento recupera a tela final com o
   // relatório e o salvamento disponível, sem renderizar de novo.
-  const peca = await lerPecaConcluida().catch(() => null);
-  if (peca && !peca.recuperacaoFalhou && !resultadoRender) {
-    await apresentarPecaRecuperada(peca).catch(() => {});
-    if (resultadoRender) return;
+  // A abertura lê só o resumo pequeno da peça guardada e decide o
+  // caminho: tela final automática uma vez, no caminho limpo; queda
+  // anterior na apresentação ou no salvamento, tentativas repetidas
+  // ou peça migrada abrem no cartão manual estável, sem carregar
+  // arquivo, relatório, pacote nem preview — nenhum laço de
+  // recuperação derruba a página em ciclo.
+  const resumoPeca = await lerResumoPecaConcluida().catch(() => null);
+  const decisaoPeca = decidirAberturaPecaGuardada(resumoPeca);
+  if (decisaoPeca.caminho === 'manual' && !resultadoRender) {
+    apresentarPecaGuardadaManual(resumoPeca, decisaoPeca.motivo);
+    return;
   }
-  if (peca && peca.recuperacaoFalhou) {
-    statusRender('Recuperação da peça concluída: arquivo fechado ' +
-      'ausente do armazenamento. Renderize a peça de novo.');
-    mostrarEtapa(3);
+  if (decisaoPeca.caminho === 'apresentar' && !resultadoRender) {
+    await registrarInicioApresentacaoPeca().catch(() => {});
+    const peca = await lerPecaConcluida().catch(() => null);
+    if (peca && !peca.recuperacaoFalhou) {
+      await apresentarPecaRecuperada(peca).catch(() => {});
+      if (resultadoRender) {
+        await registrarApresentacaoEstavelPeca().catch(() => {});
+        return;
+      }
+    }
+    if (peca && peca.recuperacaoFalhou) {
+      statusRender('Recuperação da peça concluída: arquivo fechado ' +
+        'ausente do armazenamento. Renderize a peça de novo.');
+      mostrarEtapa(3);
+    }
   }
   const estado = await lerEstadoRetomada().catch(() => null);
   if (!estado) { limparSaidasAnteriores().catch(() => {}); return; }
@@ -1140,7 +1217,8 @@ async function operacaoHistorico(modo, operacao) {
 }
 async function carregarHistorico() {
   try {
-    registrosHistorico = await operacaoHistorico('readonly', (loja) => loja.getAll()) || [];
+    registrosHistorico = (await operacaoHistorico('readonly', (loja) => loja.getAll()) || [])
+      .map((registro) => enxugarRelatorio(registro));
     historicoEmMemoria = false;
   } catch (_) {
     // Sem o banco interno nesta sessão, o histórico vive na memória e
@@ -1245,7 +1323,6 @@ function desenharHistorico() {
   const termo = ($('busca-historico') && $('busca-historico').value) || '';
   const visiveis = filtrarHistorico(registrosHistorico, termo);
   const pendentes = registrosHistorico.filter((r) => !r.exportadoEm).length;
-  const bytes = new Blob([JSON.stringify(registrosHistorico)]).size;
   $('resumo-historico').textContent = registrosHistorico.length
     ? `${registrosHistorico.length} ${registrosHistorico.length === 1 ? 'pauta' : 'pautas'}` +
       (pendentes ? `, ${pendentes} sem exportar` : '')
@@ -1577,7 +1654,7 @@ async function prepararArquivoParaSalvar(resultado) {
   // Leitura das pontas do arquivo fechado: prova que ele está
   // legível no armazenamento do aparelho sem carregar o arquivo
   // inteiro de novo na memória.
-  const ponta = Math.min(arquivo.size, 1024 * 1024);
+  const ponta = Math.min(arquivo.size, 256 * 1024);
   const inicioLido = await arquivo.slice(0, ponta).arrayBuffer();
   const fimLido = arquivo.size > ponta
     ? await arquivo.slice(arquivo.size - ponta).arrayBuffer()
@@ -1845,13 +1922,18 @@ async function salvarEmFotos() {
     videoPronto.removeAttribute('src');
     try { videoPronto.load(); } catch (_) { /* sem fonte */ }
     await respiroMemoria();
+    // Bandeira gravada antes da folha: se a página cair no
+    // salvamento, a abertura seguinte lê a queda e abre no cartão
+    // manual estável, sem repetir o caminho que derrubou.
+    await registrarInicioSalvamentoPeca().catch(() => {});
     const desfecho = await compartilharArquivo(paraCompartilhar,
       resultadoRender.relatorio.pacote.manchete);
+    await registrarFimSalvamentoPeca().catch(() => {});
     if (desfecho === 'cancelado' && urlVideoPronto) {
       videoPronto.preload = 'metadata';
       videoPronto.src = urlVideoPronto;
     }
-    if (desfecho === 'compartilhado' || desfecho === 'download') {
+    if (desfecho === 'compartilhado' || desfecho === 'baixado') {
       // Tamanho salvo registrado no relatório e no histórico, com o
       // desfecho nomeado como aconteceu na folha do aparelho.
       const entregaRelatorio = resultadoRender.relatorio.entregaArquivo ||
@@ -1860,6 +1942,7 @@ async function salvarEmFotos() {
       entregaRelatorio.bytesSalvos = paraCompartilhar.size;
       entregaRelatorio.desfechoSalvamento = desfecho;
       entregaRelatorio.salvoEm = new Date().toISOString();
+      await respiroMemoria();
       await registrarSalvamentoHistorico(paraCompartilhar.size,
         desfecho).catch(() => {});
       // Salvamento confirmado encerra a recuperação guardada: a
@@ -1877,7 +1960,7 @@ async function salvarEmFotos() {
 }
 async function compartilharRelatorioRender() {
   if (!resultadoRender) return;
-  const arquivo = new File([JSON.stringify(resultadoRender.relatorio, null, 2)],
+  const arquivo = new File([JSON.stringify(enxugarRelatorio(resultadoRender.relatorio), null, 2)],
     'relatorio-renderizacao.json', { type: 'application/json' });
   await compartilharArquivo(arquivo, 'Relatório da renderização');
 }
@@ -1939,6 +2022,87 @@ $('btn-historico-copiar-materia')?.addEventListener('click', () =>
 $('btn-historico-copiar-legenda')?.addEventListener('click', () =>
   copiarTexto('historico-legenda', 'status-historico-legenda', 'legenda'));
 $('btn-salvar-fotos').addEventListener('click', salvarEmFotos);
+async function exportarVideoPronto() {
+  if (!resultadoRender || salvamentoEmCurso) return;
+  salvamentoEmCurso = true;
+  try {
+    const videoPronto = $('video-pronto');
+    try { videoPronto.pause(); } catch (_) { /* já pausado */ }
+    videoPronto.removeAttribute('src');
+    try { videoPronto.load(); } catch (_) { /* sem fonte */ }
+    await respiroMemoria();
+    await registrarInicioSalvamentoPeca().catch(() => {});
+    const paraExportar = resultadoRender.arquivoCompartilhar ||
+      arquivoParaCompartilhar(resultadoRender.arquivo,
+        resultadoRender.nomeArquivo);
+    const desfecho = exportarArquivo(paraExportar);
+    await registrarFimSalvamentoPeca().catch(() => {});
+    const entregaRelatorio = resultadoRender.relatorio.entregaArquivo ||
+      (resultadoRender.relatorio.entregaArquivo = {});
+    entregaRelatorio.bytesParaSalvar = paraExportar.size;
+    entregaRelatorio.bytesSalvos = paraExportar.size;
+    entregaRelatorio.desfechoSalvamento = desfecho;
+    entregaRelatorio.salvoEm = new Date().toISOString();
+    await respiroMemoria();
+    await registrarSalvamentoHistorico(paraExportar.size, desfecho)
+      .catch(() => {});
+    await descartarPecaConcluida().catch(() => {});
+    if ($('cartao-peca-guardada')) $('cartao-peca-guardada').hidden = true;
+    $('status-salvar').textContent =
+      'Exportado para os Arquivos. De lá, salve em Fotos.';
+  } finally {
+    salvamentoEmCurso = false;
+    definirProntidaoSalvar(true);
+  }
+}
+$('btn-exportar-video')?.addEventListener('click', exportarVideoPronto);
+$('btn-peca-guardada-salvar')?.addEventListener('click', async () => {
+  const peca = await carregarPecaGuardadaParaAcao();
+  if (!peca) return;
+  $('status-peca-guardada').textContent = 'Abrindo o salvamento…';
+  arquivoProntoParaSalvar =
+    peca.arquivo.size === peca.tamanhoMontado;
+  await salvarEmFotos();
+  if ($('status-salvar').textContent === 'Confira em Fotos.') {
+    $('cartao-peca-guardada').hidden = true;
+  } else {
+    $('status-peca-guardada').textContent =
+      $('status-salvar').textContent;
+  }
+});
+$('btn-peca-guardada-exportar')?.addEventListener('click', async () => {
+  const peca = await carregarPecaGuardadaParaAcao();
+  if (!peca) return;
+  $('status-peca-guardada').textContent = 'Exportando o arquivo…';
+  await exportarVideoPronto();
+  $('status-peca-guardada').textContent =
+    'Exportado para os Arquivos. De lá, salve em Fotos.';
+});
+$('btn-peca-guardada-abrir')?.addEventListener('click', async () => {
+  await registrarInicioApresentacaoPeca().catch(() => {});
+  const peca = await lerPecaConcluida().catch(() => null);
+  if (!peca || peca.recuperacaoFalhou) {
+    $('status-peca-guardada').textContent =
+      'Arquivo fechado ausente do armazenamento. ' +
+      'Renderize a peça de novo.';
+    return;
+  }
+  $('cartao-peca-guardada').hidden = true;
+  await apresentarPecaRecuperada(peca).catch(() => {});
+  await registrarApresentacaoEstavelPeca().catch(() => {});
+});
+$('btn-peca-guardada-relatorio')?.addEventListener('click', async () => {
+  const peca = await carregarPecaGuardadaParaAcao();
+  if (!peca) return;
+  await compartilharRelatorioRender();
+});
+$('btn-peca-guardada-descartar')?.addEventListener('click', async () => {
+  if (!confirm('Descartar a peça concluída guardada? ' +
+      'O vídeo guardado sai do armazenamento do aplicativo.')) return;
+  await descartarPecaConcluida().catch(() => {});
+  $('cartao-peca-guardada').hidden = true;
+  statusRender('Peça guardada descartada.');
+});
 $('btn-relatorio-render').addEventListener('click', compartilharRelatorioRender);
 
 // Superfície de conferência automatizada do núcleo, sem efeito na

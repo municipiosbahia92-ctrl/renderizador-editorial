@@ -978,7 +978,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.11');
+  assert.equal(VERSAO_APLICATIVO, '0.11.12');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2646,17 +2646,17 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.11');
+  assert.equal(VERSAO_APLICATIVO, '0.11.12');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.11' });
+    { versao: '0.11.12' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.11/, nome);
+    assert.match(conteudo, /0\.11\.12/, nome);
     assert.doesNotMatch(conteudo, /0\.11\.6/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.11/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.11/);
+    /renderizador-editorial-v0\.11\.12/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.12/);
 });
 
 
@@ -2678,7 +2678,7 @@ test('instrumentação da etapa 1 separa parede, exclusivo, acumulado e espera',
   assert.equal(resumo.identificacao,
     IDENTIFICACAO_INSTRUMENTACAO_ETAPA1);
   assert.equal(resumo.versaoOrigem, '0.11.1');
-  assert.equal(VERSAO_APLICATIVO, '0.11.11');
+  assert.equal(VERSAO_APLICATIVO, '0.11.12');
   assert.equal(resumo.tempoParedeMs, 700);
   assert.equal(resumo.tempoExclusivoMs, 600);
   assert.equal(resumo.ociosidadeOuOutroMs, 100);
@@ -3172,7 +3172,7 @@ test('histórico com prova: relatório completo, tamanhos e tentativa superada',
   registro = aplicarTentativaHistorico(registro, 'falha',
     new Date('2026-12-30T23:34:05.000Z'), 'full-hd');
   assert.equal(registro.ultimaTentativa.estado, 'falha');
-  const relatorio = { versao: '0.11.11', conferenciaAprovada: true,
+  const relatorio = { versao: '0.11.12', conferenciaAprovada: true,
     defeitos: [],
     arquivo: { nome: 'video.mp4', bytes: 363712682 },
     entregaArquivo: { bytesMontados: 363712682,
@@ -3371,4 +3371,114 @@ test('memória do salvamento: peça concluída recuperada sem renderizar de novo
   assert.match(ausente.defeitos[0].item, /recuperação/);
   await descartarPecaConcluida();
   assert.equal(await lerPecaConcluida(), null);
+});
+
+test('recuperação estável: relatório leve, sem bytes de mídia no JSON', async () => {
+  const { enxugarRelatorio, aplicarRenderizacaoHistorico } =
+    await import('../nucleo.js');
+  const capa = new Uint8Array(208732).fill(7);
+  const relatorio = { versao: VERSAO_APLICATIVO,
+    conferenciaAprovada: true, defeitos: [],
+    pacote: { manchete: 'Peça grande', slug: 'peca-grande',
+      hashPacote: 'hash-grande' },
+    especificacoes: { metadados: { capas: [
+      { tipo: 'image/jpeg', bytes: capa.length, conteudo: capa }] } },
+    metadados: { lidosDoArquivo: { capas: [
+      { tipo: 'image/jpeg', bytes: capa.length,
+        conteudo: Object.fromEntries(
+          [...capa.slice(0, 200)].map((b, i) => [i, b])) }] } },
+    entregaArquivo: { bytesMontados: 1155320508,
+      tamanhoEntregue: 1155320508, tamanhoFechado: true } };
+  const leve = enxugarRelatorio(relatorio);
+  assert.equal(leve.especificacoes.metadados.capas[0].conteudo,
+    undefined);
+  assert.equal(leve.especificacoes.metadados.capas[0]
+    .conteudoConferido, true);
+  assert.equal(leve.especificacoes.metadados.capas[0].bytes, 208732);
+  assert.equal(leve.metadados.lidosDoArquivo.capas[0].conteudo,
+    undefined);
+  assert.ok(JSON.stringify(leve).length < 4000);
+  const registro = aplicarRenderizacaoHistorico(
+    { id: 'hash-grande', ultimaTentativa: null }, relatorio,
+    { name: 'video-peca-grande.mp4', size: 1155320508 });
+  assert.ok(JSON.stringify(
+    registro.ultimaRenderizacao.relatorioCompleto).length < 4000);
+});
+
+test('recuperação estável: queda não vira laço, abertura manual nomeada', async () => {
+  const { obterRaizArmazenamento, guardarPecaConcluida,
+    lerResumoPecaConcluida, decidirAberturaPecaGuardada,
+    registrarInicioApresentacaoPeca, registrarApresentacaoEstavelPeca,
+    registrarInicioSalvamentoPeca, registrarFimSalvamentoPeca,
+    lerPecaConcluida, descartarPecaConcluida,
+    NOME_PECA_CONCLUIDA } = await import('../nucleo.js');
+  const raiz = await obterRaizArmazenamento();
+  const saida = await raiz.getDirectoryHandle('saida', { create: true });
+  const relatorio = { versao: VERSAO_APLICATIVO, defeitos: [],
+    conferenciaAprovada: true,
+    pacote: { manchete: 'Peça estável', slug: 'peca-estavel',
+      hashPacote: 'hash-estavel' },
+    preset: { nome: '4K' },
+    especificacoes: { duracaoSegundos: 229.5, metadados: { capas: [
+      { tipo: 'image/jpeg', bytes: 3,
+        conteudo: new Uint8Array([1, 2, 3]) }] } },
+    entregaArquivo: { bytesMontados: 5, tamanhoEntregue: 5,
+      tamanhoFechado: true } };
+  const handle = await saida.getFileHandle('video-peca-estavel.mp4',
+    { create: true });
+  const escrita = await handle.createWritable();
+  await escrita.write(new Uint8Array([1, 2, 3, 4, 5]));
+  await escrita.close();
+  await guardarPecaConcluida({ nomeArquivo: 'video-peca-estavel.mp4',
+    tamanhoMontado: 5, relatorio });
+  // Abertura lê só o resumo pequeno e decide apresentar uma vez.
+  let resumo = await lerResumoPecaConcluida();
+  assert.equal(resumo.manchete, 'Peça estável');
+  assert.equal(resumo.relatorio, undefined);
+  assert.equal(decidirAberturaPecaGuardada(resumo).caminho,
+    'apresentar');
+  // Queda durante a apresentação: bandeira fica e a abertura
+  // seguinte é manual, sem repetir o caminho pesado.
+  await registrarInicioApresentacaoPeca();
+  resumo = await lerResumoPecaConcluida();
+  assert.equal(decidirAberturaPecaGuardada(resumo).caminho, 'manual');
+  assert.match(decidirAberturaPecaGuardada(resumo).motivo,
+    /recuperação anterior/);
+  await registrarApresentacaoEstavelPeca();
+  resumo = await lerResumoPecaConcluida();
+  assert.equal(decidirAberturaPecaGuardada(resumo).caminho,
+    'apresentar');
+  // Queda durante o salvamento: abertura seguinte manual, peça
+  // preservada e legível pelo toque.
+  await registrarInicioSalvamentoPeca();
+  resumo = await lerResumoPecaConcluida();
+  assert.equal(decidirAberturaPecaGuardada(resumo).caminho, 'manual');
+  assert.match(decidirAberturaPecaGuardada(resumo).motivo,
+    /salvamento anterior/);
+  const peca = await lerPecaConcluida();
+  assert.equal(peca.arquivo.size, 5);
+  assert.equal(peca.relatorio.especificacoes.metadados.capas[0]
+    .conteudo, undefined);
+  await registrarFimSalvamentoPeca();
+  resumo = await lerResumoPecaConcluida();
+  assert.equal(resumo.salvamentoEmCurso, false);
+  assert.equal(decidirAberturaPecaGuardada(resumo).caminho, 'manual');
+  // Marcador antigo migra uma vez, enxugado, e abre manual.
+  await descartarPecaConcluida();
+  const antigo = await saida.getFileHandle(NOME_PECA_CONCLUIDA,
+    { create: true });
+  const escritaAntiga = await antigo.createWritable();
+  await escritaAntiga.write(JSON.stringify({ versao: 1,
+    nomeArquivo: 'video-peca-estavel.mp4', tamanhoMontado: 5,
+    guardadaEm: '2026-12-31T03:25:51.000Z', relatorio }));
+  await escritaAntiga.close();
+  resumo = await lerResumoPecaConcluida();
+  assert.equal(resumo.migradaDeFormatoAntigo, true);
+  assert.equal(decidirAberturaPecaGuardada(resumo).caminho, 'manual');
+  const migrada = await lerPecaConcluida();
+  assert.equal(migrada.arquivo.size, 5);
+  assert.equal(migrada.relatorio.pacote.manchete, 'Peça estável');
+  await descartarPecaConcluida();
+  assert.equal(await lerResumoPecaConcluida(), null);
+  assert.equal(decidirAberturaPecaGuardada(null).caminho, 'nenhuma');
 });

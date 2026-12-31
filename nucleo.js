@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.11.11';
+export const VERSAO_APLICATIVO = '0.11.12';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -5623,7 +5623,8 @@ export async function conferirArquivoGerado(arquivo, esperado) {
         `${lidos.criadoEm || 'ausente'}, codificador ` +
         `${lidos.codificador || 'ausente'}.`,
     JSON.stringify({ ...lidos,
-      capas: lidos.capas || null,
+      capas: lidos.capas ? lidos.capas.map((capa) => ({
+        tipo: capa.tipo, bytes: capa.bytes })) : null,
       legenda: analise.legenda
         ? amostrasLegenda.map((a) => a.texto) : null,
       capitulos: analise.capitulos
@@ -6078,7 +6079,11 @@ export async function conferirArquivoGerado(arquivo, esperado) {
         largura: preset.largura, altura: preset.altura,
         faixaTaxaVideoMbps: [preset.taxaVideoMinimaMbps,
           preset.taxaVideoMaximaMbps] },
-      metadados: { ...lidos, idioma: audio.idioma === 'por'
+      metadados: { ...lidos,
+        capas: lidos.capas ? lidos.capas.map((capa) => ({
+          tipo: capa.tipo, bytes: capa.bytes,
+          conteudoConferido: true })) : null,
+        idioma: audio.idioma === 'por'
         ? 'pt-BR' : audio.idioma,
         ausentes: (metadadosEsperados && metadadosEsperados.ausentes) || [],
         legendaEmbutida: analise.legenda
@@ -6265,76 +6270,232 @@ export async function descartarRetomada() {
 // sai com o salvamento confirmado ou com uma renderização nova; a
 // limpeza da abertura preserva a saída enquanto ele existir.
 export const NOME_PECA_CONCLUIDA = 'peca-concluida.json';
-export async function guardarPecaConcluida({ nomeArquivo,
-  tamanhoMontado, relatorio } = {}) {
+export const NOME_RESUMO_PECA_CONCLUIDA = 'peca-concluida-resumo.json';
+export const NOME_RELATORIO_PECA_CONCLUIDA =
+  'peca-concluida-relatorio.json';
+
+// Relatório leve para guardar, exportar e reler: nenhum byte de mídia
+// viaja dentro do JSON. Conteúdo binário conferido (capas) entra só
+// como tipo, tamanho e conferência declarada — serializar os bytes
+// um a um inchava o relatório, o marcador da peça guardada e o
+// histórico, e reler esse peso a cada abertura derrubava a página
+// em ciclo no salvamento grande. A conferência byte a byte acontece
+// no arquivo, antes; o relatório guarda a prova, não a mídia.
+export function enxugarRelatorio(valor) {
+  if (valor == null || typeof valor !== 'object') return valor;
+  if (valor instanceof Uint8Array || valor instanceof ArrayBuffer) {
+    return { bytes: valor.byteLength ?? valor.length ?? 0,
+      conteudoConferido: true };
+  }
+  if (Array.isArray(valor)) return valor.map(enxugarRelatorio);
+  const saida = {};
+  for (const [chave, item] of Object.entries(valor)) {
+    if (chave === 'conteudo' &&
+        (item instanceof Uint8Array || item instanceof ArrayBuffer ||
+         (item && typeof item === 'object' && !Array.isArray(item) &&
+          Object.keys(item).length > 64 &&
+          Object.keys(item).every((k) => /^\d+$/.test(k))))) {
+      saida.conteudoConferido = true;
+      continue;
+    }
+    saida[chave] = enxugarRelatorio(item);
+  }
+  return saida;
+}
+
+async function escreverJsonSaida(nome, valor) {
   const pasta = await pastaSaidaArmazenamento(true);
   const handle = await comNovasTentativas(
-    () => pasta.getFileHandle(NOME_PECA_CONCLUIDA, { create: true }));
+    () => pasta.getFileHandle(nome, { create: true }));
   const escrita = await comNovasTentativas(() => handle.createWritable());
   try {
-    await escrita.write(JSON.stringify({ versao: 1, nomeArquivo,
-      tamanhoMontado, guardadaEm: new Date().toISOString(),
-      relatorio }));
+    await escrita.write(JSON.stringify(valor));
     await escrita.close();
   } catch (erro) {
     try { await escrita.abort(); } catch (_) { /* já encerrada */ }
     throw erro;
   }
-  return true;
 }
-async function lerMarcadorPecaConcluida() {
+async function lerJsonSaida(nome) {
   try {
     const pasta = await pastaSaidaArmazenamento(false);
-    const handle = await pasta.getFileHandle(NOME_PECA_CONCLUIDA);
-    const marcador = JSON.parse(await (await handle.getFile()).text());
-    if (!marcador || marcador.versao !== 1 ||
-        !marcador.nomeArquivo ||
-        !Number.isInteger(marcador.tamanhoMontado) ||
-        !marcador.relatorio) return null;
-    return marcador;
+    const handle = await pasta.getFileHandle(nome);
+    return JSON.parse(await (await handle.getFile()).text());
   } catch (_) { return null; }
 }
+function resumoPecaValido(resumo) {
+  return !!resumo && resumo.versao === 2 && !!resumo.nomeArquivo &&
+    Number.isInteger(resumo.tamanhoMontado);
+}
+function montarResumoPeca({ nomeArquivo, tamanhoMontado, relatorio,
+    guardadaEm, migradaDeFormatoAntigo = false }) {
+  const pacote = (relatorio && relatorio.pacote) || {};
+  const preset = (relatorio && relatorio.preset) || {};
+  return { versao: 2, nomeArquivo, tamanhoMontado,
+    guardadaEm: guardadaEm || new Date().toISOString(),
+    manchete: pacote.manchete || null, slug: pacote.slug || null,
+    hashPacote: pacote.hashPacote || null,
+    presetNome: preset.nome || null,
+    duracaoSegundos: (relatorio && relatorio.especificacoes &&
+      relatorio.especificacoes.duracaoSegundos) || null,
+    conferenciaAprovada: !!(relatorio && relatorio.conferenciaAprovada),
+    tentativasRecuperacao: 0,
+    apresentacaoEmCurso: false,
+    salvamentoEmCurso: false,
+    recuperacaoManual: !!migradaDeFormatoAntigo,
+    migradaDeFormatoAntigo: !!migradaDeFormatoAntigo };
+}
+export async function guardarPecaConcluida({ nomeArquivo,
+  tamanhoMontado, relatorio } = {}) {
+  const leve = enxugarRelatorio(relatorio);
+  await escreverJsonSaida(NOME_RELATORIO_PECA_CONCLUIDA, leve);
+  await escreverJsonSaida(NOME_RESUMO_PECA_CONCLUIDA,
+    montarResumoPeca({ nomeArquivo, tamanhoMontado, relatorio: leve }));
+  // Formato antigo sai: um só caminho vigente de recuperação.
+  try {
+    const pasta = await pastaSaidaArmazenamento(false);
+    await pasta.removeEntry(NOME_PECA_CONCLUIDA);
+  } catch (_) { /* sem marcador antigo */ }
+  return true;
+}
+// Migração do marcador antigo (relatório inteiro, com bytes de capa
+// serializados): lido uma única vez, enxugado e regravado no formato
+// leve. Peça migrada abre em estado manual estável: ela atravessou
+// uma queda ou uma atualização sem salvamento confirmado, e a
+// abertura seguinte não repete sozinha o caminho pesado.
+async function migrarMarcadorAntigoPeca() {
+  const marcador = await lerJsonSaida(NOME_PECA_CONCLUIDA);
+  if (!marcador || marcador.versao !== 1 || !marcador.nomeArquivo ||
+      !Number.isInteger(marcador.tamanhoMontado) ||
+      !marcador.relatorio) return null;
+  const leve = enxugarRelatorio(marcador.relatorio);
+  const resumo = montarResumoPeca({
+    nomeArquivo: marcador.nomeArquivo,
+    tamanhoMontado: marcador.tamanhoMontado, relatorio: leve,
+    guardadaEm: marcador.guardadaEm, migradaDeFormatoAntigo: true });
+  try {
+    await escreverJsonSaida(NOME_RELATORIO_PECA_CONCLUIDA, leve);
+    await escreverJsonSaida(NOME_RESUMO_PECA_CONCLUIDA, resumo);
+    const pasta = await pastaSaidaArmazenamento(false);
+    await pasta.removeEntry(NOME_PECA_CONCLUIDA);
+  } catch (_) { /* resumo em memória segue valendo nesta abertura */ }
+  return resumo;
+}
+// Resumo pequeno da peça guardada: é só ele que a abertura lê para
+// decidir o caminho, sem relatório, sem arquivo e sem preview.
+export async function lerResumoPecaConcluida() {
+  const resumo = await lerJsonSaida(NOME_RESUMO_PECA_CONCLUIDA);
+  if (resumoPecaValido(resumo)) return resumo;
+  return migrarMarcadorAntigoPeca();
+}
+async function atualizarResumoPecaConcluida(mudancas) {
+  const resumo = await lerResumoPecaConcluida();
+  if (!resumo) return null;
+  const novo = { ...resumo, ...mudancas };
+  try { await escreverJsonSaida(NOME_RESUMO_PECA_CONCLUIDA, novo); }
+  catch (_) { /* bandeira em memória; a peça segue guardada */ }
+  return novo;
+}
+// Decisão de abertura da peça guardada, pura e conferível: apresentar
+// a tela final sozinha só no caminho limpo, uma vez. Queda durante a
+// apresentação ou durante o salvamento, tentativas repetidas sem
+// estabilidade ou peça migrada abrem em estado manual estável, com a
+// peça preservada e o salvamento pelo toque do editor — nenhum laço
+// de recuperação, nenhuma tentativa automática em ciclo.
+export function decidirAberturaPecaGuardada(resumo) {
+  if (!resumoPecaValido(resumo)) return { caminho: 'nenhuma' };
+  if (resumo.salvamentoEmCurso) {
+    return { caminho: 'manual',
+      motivo: 'a página caiu durante o salvamento anterior' };
+  }
+  if (resumo.apresentacaoEmCurso) {
+    return { caminho: 'manual',
+      motivo: 'a página caiu durante a recuperação anterior' };
+  }
+  if ((resumo.tentativasRecuperacao || 0) >= 2) {
+    return { caminho: 'manual',
+      motivo: 'a recuperação automática já tentou sem estabilizar' };
+  }
+  if (resumo.recuperacaoManual) {
+    return { caminho: 'manual',
+      motivo: 'peça guardada aguardando o toque do editor' };
+  }
+  return { caminho: 'apresentar' };
+}
+// Bandeiras gravadas antes da atividade pesada e limpas quando ela
+// termina com a página viva: se a página cair no meio, a abertura
+// seguinte lê a bandeira e abre manual, em vez de repetir o caminho.
+export async function registrarInicioApresentacaoPeca() {
+  const resumo = await lerResumoPecaConcluida();
+  if (!resumo) return null;
+  return atualizarResumoPecaConcluida({
+    apresentacaoEmCurso: true,
+    tentativasRecuperacao: (resumo.tentativasRecuperacao || 0) + 1 });
+}
+export async function registrarApresentacaoEstavelPeca() {
+  return atualizarResumoPecaConcluida({
+    apresentacaoEmCurso: false, tentativasRecuperacao: 0,
+    recuperacaoManual: false });
+}
+export async function registrarInicioSalvamentoPeca() {
+  return atualizarResumoPecaConcluida({ salvamentoEmCurso: true });
+}
+export async function registrarFimSalvamentoPeca() {
+  return atualizarResumoPecaConcluida({ salvamentoEmCurso: false,
+    apresentacaoEmCurso: false, tentativasRecuperacao: 0,
+    recuperacaoManual: true });
+}
 export async function lerPecaConcluida() {
-  const marcador = await lerMarcadorPecaConcluida();
-  if (!marcador) return null;
-  const relatorio = marcador.relatorio;
+  const resumo = await lerResumoPecaConcluida();
+  if (!resumo) return null;
+  const relatorioGuardado =
+    await lerJsonSaida(NOME_RELATORIO_PECA_CONCLUIDA);
+  const relatorio = relatorioGuardado
+    ? enxugarRelatorio(relatorioGuardado) : null;
   let arquivo = null;
   try {
     const pasta = await pastaSaidaArmazenamento(false);
     arquivo = await (await pasta.getFileHandle(
-      marcador.nomeArquivo)).getFile();
+      resumo.nomeArquivo)).getFile();
   } catch (_) { arquivo = null; }
-  if (!arquivo) {
-    // Marcador sem arquivo é defeito nomeado, nunca perda
-    // silenciosa: o relatório volta e a tela nomeia o que falta.
+  if (!arquivo || !relatorio) {
+    // Resumo sem arquivo ou sem relatório é defeito nomeado, nunca
+    // perda silenciosa: o que existe volta e a tela nomeia o que falta.
     return { recuperada: true, recuperacaoFalhou: true,
-      arquivo: null, nomeArquivo: marcador.nomeArquivo, relatorio,
+      arquivo: null, nomeArquivo: resumo.nomeArquivo,
+      relatorio: relatorio || { pacote: {
+        manchete: resumo.manchete, slug: resumo.slug,
+        hashPacote: resumo.hashPacote }, defeitos: [] },
       defeitos: [defeito('recuperação da peça concluída',
-        'arquivo fechado ausente do armazenamento',
-        `${marcador.tamanhoMontado} bytes montados guardados`,
+        !arquivo ? 'arquivo fechado ausente do armazenamento'
+          : 'relatório guardado ausente do armazenamento',
+        `${resumo.tamanhoMontado} bytes montados guardados`,
         'renderizar a peça de novo')],
-      tamanhoMontado: marcador.tamanhoMontado,
-      entregaArquivo: relatorio.entregaArquivo || null,
-      defeitoLeituraTruncada: null, guardadaEm: marcador.guardadaEm };
+      tamanhoMontado: resumo.tamanhoMontado,
+      entregaArquivo: (relatorio && relatorio.entregaArquivo) || null,
+      defeitoLeituraTruncada: null, guardadaEm: resumo.guardadaEm,
+      resumo };
   }
-  const truncada = arquivo.size !== marcador.tamanhoMontado;
+  const truncada = arquivo.size !== resumo.tamanhoMontado;
   return { recuperada: true, recuperacaoFalhou: false,
-    arquivo, nomeArquivo: marcador.nomeArquivo, relatorio,
+    arquivo, nomeArquivo: resumo.nomeArquivo, relatorio,
     defeitos: relatorio.defeitos || [],
-    tamanhoMontado: marcador.tamanhoMontado,
+    tamanhoMontado: resumo.tamanhoMontado,
     entregaArquivo: relatorio.entregaArquivo || null,
     defeitoLeituraTruncada: truncada
       ? defeito('leitura truncada do arquivo fechado',
           `${arquivo.size} bytes entregues`,
-          `${marcador.tamanhoMontado} bytes montados`, ROTA_SERVIDOR)
+          `${resumo.tamanhoMontado} bytes montados`, ROTA_SERVIDOR)
       : null,
-    guardadaEm: marcador.guardadaEm };
+    guardadaEm: resumo.guardadaEm, resumo };
 }
 export async function descartarPecaConcluida() {
   try {
     const pasta = await pastaSaidaArmazenamento(false);
-    try { await pasta.removeEntry(NOME_PECA_CONCLUIDA); }
-    catch (_) { /* sem marcador */ }
+    for (const nome of [NOME_RESUMO_PECA_CONCLUIDA,
+        NOME_RELATORIO_PECA_CONCLUIDA, NOME_PECA_CONCLUIDA]) {
+      try { await pasta.removeEntry(nome); } catch (_) { /* ausente */ }
+    }
     return true;
   } catch (_) { return false; }
 }
@@ -8244,7 +8405,7 @@ export async function limparSaidasAnteriores() {
     // Peça concluída guardada também preserva a saída: é dela que
     // a tela final é recuperada ao reabrir, com o salvamento
     // disponível sem renderizar de novo.
-    if (await lerMarcadorPecaConcluida()) return false;
+    if (await lerResumoPecaConcluida()) return false;
     const raiz = await obterRaizArmazenamento();
     await comNovasTentativas(
       () => raiz.removeEntry('saida', { recursive: true }), 2);
@@ -8314,7 +8475,10 @@ export function normalizarRegistroHistorico(registro) {
 function relatorioCompletoHistorico(relatorio, arquivo) {
   if (!relatorio) return null;
   let copia;
-  try { copia = JSON.parse(JSON.stringify(relatorio)); }
+  try { copia = enxugarRelatorio(
+    JSON.parse(JSON.stringify(relatorio, (chave, valor) =>
+      valor instanceof Uint8Array || valor instanceof ArrayBuffer
+        ? undefined : valor))); }
   catch (_) { return null; }
   copia.defeitos = deduplicarDefeitos(copia.defeitos || []);
   const entrega = copia.entregaArquivo || {};
@@ -8481,7 +8645,8 @@ export function aplicarSalvamentoHistorico(registro,
   const quando = agora instanceof Date ? agora.toISOString() : String(agora);
   const ultima = registro.ultimaRenderizacao;
   const relatorioCompleto = ultima.relatorioCompleto
-    ? JSON.parse(JSON.stringify(ultima.relatorioCompleto)) : null;
+    ? enxugarRelatorio(JSON.parse(
+        JSON.stringify(ultima.relatorioCompleto))) : null;
   if (relatorioCompleto) {
     relatorioCompleto.entregaArquivo = {
       ...(relatorioCompleto.entregaArquivo || {}),
