@@ -6,7 +6,7 @@
 // SHA-256, demux MP4 e a linha do tempo são lidos aqui, e o aparelho
 // fornece DecompressionStream, OPFS, Canvas e WebCodecs.
 
-export const VERSAO_APLICATIVO = '0.11.6';
+export const VERSAO_APLICATIVO = '0.11.7';
 export const FORMATO_PACOTE = 'pacote-render-celular';
 export const VERSAO_FORMATO = '1.3';
 // Lista fechada das versões do formato do pacote que esta versão do
@@ -4885,9 +4885,18 @@ export async function analisarMp4CompletoArquivo(arquivo) {
   for (const trilha of analise.trilhas) {
     if (trilha.manipulador !== 'text') continue;
     trilha.amostrasTexto = [];
+    trilha.deslocamentosForaDoArquivo = [];
     let cursor = 0;
     for (let i = 0; i < trilha.totalAmostras; i++) {
       const inicio = trilha.deslocamentos[i];
+      // Deslocamento declarado além do tamanho do arquivo é leitura
+      // truncada nomeada: a amostra não alcançada nunca reprova o
+      // conteúdo da legenda ou dos capítulos.
+      if (inicio < 0 || inicio + trilha.tamanhos[i] > arquivo.size) {
+        trilha.deslocamentosForaDoArquivo.push(
+          { indice: i, deslocamento: inicio,
+            tamanho: trilha.tamanhos[i], bytesArquivo: arquivo.size });
+      }
       const bytes = await lerFatia(arquivo, inicio,
         inicio + trilha.tamanhos[i]);
       const comprimento = bytes.length >= 2
@@ -5153,6 +5162,55 @@ async function aguardarFila(codificador, limite, sinal) {
   }
 }
 
+// Entrega do arquivo fechado com tamanho conferido: o tamanho do
+// arquivo entregue igual aos bytes montados governa conferência e
+// salvamento. Tamanho divergente dispara releitura do arquivo
+// fechado, com espera curta entre leituras, até o tamanho fechar;
+// persistindo a divergência, a remontagem a partir das partes
+// preservadas repete a entrega sem recodificar, e a divergência que
+// permanece nasce como defeito nomeado de leitura truncada do
+// arquivo fechado, com os dois tamanhos declarados.
+export async function entregarArquivoFechado(lerArquivo, bytesMontados,
+    opcoes = {}) {
+  const limiteLeituras = opcoes.limiteLeituras || 6;
+  const aguardar = opcoes.esperar || esperar;
+  let arquivo = null;
+  let leituras = 0;
+  let remontagens = 0;
+  const lerAteFechar = async () => {
+    for (let tentativa = 0; tentativa < limiteLeituras; tentativa++) {
+      arquivo = await lerArquivo();
+      leituras++;
+      if (arquivo && arquivo.size === bytesMontados) return true;
+      if (tentativa + 1 < limiteLeituras) {
+        if (opcoes.aoRelendo) {
+          opcoes.aoRelendo({ leituras,
+            tamanhoEntregue: arquivo ? arquivo.size : 0, bytesMontados });
+        }
+        await aguardar(Math.min(2000, 250 * 2 ** tentativa));
+      }
+    }
+    return !!(arquivo && arquivo.size === bytesMontados);
+  };
+  let fechou = await lerAteFechar();
+  if (!fechou && opcoes.remontar) {
+    remontagens++;
+    if (opcoes.aoRemontando) {
+      opcoes.aoRemontando({ tamanhoEntregue: arquivo ? arquivo.size : 0,
+        bytesMontados });
+    }
+    await opcoes.remontar();
+    fechou = await lerAteFechar();
+  }
+  const tamanhoEntregue = arquivo ? arquivo.size : 0;
+  return { arquivo, bytesMontados, tamanhoEntregue, leituras,
+    remontagens, tamanhoFechado: fechou,
+    defeitoLeituraTruncada: fechou ? null
+      : defeito('leitura truncada do arquivo fechado',
+          `${tamanhoEntregue} bytes entregues`,
+          `${bytesMontados} bytes montados`, ROTA_SERVIDOR) };
+}
+
 // Conferência do arquivo gerado, lido de volta: especificações
 // medidas contra os valores vigentes, com defeito nomeado e rota,
 // e identidade dos dois canais medida decodificando o início do AAC.
@@ -5406,15 +5464,57 @@ export async function conferirArquivoGerado(arquivo, esperado) {
         'criação e codificador real'
       : 'autor, título, descrição, data única e codificador gravados');
 
+  // Deslocamento declarado de legenda e capítulos dentro do
+  // tamanho do arquivo: além do tamanho, o defeito nomeado é a
+  // leitura truncada do arquivo fechado.
+  const deslocamentosFora = [analise.legenda, analise.capitulos]
+    .filter(Boolean)
+    .flatMap((trilha) => (trilha.deslocamentosForaDoArquivo || [])
+      .map((d) => ({ trilha: trilha.nome, ...d })));
+  if (deslocamentosFora.length) {
+    conferir('leitura-truncada-texto',
+      'leitura truncada do arquivo fechado', false,
+      `Deslocamento declarado de legenda/capítulos além dos ` +
+        `${arquivo.size.toLocaleString('pt-BR')} bytes do arquivo.`,
+      JSON.stringify(deslocamentosFora),
+      'deslocamentos declarados dentro do tamanho do arquivo');
+  }
   let identidade = null;
   if (typeof AudioDecoder !== 'undefined') {
     identidade = await medirIdentidadeCanais(arquivo, audio).catch((erro) => ({ erro: String(erro.message || erro) }));
     if (identidade && !identidade.erro) {
+      // Áudio medido em amostras reais do início, do meio e do fim
+      // da trilha: amostras acima de zero com nível de sinal nos
+      // três trechos; zero amostras reprova com defeito nomeado.
+      const trechos = identidade.trechos || [];
+      const trechosSemAmostras = trechos
+        .filter((trecho) => !(trecho.amostrasMedidas > 0) ||
+          !(trecho.rmsSinal > 0.0001))
+        .map((trecho) => trecho.nome);
+      conferir('audio-amostras', 'Áudio em amostras reais',
+        trechos.length === 3 && trechosSemAmostras.length === 0,
+        trechos.map((trecho) =>
+          `${trecho.nome}: ${trecho.amostrasMedidas.toLocaleString('pt-BR')} ` +
+          `amostras, RMS ${trecho.rmsSinal.toFixed(4).replace('.', ',')}`)
+          .join(' · '),
+        trechosSemAmostras.length
+          ? `sem amostras medidas com sinal em: ${trechosSemAmostras.join(', ')}`
+          : `${identidade.amostrasMedidas} amostras medidas`,
+        'amostras reais com sinal no início, no meio e no fim da trilha');
       conferir('dual-mono', 'Canais idênticos',
-        identidade.diferencaRmsRelativa <= 0.01,
-        `Diferença RMS ${(identidade.diferencaRmsRelativa * 100).toFixed(3).replace('.', ',')}%`,
-        `${(identidade.diferencaRmsRelativa * 100).toFixed(3)}%`, 'até 1%');
+        identidade.amostrasMedidas > 0 &&
+          identidade.diferencaRmsRelativa <= 0.01,
+        `Diferença RMS ${(identidade.diferencaRmsRelativa * 100).toFixed(3).replace('.', ',')}% ` +
+          `em ${identidade.amostrasMedidas.toLocaleString('pt-BR')} amostras`,
+        identidade.amostrasMedidas > 0
+          ? `${(identidade.diferencaRmsRelativa * 100).toFixed(3)}%`
+          : '0 amostras medidas',
+        'até 1% medido sobre amostras reais');
     } else {
+      conferir('audio-amostras', 'Áudio em amostras reais', false,
+        `Medição não concluída: ${identidade ? identidade.erro : 'indisponível'}.`,
+        identidade ? identidade.erro : 'indisponível',
+        'amostras reais com sinal no início, no meio e no fim da trilha');
       conferir('dual-mono', 'Canais idênticos', false,
         `Medição não concluída: ${identidade ? identidade.erro : 'indisponível'}.`,
         identidade ? identidade.erro : 'indisponível', 'medição dos dois canais');
@@ -5465,55 +5565,89 @@ export async function conferirArquivoGerado(arquivo, esperado) {
     } };
 }
 async function medirIdentidadeCanais(arquivo, audio) {
-  const limite = Math.min(audio.totalAmostras, 94); // cerca de 2 s
+  // Amostras reais decodificadas de três trechos declarados da
+  // trilha — início, meio e fim, cerca de 2 s cada — com amostras
+  // medidas e nível de sinal por trecho, e a identidade dos canais
+  // medida sobre o conjunto. Amostra declarada além do tamanho do
+  // arquivo não é alcançada pela leitura e o trecho volta sem
+  // amostras medidas, para a conferência reprovar nomeando.
+  const porTrecho = 94; // cerca de 2 s de AAC por trecho
+  const total = audio.totalAmostras || 0;
+  const inicios = total
+    ? [0, Math.max(0, Math.floor(total / 2) - Math.floor(porTrecho / 2)),
+        Math.max(0, total - porTrecho)]
+    : [0, 0, 0];
+  const nomes = ['início', 'meio', 'fim'];
+  const trechos = [];
   let somaQuadradosSinal = 0;
   let somaQuadradosDiferenca = 0;
   let amostrasMedidas = 0;
-  let erro = null;
-  const decodificador = new AudioDecoder({
-    output: (dados) => {
+  for (let t = 0; t < 3; t++) {
+    const inicioAmostra = inicios[t];
+    const limite = Math.min(porTrecho, total - inicioAmostra);
+    let somaTrecho = 0;
+    let amostrasTrecho = 0;
+    let erro = null;
+    if (limite > 0) {
+      const decodificador = new AudioDecoder({
+        output: (dados) => {
+          try {
+            const quadros = dados.numberOfFrames;
+            const esquerdo = new Float32Array(quadros);
+            const direito = new Float32Array(quadros);
+            dados.copyTo(esquerdo, { planeIndex: 0, format: 'f32-planar' });
+            dados.copyTo(direito, { planeIndex: 1, format: 'f32-planar' });
+            for (let i = 0; i < quadros; i++) {
+              somaTrecho += esquerdo[i] * esquerdo[i];
+              somaQuadradosSinal += esquerdo[i] * esquerdo[i];
+              const diferenca = esquerdo[i] - direito[i];
+              somaQuadradosDiferenca += diferenca * diferenca;
+            }
+            amostrasTrecho += quadros;
+            amostrasMedidas += quadros;
+          } catch (e) { erro = erro || e; }
+          dados.close();
+        },
+        error: (e) => { erro = erro || e; },
+      });
+      decodificador.configure({ codec: 'mp4a.40.2',
+        sampleRate: AMOSTRAGEM_AUDIO, numberOfChannels: 2,
+        description: new Uint8Array([0x11, 0x90]) });
+      const inicioBytes = audio.deslocamentos[inicioAmostra];
+      const fimBytes = audio.deslocamentos[inicioAmostra + limite - 1] +
+        audio.tamanhos[inicioAmostra + limite - 1];
+      const trecho = inicioBytes < arquivo.size
+        ? await lerFatia(arquivo, inicioBytes,
+            Math.min(fimBytes, arquivo.size))
+        : new Uint8Array(0);
       try {
-        const quadros = dados.numberOfFrames;
-        const esquerdo = new Float32Array(quadros);
-        const direito = new Float32Array(quadros);
-        dados.copyTo(esquerdo, { planeIndex: 0, format: 'f32-planar' });
-        dados.copyTo(direito, { planeIndex: 1, format: 'f32-planar' });
-        for (let i = 0; i < quadros; i++) {
-          somaQuadradosSinal += esquerdo[i] * esquerdo[i];
-          const diferenca = esquerdo[i] - direito[i];
-          somaQuadradosDiferenca += diferenca * diferenca;
+        for (let i = 0; i < limite; i++) {
+          const indice = inicioAmostra + i;
+          const desloc = audio.deslocamentos[indice] - inicioBytes;
+          if (desloc < 0 || desloc + audio.tamanhos[indice] > trecho.length) {
+            continue;
+          }
+          decodificador.decode(new EncodedAudioChunk({
+            type: 'key',
+            timestamp: Math.round(indice * 1024 * 1000000 / AMOSTRAGEM_AUDIO),
+            data: trecho.subarray(desloc, desloc + audio.tamanhos[indice]) }));
+          if (decodificador.decodeQueueSize > 16) await esperar(2);
         }
-        amostrasMedidas += quadros;
-      } catch (e) { erro = erro || e; }
-      dados.close();
-    },
-    error: (e) => { erro = erro || e; },
-  });
-  decodificador.configure({ codec: 'mp4a.40.2', sampleRate: AMOSTRAGEM_AUDIO,
-    numberOfChannels: 2, description: new Uint8Array([0x11, 0x90]) });
-  // Uma leitura do trecho inicial inteiro serve todas as amostras
-  // medidas, em vez de uma leitura por amostra AAC.
-  const inicioTrecho = limite ? audio.deslocamentos[0] : 0;
-  const fimTrecho = limite
-    ? audio.deslocamentos[limite - 1] + audio.tamanhos[limite - 1] : 0;
-  const trecho = limite ? await lerFatia(arquivo, inicioTrecho, fimTrecho)
-    : new Uint8Array(0);
-  try {
-    for (let i = 0; i < limite; i++) {
-      const desloc = audio.deslocamentos[i] - inicioTrecho;
-      decodificador.decode(new EncodedAudioChunk({
-        type: 'key', timestamp: Math.round(i * 1024 * 1000000 / AMOSTRAGEM_AUDIO),
-        data: trecho.subarray(desloc, desloc + audio.tamanhos[i]) }));
-      if (decodificador.decodeQueueSize > 16) await esperar(2);
+        await decodificador.flush();
+      } finally {
+        decodificador.close();
+      }
+      if (erro) throw erro;
     }
-    await decodificador.flush();
-  } finally {
-    decodificador.close();
+    trechos.push({ nome: nomes[t], amostrasMedidas: amostrasTrecho,
+      rmsSinal: amostrasTrecho
+        ? Math.sqrt(somaTrecho / amostrasTrecho) : 0 });
   }
-  if (erro) throw erro;
-  const rmsSinal = amostrasMedidas ? Math.sqrt(somaQuadradosSinal / amostrasMedidas) : 0;
-  const rmsDiferenca = amostrasMedidas ? Math.sqrt(somaQuadradosDiferenca / amostrasMedidas) : 0;
-  return { amostrasMedidas, rmsSinal, rmsDiferenca,
+  const rmsSinal = amostrasMedidas
+    ? Math.sqrt(somaQuadradosSinal / amostrasMedidas) : 0;
+  const rmsDiferenca = amostrasMedidas
+    ? Math.sqrt(somaQuadradosDiferenca / amostrasMedidas) : 0;
+  return { amostrasMedidas, rmsSinal, rmsDiferenca, trechos,
     diferencaRmsRelativa: rmsSinal > 0 ? rmsDiferenca / rmsSinal : 0 };
 }
 
@@ -7122,34 +7256,52 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
       instrumentacao.iniciarFase('montagemArquivo');
     const inicioMontagemArquivo = performance.now();
     montagemInstrumentacao.partes = partes.length;
-    try { await pastaSaida.removeEntry(nomeInterno); } catch (_) { /* arquivo novo */ }
-    handleFinal = await comNovasTentativas(
-      () => pastaSaida.getFileHandle(nomeInterno, { create: true }));
-    escritaFinal = await comNovasTentativas(() => handleFinal.createWritable());
-    let posicaoFinal = 0;
-    for (const parte of partes) {
-      const arquivoParte = await (await pastaPartes.getFileHandle(parte.nome)).getFile();
-      for (let desloc = 0; desloc < arquivoParte.size; desloc += 1024 * 1024) {
-        const trecho = await lerFatia(arquivoParte, desloc,
-          Math.min(arquivoParte.size, desloc + 1024 * 1024));
-        montagemInstrumentacao.operacoesLeitura++;
-        montagemInstrumentacao.bytesLidos += trecho.length;
-        await comNovasTentativas(() => escritaFinal.write(
-          { type: 'write', position: posicaoFinal, data: trecho }));
-        montagemInstrumentacao.operacoesEscritaTrechos++;
-        montagemInstrumentacao.bytesEscritosTrechos += trecho.length;
-        posicaoFinal += trecho.length;
+    // Montagem do arquivo final a partir das partes preservadas, em
+    // fluxo. As escritas do fecho — amostras de texto, cabeçalho do
+    // mdat e moov — ficam registradas para a remontagem repetir o
+    // mesmo arquivo a partir das partes, sem recodificar vídeo nem
+    // áudio, quando a entrega do arquivo fechado não fechar o
+    // tamanho montado.
+    const escritasFecho = [];
+    const montarArquivoFinal = async (remontagem = false) => {
+      try { await pastaSaida.removeEntry(nomeInterno); } catch (_) { /* arquivo novo */ }
+      handleFinal = await comNovasTentativas(
+        () => pastaSaida.getFileHandle(nomeInterno, { create: true }));
+      escritaFinal = await comNovasTentativas(() => handleFinal.createWritable());
+      let posicaoFinal = 0;
+      for (const parte of partes) {
+        const arquivoParte = await (await pastaPartes.getFileHandle(parte.nome)).getFile();
+        for (let desloc = 0; desloc < arquivoParte.size; desloc += 1024 * 1024) {
+          const trecho = await lerFatia(arquivoParte, desloc,
+            Math.min(arquivoParte.size, desloc + 1024 * 1024));
+          montagemInstrumentacao.operacoesLeitura++;
+          montagemInstrumentacao.bytesLidos += trecho.length;
+          await comNovasTentativas(() => escritaFinal.write(
+            { type: 'write', position: posicaoFinal, data: trecho }));
+          montagemInstrumentacao.operacoesEscritaTrechos++;
+          montagemInstrumentacao.bytesEscritosTrechos += trecho.length;
+          posicaoFinal += trecho.length;
+        }
       }
-    }
-    montador.escrever = async (posicao, bytes) => {
-      await comNovasTentativas(() => escritaFinal.write(
-        { type: 'write', position: posicao, data: bytes }));
+      if (!remontagem) {
+        montador.escrever = async (posicao, bytes) => {
+          escritasFecho.push([posicao, bytes.slice()]);
+          await comNovasTentativas(() => escritaFinal.write(
+            { type: 'write', position: posicao, data: bytes }));
+        };
+        montagemFinal = await montador.finalizar(totalQuadros);
+      } else {
+        for (const [posicao, bytes] of escritasFecho) {
+          await comNovasTentativas(() => escritaFinal.write(
+            { type: 'write', position: posicao, data: bytes }));
+        }
+      }
+      await escritaFinal.close();
+      escritaFinal = null;
+      arquivoFinalizado = true;
+      return montagemFinal;
     };
-    const montagem = await montador.finalizar(totalQuadros);
-    montagemFinal = montagem;
-    await escritaFinal.close();
-    escritaFinal = null;
-    arquivoFinalizado = true;
+    const montagem = await montarArquivoFinal(false);
     desempenho.montagemArquivoMs = Math.round(
       performance.now() - inicioMontagemArquivo);
     encerrarFaseMontagem();
@@ -7178,10 +7330,51 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     progresso('conferindo', totalQuadros, 0.99);
     const encerrarFaseConferencia =
       instrumentacao.iniciarFase('conferenciaArquivo');
-    const arquivo = await handleFinal.getFile();
-    const conferencia = await conferirArquivoGerado(arquivo,
-      { duracaoQuadros: totalQuadros, preset,
-        metadados: metadadosArquivo });
+    // Entrega do arquivo fechado com tamanho conferido: relendo o
+    // arquivo final até o tamanho fechar com os bytes montados e,
+    // persistindo a divergência, remontando a partir das partes
+    // preservadas sem recodificar. A conferência recebe somente o
+    // arquivo inteiro, ou o defeito nomeado de leitura truncada no
+    // lugar das reprovações de conteúdo não alcançado.
+    const entrega = await entregarArquivoFechado(
+      () => handleFinal.getFile(), montagem.bytesArquivo, {
+        remontar: () => montarArquivoFinal(true) });
+    const arquivo = entrega.arquivo;
+    relatorio.entregaArquivo = {
+      bytesMontados: entrega.bytesMontados,
+      tamanhoEntregue: entrega.tamanhoEntregue,
+      leituras: entrega.leituras,
+      remontagens: entrega.remontagens,
+      tamanhoFechado: entrega.tamanhoFechado };
+    const conferencia = entrega.defeitoLeituraTruncada
+      ? { conferencias: [{ id: 'leitura-truncada',
+            titulo: 'leitura truncada do arquivo fechado', ok: false,
+            detalhe: `${entrega.tamanhoEntregue.toLocaleString('pt-BR')} ` +
+              `bytes entregues, ${entrega.bytesMontados.toLocaleString('pt-BR')} ` +
+              'bytes montados. O salvamento permanece bloqueado.' }],
+          defeitos: [entrega.defeitoLeituraTruncada],
+          identidade: null,
+          especificacoes: {
+            bytesArquivo: entrega.tamanhoEntregue,
+            duracaoSegundos: totalQuadros / QUADROS_POR_SEGUNDO,
+            preset: { id: preset.id, nome: preset.nome,
+              largura: preset.largura, altura: preset.altura,
+              faixaTaxaVideoMbps: [preset.taxaVideoMinimaMbps,
+                preset.taxaVideoMaximaMbps] },
+            metadados: {},
+            video: { formato: 'avc1', codec: null, perfil: null,
+              nivel: null, largura: preset.largura,
+              altura: preset.altura,
+              quadrosPorSegundo: QUADROS_POR_SEGUNDO,
+              quadros: totalQuadros, quadrosChave: 0, taxaMbps: 0,
+              taxaDeclaradaMbps: null, taxaMaximaDeclaradaMbps: null },
+            audio: { formato: 'mp4a', canais: 2,
+              amostragemHz: AMOSTRAGEM_AUDIO, amostrasAac: 0,
+              taxaKbps: 0, taxaDeclaradaKbps: null, idioma: null,
+              primingAmostras: 0 } } }
+      : await conferirArquivoGerado(arquivo,
+          { duracaoQuadros: totalQuadros, preset,
+            metadados: metadadosArquivo });
     encerrarFaseConferencia();
     anexarInstrumentacaoEtapa1();
     relatorio.conferencias = conferencia.conferencias;
@@ -7221,11 +7414,16 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
     relatorio.conferenciaAprovada = conferencia.defeitos.length === 0;
     relatorio.renderizacao.aparelho = await monitorAparelho.finalizar(
       totalQuadros, relatorio.renderizacao.tempoMs);
-    // Peça entregue: o ponto guardado cumpriu o papel e sai, com
-    // as partes, para não pesar no contêiner do aplicativo.
-    await descartarRetomada();
+    // Peça entregue com o tamanho fechado: o ponto guardado cumpriu
+    // o papel e sai, com as partes, para não pesar no contêiner do
+    // aplicativo. Leitura truncada preserva ponto e partes.
+    if (entrega.tamanhoFechado) await descartarRetomada();
     progresso('concluido', totalQuadros, 1);
-    return { arquivo, nomeArquivo, relatorio, defeitos: conferencia.defeitos };
+    return { arquivo, nomeArquivo, relatorio,
+      defeitos: conferencia.defeitos,
+      tamanhoMontado: montagem.bytesArquivo,
+      entregaArquivo: relatorio.entregaArquivo,
+      defeitoLeituraTruncada: entrega.defeitoLeituraTruncada };
   } catch (erro) {
     try { codificadorVideo.close(); } catch (_) { /* já fechado */ }
     try { codificadorAudio.close(); } catch (_) { /* já fechado */ }
@@ -7262,9 +7460,16 @@ export async function renderizarPacote(pacote, renderizador, opcoes = {}) {
         anexarTrechosECenasRelatorio();
         anexarInstrumentacaoEtapa1();
         relatorio.renderizacao.aparelho = monitorAparelho.encerrar();
-        await descartarRetomada();
+        const tamanhoMontado = montagemFinal
+          ? montagemFinal.bytesArquivo : arquivo.size;
+        if (arquivo.size === tamanhoMontado) await descartarRetomada();
         progresso('concluido', totalQuadros, 1);
-        return { arquivo, nomeArquivo, relatorio, defeitos: erro.defeitos };
+        return { arquivo, nomeArquivo, relatorio, defeitos: erro.defeitos,
+          tamanhoMontado,
+          defeitoLeituraTruncada: arquivo.size === tamanhoMontado ? null
+            : defeito('leitura truncada do arquivo fechado',
+                `${arquivo.size} bytes entregues`,
+                `${tamanhoMontado} bytes montados`, ROTA_SERVIDOR) };
       } catch (_) { /* sem leitura do arquivo, o erro original segue */ }
     }
     try { await pastaSaida.removeEntry(nomeInterno); } catch (_) { /* arquivo parcial já removido */ }

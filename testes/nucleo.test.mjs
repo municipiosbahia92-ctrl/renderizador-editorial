@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   MontadorMp4, Sha256, analisarCabecalhoWav, analisarEntradasCentrais,
-  analisarMoovCompleto, caminhoSeguro, conferirArquivoGerado,
+  analisarMoovCompleto, analisarMp4CompletoArquivo, caminhoSeguro,
+  conferirArquivoGerado, entregarArquivoFechado,
   configuracoesAudioCandidatas, configuracoesVideoCandidatas, hashPacote,
   movimentoCamada, opacidadeCamada, quadrosDeclarados, retanguloCover,
   TEXTOS_PACOTE, montarMetadadosArquivo, sha256Texto,
@@ -106,7 +107,10 @@ async function montarMp4Sintetico({ quadros = 90, ordemApresentacao = null,
   const criadoEm = '2026-12-23T22:00:00.000Z';
   const metadados = montarMetadadosArquivo(
     { autor: 'Municípios Bahia', titulo: 'Manchete sintética',
-      descricao: 'Descrição factual da pauta sintética.' },
+      descricao: 'Descrição factual da pauta sintética.',
+      legendaEmbutida: { idioma: 'pt-BR', frases: [
+        { inicio: 0, fim: 1, texto: 'Frase sintética.' }] },
+      capitulos: [{ inicio: 0, fim: quadros / 30, nome: 'Narração' }] },
     preset, criadoEm);
   const montador = new MontadorMp4(async (posicao, bytes) => {
     partes.push([posicao, bytes]);
@@ -956,7 +960,7 @@ function cabecalhoPng(largura, altura) {
 }
 
 test('cartazes do pacote têm caminhos e dimensões declarados', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.6');
+  assert.equal(VERSAO_APLICATIVO, '0.11.7');
   assert.equal(VERSAO_FORMATO, '1.3');
   assert.deepEqual(CARTAZES_PACOTE, { feed: 'cartazes/cartaz-feed.png',
     stories: 'cartazes/cartaz-stories.png' });
@@ -2621,17 +2625,17 @@ test('modo memória é declarado para a tela e some com a área privada', () => 
 });
 
 test('versão do aplicativo alinhada em núcleo, página, trabalhador e versao.json', () => {
-  assert.equal(VERSAO_APLICATIVO, '0.11.6');
+  assert.equal(VERSAO_APLICATIVO, '0.11.7');
   assert.deepEqual(JSON.parse(lerArquivoAplicativo('versao.json')),
-    { versao: '0.11.6' });
+    { versao: '0.11.7' });
   for (const nome of ['index.html', 'sw.js', 'app.js']) {
     const conteudo = lerArquivoAplicativo(nome);
-    assert.match(conteudo, /0\.11\.6/, nome);
-    assert.doesNotMatch(conteudo, /0\.11\.4/, nome);
+    assert.match(conteudo, /0\.11\.7/, nome);
+    assert.doesNotMatch(conteudo, /0\.11\.6/, nome);
   }
   assert.match(lerArquivoAplicativo('sw.js'),
-    /renderizador-editorial-v0\.11\.6/);
-  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.6/);
+    /renderizador-editorial-v0\.11\.7/);
+  assert.match(lerArquivoAplicativo('README.md'), /A versão 0\.11\.7/);
 });
 
 
@@ -2653,7 +2657,7 @@ test('instrumentação da etapa 1 separa parede, exclusivo, acumulado e espera',
   assert.equal(resumo.identificacao,
     IDENTIFICACAO_INSTRUMENTACAO_ETAPA1);
   assert.equal(resumo.versaoOrigem, '0.11.1');
-  assert.equal(VERSAO_APLICATIVO, '0.11.6');
+  assert.equal(VERSAO_APLICATIVO, '0.11.7');
   assert.equal(resumo.tempoParedeMs, 700);
   assert.equal(resumo.tempoExclusivoMs, 600);
   assert.equal(resumo.ociosidadeOuOutroMs, 100);
@@ -2858,4 +2862,120 @@ test('portão de prontidão: salvar só com arquivo final pronto', async () => {
   const ponta = Math.min(grande.size, 1024 * 1024);
   assert.equal((await grande.slice(0, ponta).arrayBuffer()).byteLength, ponta);
   assert.equal((await grande.slice(grande.size - ponta).arrayBuffer()).byteLength, ponta);
+});
+
+test('arquivo inteiro: releitura fecha o tamanho acima de 800 MB', async () => {
+  const bytesMontados = 825352208;
+  const visaoParcial = 271581184; // 259 MiB
+  const tamanhos = [visaoParcial, visaoParcial, bytesMontados];
+  let relendo = 0;
+  const entrega = await entregarArquivoFechado(
+    async () => ({ size: tamanhos.shift() }), bytesMontados,
+    { esperar: async () => {}, aoRelendo: () => { relendo++; } });
+  assert.equal(entrega.tamanhoFechado, true);
+  assert.equal(entrega.tamanhoEntregue, bytesMontados);
+  assert.equal(entrega.leituras, 3);
+  assert.equal(relendo, 2);
+  assert.equal(entrega.defeitoLeituraTruncada, null);
+});
+
+test('arquivo inteiro: visão parcial persistente remonta e fecha', async () => {
+  const bytesMontados = 825352208;
+  const visaoParcial = 271581184;
+  let remontado = false;
+  const entrega = await entregarArquivoFechado(
+    async () => ({ size: remontado ? bytesMontados : visaoParcial }),
+    bytesMontados,
+    { esperar: async () => {}, limiteLeituras: 3,
+      remontar: async () => { remontado = true; } });
+  assert.equal(entrega.tamanhoFechado, true);
+  assert.equal(entrega.remontagens, 1);
+  assert.equal(entrega.defeitoLeituraTruncada, null);
+});
+
+test('arquivo inteiro: divergência persistente barra com defeito nomeado', async () => {
+  const bytesMontados = 825352208;
+  const visaoParcial = 271581184;
+  const entrega = await entregarArquivoFechado(
+    async () => ({ size: visaoParcial }), bytesMontados,
+    { esperar: async () => {}, limiteLeituras: 2,
+      remontar: async () => {} });
+  assert.equal(entrega.tamanhoFechado, false);
+  assert.equal(entrega.remontagens, 1);
+  assert.equal(entrega.defeitoLeituraTruncada.item,
+    'leitura truncada do arquivo fechado');
+  assert.match(entrega.defeitoLeituraTruncada.medido, /271581184/);
+  assert.match(entrega.defeitoLeituraTruncada.vigente, /825352208/);
+  // Portão nomeia o defeito e barra o salvamento.
+  const app = lerArquivoAplicativo('app.js');
+  const preparo = app.slice(app.indexOf('async function prepararArquivoParaSalvar'),
+    app.indexOf('function formatarTempo'));
+  assert.match(preparo, /tamanhoMontado/);
+  assert.match(preparo, /Leitura truncada do arquivo fechado/);
+  assert.ok(preparo.indexOf('Leitura truncada') <
+    preparo.indexOf('resultado.arquivoCompartilhar ='));
+  assert.ok(preparo.indexOf("definirProntidaoSalvar(true") >
+    preparo.indexOf('aguardarPreviewPronto'));
+});
+
+test('áudio conferido em amostras reais de início, meio e fim', async () => {
+  const { bytes, metadados } = await montarMp4Sintetico({ quadros: 900 });
+  const decoderAnterior = globalThis.AudioDecoder;
+  const chunkAnterior = globalThis.EncodedAudioChunk;
+  globalThis.EncodedAudioChunk = class {
+    constructor(opcoes) { Object.assign(this, opcoes); }
+  };
+  const instalarDecoder = (comSinal) => {
+    globalThis.AudioDecoder = class {
+      constructor(retornos) { this.retornos = retornos; this.decodeQueueSize = 0; }
+      configure() {}
+      decode() {}
+      async flush() {
+        if (!comSinal) return;
+        this.retornos.output({ numberOfFrames: 1024,
+          copyTo(destino) { destino.fill(0.1); }, close() {} });
+      }
+      close() {}
+    };
+  };
+  try {
+    instalarDecoder(true);
+    const conferencia = await conferirArquivoGerado(
+      new Blob([bytes], { type: 'video/mp4' }),
+      { duracaoQuadros: 900, preset: 'full-hd', metadados });
+    assert.deepEqual(conferencia.defeitos, []);
+    const amostras = conferencia.conferencias
+      .find((c) => c.id === 'audio-amostras');
+    assert.equal(amostras.ok, true);
+    assert.equal(conferencia.identidade.trechos.length, 3);
+    assert.ok(conferencia.identidade.trechos
+      .every((trecho) => trecho.amostrasMedidas > 0 && trecho.rmsSinal > 0));
+    instalarDecoder(false);
+    const semAmostras = await conferirArquivoGerado(
+      new Blob([bytes], { type: 'video/mp4' }),
+      { duracaoQuadros: 900, preset: 'full-hd', metadados });
+    const reprovada = semAmostras.conferencias
+      .find((c) => c.id === 'audio-amostras');
+    assert.equal(reprovada.ok, false);
+    assert.ok(semAmostras.defeitos
+      .some((d) => d.item === 'Áudio em amostras reais'));
+    assert.equal(semAmostras.conferencias
+      .find((c) => c.id === 'dual-mono').ok, false);
+  } finally {
+    if (decoderAnterior === undefined) delete globalThis.AudioDecoder;
+    else globalThis.AudioDecoder = decoderAnterior;
+    if (chunkAnterior === undefined) delete globalThis.EncodedAudioChunk;
+    else globalThis.EncodedAudioChunk = chunkAnterior;
+  }
+});
+
+test('deslocamento de texto além do arquivo é leitura truncada nomeada', async () => {
+  const { bytes, montagem } = await montarMp4Sintetico();
+  const truncado = bytes.subarray(0, montagem.inicioMoov + montagem.bytesMoov);
+  const analise = await analisarMp4CompletoArquivo(
+    new Blob([truncado], { type: 'video/mp4' }));
+  const fora = analise.trilhas
+    .flatMap((trilha) => trilha.deslocamentosForaDoArquivo || []);
+  assert.ok(fora.length > 0);
+  assert.ok(fora.every((d) => d.deslocamento + d.tamanho > d.bytesArquivo));
 });

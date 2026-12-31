@@ -1,4 +1,4 @@
-import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.11.6';
+import { VERSAO_APLICATIVO, PRESETS_SAIDA, PRESET_PADRAO, ErroPacote, ErroCancelamento, abrirPacote, Renderizador, quadrosDeclarados, renderizarPacote, limparSaidasAnteriores, montarRegistroHistorico, aplicarLeituraHistorico, aplicarRenderizacaoHistorico, aplicarTentativaHistorico, filtrarHistorico, mesclarHistorico, historicoParaZip, lerHistoricoZip, lerEstadoRetomada, descartarRetomada, abrirPacoteGuardado, infoArmazenamento, declaracaoModoMemoria, revogarUrlTemporariaDepois } from './nucleo.js?v=0.11.7';
 
 const VERSAO = VERSAO_APLICATIVO;
 const $ = (id) => document.getElementById(id);
@@ -1386,6 +1386,22 @@ async function prepararArquivoParaSalvar(resultado) {
     'o vídeo estiver pronto no aparelho.');
   statusRender('Processando o arquivo final…');
   const { arquivo, nomeArquivo } = resultado;
+  // Arquivo inteiro provado antes do salvamento: o tamanho do
+  // arquivo entregue igual aos bytes montados é a primeira prova
+  // do portão. Leitura truncada mantém o botão desabilitado com o
+  // defeito nomeado e os dois tamanhos declarados.
+  const tamanhoMontado = resultado.tamanhoMontado ||
+    (resultado.entregaArquivo && resultado.entregaArquivo.bytesMontados) ||
+    arquivo.size;
+  if (resultado.defeitoLeituraTruncada || arquivo.size !== tamanhoMontado) {
+    definirProntidaoSalvar(false,
+      'Leitura truncada do arquivo fechado: ' +
+      `${arquivo.size.toLocaleString('pt-BR')} bytes entregues, ` +
+      `${tamanhoMontado.toLocaleString('pt-BR')} bytes montados. ` +
+      'O salvamento permanece bloqueado; exporte o relatório.');
+    statusRender('Leitura truncada do arquivo fechado.');
+    return false;
+  }
   // O arquivo de compartilhamento nasce uma vez, aqui, e não no
   // toque de salvar: o toque só abre a folha com ele já pronto.
   resultado.arquivoCompartilhar =
